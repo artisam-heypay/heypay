@@ -2,6 +2,7 @@
 import { useEffect, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import posthog from "posthog-js";
+import { personProperties, type AnalyticsPerson } from "@/lib/analytics-person";
 
 // Browser analytics (pageviews, autocapture, session replay, error tracking). With no
 // NEXT_PUBLIC_POSTHOG_KEY nothing is initialized, so dev/CI send nothing.
@@ -66,19 +67,21 @@ export function PostHogProvider({ children }: { children: ReactNode }) {
 
 /**
  * Links events to the signed-in payer, merchant or admin. The distinct id is the
- * internal user id; the username is stored as a person property so PostHog can
- * show it as the display name (never email, wallet or bank details). An unknown
- * role is never identified, and an identity left over in this browser is cleared.
+ * internal user id. The username (PostHog's display name), email and wallet
+ * addresses are stored as person properties so a profile can be matched to its
+ * account; bank details never are. An unknown role is never identified, and an
+ * identity left over in this browser is cleared.
  */
 export function AnalyticsIdentify({
   userId,
   role,
   username,
-}: {
-  userId: string;
-  role: string;
-  username: string;
-}) {
+  email,
+  walletAddress,
+  walletMode,
+  externalWalletAddress,
+  signedUpAt,
+}: { userId: string; role: string; username: string } & AnalyticsPerson) {
   useEffect(() => {
     if (!ensureAnalytics()) return;
     if (!MONITORED_ROLES.has(role)) {
@@ -86,12 +89,21 @@ export function AnalyticsIdentify({
       if (identified) posthog.reset();
       return;
     }
+    const { set, setOnce } = personProperties({
+      role,
+      username,
+      email,
+      walletAddress,
+      walletMode,
+      externalWalletAddress,
+      signedUpAt,
+    });
     posthog.register({ role });
-    if (posthog.get_distinct_id() !== userId) posthog.identify(userId, { role, username });
-    // Also covers users identified before the username was sent; posthog-js
-    // skips the request when the properties have not changed.
-    else posthog.setPersonProperties({ role, username });
-  }, [userId, role, username]);
+    if (posthog.get_distinct_id() !== userId) posthog.identify(userId, set, setOnce);
+    // Also covers users identified before these properties were sent;
+    // posthog-js skips the request when the properties have not changed.
+    else posthog.setPersonProperties(set, setOnce);
+  }, [userId, role, username, email, walletAddress, walletMode, externalWalletAddress, signedUpAt]);
   return null;
 }
 

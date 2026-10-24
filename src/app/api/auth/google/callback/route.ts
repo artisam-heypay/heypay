@@ -11,6 +11,7 @@ import { afterSignInPath } from "@/server/auth/after-sign-in";
 import { audit } from "@/server/auth/audit";
 import { createSession, getSessionUser } from "@/server/auth/sessions";
 import { captureUserEvent } from "@/server/observability/analytics";
+import { syncAnalyticsPerson } from "@/server/observability/analytics-person";
 import { captureException } from "@/server/observability/error-tracking";
 import {
   confirmationPath,
@@ -113,6 +114,7 @@ async function finish(
     ip,
   });
   captureUserEvent(created ? "user_signed_up" : "user_logged_in", user, { method: "google" });
+  syncAnalyticsPerson(user);
   return seeOther(
     me && flow.returnTo ? confirmationPath(flow.returnTo) : await afterSignInPath(user.role),
   );

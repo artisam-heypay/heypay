@@ -17,6 +17,7 @@ import { emailSchema } from "@/lib/schemas/email";
 import type { User } from "@/generated/prisma/client";
 import { sendEmail, type Email } from "@/server/email/send";
 import { captureUserEvent } from "@/server/observability/analytics";
+import { syncAnalyticsPerson } from "@/server/observability/analytics-person";
 import { requestWalletActivation } from "@/server/wallet/activation";
 import { expireFirstPartyCookie, firstPartyCookieFlags } from "@/server/wallet/lantern-frame";
 import { createVerifiedAccount, type SignupRole } from "./accounts";
@@ -294,5 +295,6 @@ export async function verifySignup(code: string, meta: RequestMeta): Promise<Use
     ip: meta.ip,
   });
   captureUserEvent("user_signed_up", user, { method: "email" });
+  syncAnalyticsPerson(user);
   return user;
 }

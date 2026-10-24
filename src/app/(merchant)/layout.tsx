@@ -6,10 +6,14 @@ import { MobileTopBar } from "@/components/ui";
 import { MobileNav } from "@/components/merchant/MobileNav";
 import { SetupBanner } from "@/components/merchant/SetupBanner";
 import { AnalyticsIdentify } from "@/components/analytics/PostHogProvider";
+import { analyticsPerson } from "@/server/observability/analytics-person";
 
 export default async function MerchantLayout({ children }: { children: React.ReactNode }) {
   const user = await requireRole("MERCHANT");
-  const merchant = await getMerchantForUserOrNull(user.id);
+  const [merchant, person] = await Promise.all([
+    getMerchantForUserOrNull(user.id),
+    analyticsPerson(user.id),
+  ]);
   const setup = merchant
     ? merchantSetupState(merchant)
     : { hasBusiness: false, hasSettlement: false, hasQrph: false, isComplete: false };
@@ -22,7 +26,7 @@ export default async function MerchantLayout({ children }: { children: React.Rea
       >
         Skip to content
       </a>
-      <AnalyticsIdentify userId={user.id} role={user.role} username={user.username} />
+      <AnalyticsIdentify userId={user.id} role={user.role} username={user.username} {...person} />
       <SideNav
         businessName={merchant?.businessName || "Your business"}
         logoKey={merchant?.logoKey}

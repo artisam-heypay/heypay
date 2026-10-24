@@ -10,6 +10,7 @@ import { notFound } from "@/lib/errors";
 import { requireRole, type SessionUser } from "@/server/auth/sessions";
 import { assertSameOrigin } from "@/server/auth/csrf";
 import { rateLimit } from "@/server/auth/rate-limit";
+import { syncAnalyticsPerson } from "@/server/observability/analytics-person";
 import { captureException } from "@/server/observability/error-tracking";
 import { getOwnWalletHoldings, holdingsSnapshot } from "@/server/payer/holdings";
 import {
@@ -52,7 +53,9 @@ export const GET = route(async () => {
 export const PUT = route(async (req) => {
   const { user, ip } = await payer(req);
   const { publicKey } = await parseBody(req, connectSchema);
-  return json(await connectOwnWallet({ userId: user.id, publicKey, ip }));
+  const own = await connectOwnWallet({ userId: user.id, publicKey, ip });
+  syncAnalyticsPerson(user);
+  return json(own);
 });
 
 export const PATCH = route(async (req) => {

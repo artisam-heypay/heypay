@@ -5,12 +5,14 @@ import { adminMustChangePassword } from "@/server/admin/gate";
 import { AdminSideNav } from "@/components/admin/AdminSideNav";
 import { AdminMobileNav } from "@/components/admin/AdminMobileNav";
 import { AnalyticsIdentify } from "@/components/analytics/PostHogProvider";
+import { analyticsPerson } from "@/server/observability/analytics-person";
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   const user = await getSessionUser();
   if (!user) redirect("/login");
   if (user.role !== "ADMIN") redirect("/403");
   if (await adminMustChangePassword(user.id)) redirect("/admin/settings/password");
+  const person = await analyticsPerson(user.id);
 
   return (
     <div className="min-h-screen bg-background">
@@ -20,7 +22,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
       >
         Skip to content
       </a>
-      <AnalyticsIdentify userId={user.id} role={user.role} username={user.username} />
+      <AnalyticsIdentify userId={user.id} role={user.role} username={user.username} {...person} />
       <AdminSideNav />
       <AdminMobileNav />
       <main
