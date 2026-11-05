@@ -99,7 +99,7 @@ describe("ConfirmPayment — refused payments", () => {
     await user.click(screen.getByRole("radio", { name: /USDC/ }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This shop is paid in a different currency. Pay with XLM instead.",
+      "USDC can't be used here. You're still paying with XLM.",
     );
     // The payment on screen is the XLM one already, so it only has to be confirmed.
     expect(screen.queryByRole("button", { name: "Pay with XLM" })).not.toBeInTheDocument();
@@ -138,6 +138,31 @@ describe("ConfirmPayment — refused payments", () => {
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/payer/pay/p3/confirm"));
     expect(quotedAssets(fetchMock)).toEqual(["XLM"]);
+  });
+
+  it("too little of a tapped asset: says the payment stays in the asset on screen", async () => {
+    const user = userEvent.setup();
+    mockApi({
+      "/api/payments/quote": [
+        refused(409, "Not enough XLM — add more or pay with USDC.", {
+          reason: "insufficient_balance",
+          asset: "XLM",
+          payWith: "USDC",
+        }),
+      ],
+    });
+    renderConfirm("USDC");
+
+    await user.click(screen.getByRole("radio", { name: /XLM/ }));
+
+    // Not "pay with USDC": the payment on screen is in USDC already.
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Not enough XLM for this payment. You're still paying with USDC.",
+    );
+    expect(screen.getByRole("link", { name: "Add XLM" })).toHaveAttribute("href", "/payer/prefund");
+    expect(screen.queryByRole("button", { name: /Pay with/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: PAY_BUTTON })).toBeEnabled();
+    expect(replace).not.toHaveBeenCalled();
   });
 
   it("short network fee: links to add XLM, with no other asset to offer", async () => {
@@ -513,7 +538,7 @@ describe("ConfirmPayment — a price that ran out", () => {
     await user.click(screen.getByRole("radio", { name: /USDC/ }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Not enough USDC — add more or pay with XLM.",
+      "Not enough USDC for this payment. You're still paying with XLM.",
     );
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     // Paying in XLM again needs a new price, which is offered next to it.
