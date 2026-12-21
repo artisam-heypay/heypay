@@ -15,8 +15,21 @@ const bodySchema = z
     qrRaw: z.string().min(1).max(1024).optional(),
     amountPhp: z
       .union([z.string(), z.number()])
-      .transform((v) => dec(v))
-      .refine((d) => d.greaterThan(0), "amount must be > 0"),
+      .refine((v) => {
+        if (typeof v === "string") {
+          const trimmed = v.trim();
+          if (!/^\d+(?:\.\d{1,2})?$/.test(trimmed)) return false;
+        } else if (!Number.isFinite(v) || v <= 0) {
+          return false;
+        }
+        try {
+          const d = dec(v);
+          return d.isFinite() && d.greaterThan(0) && d.decimalPlaces() <= 2 && d.lte("1000000000");
+        } catch {
+          return false;
+        }
+      }, "amount must be a positive peso amount with at most 2 decimal places")
+      .transform((v) => dec(typeof v === "string" ? v.trim() : v)),
     // Optional; defaults to XLM. USDC/USDT are gated by PAYMENT_ASSETS (SPEC §1/§4).
     asset: z.enum(["XLM", "USDC", "USDT"]).optional(),
     // With no asset given: start in the one asset the wallet can pay with, or,

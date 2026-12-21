@@ -14,8 +14,9 @@ export type Quote = {
 };
 export type BankPayout = { bankCode: string; accountName: string; accountNumber: string };
 /**
- * The rail's own response, unredacted (full account number and receipt emails
- * included), kept for logs and analytics. Never used to decide anything.
+ * The rail's own response, kept only for internal logging/redacted analytics.
+ * Never used to decide settlement state, and redacted to an allowlist before
+ * reaching external telemetry.
  */
 export type RailPayload = Record<string, unknown>;
 export type PayoutResult = { payoutRef: string; raw?: RailPayload };
@@ -59,6 +60,8 @@ export interface PaymentRailProvider {
     phpAmount: Decimal;
     bank: BankPayout;
     receiptEmail: string | null;
+    /** True when a prior worker already claimed this payout; run reference recovery before POSTing. */
+    isRetry?: boolean;
   }): Promise<PayoutResult>;
   getPayoutStatus(payoutRef: string): Promise<PayoutStatus>;
   /**

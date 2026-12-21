@@ -4,6 +4,7 @@ import { requireUser } from "@/server/auth/sessions";
 import { db } from "@/server/db";
 import { notFound, forbidden } from "@/lib/errors";
 import { payeeName } from "@/lib/payee";
+import { isManualReviewFailureReason } from "@/lib/payment-status";
 import { stellarTxUrl } from "@/lib/stellar-explorer";
 import { escrowSelfRefundState } from "@/server/payments/escrow-self-refund";
 
@@ -68,7 +69,10 @@ export const GET = route(async (req, ctx) => {
         ? stellarTxUrl(payment.escrowReleaseTxHash)
         : null,
       escrowRefund,
-      failureReason: payment.failureReason,
+      failureReason:
+        user.role !== "ADMIN" && isManualReviewFailureReason(payment.failureReason)
+          ? null
+          : payment.failureReason,
       quoteExpiresAt: payment.quoteExpiresAt?.toISOString() ?? null,
       settledAt: payment.settledAt?.toISOString() ?? null,
       createdAt: payment.createdAt.toISOString(),

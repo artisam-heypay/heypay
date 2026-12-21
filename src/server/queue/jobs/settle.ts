@@ -1,5 +1,6 @@
 // src/server/queue/jobs/settle.ts
 import "server-only";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { PaymentStatus } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import { fastSettleEnabled, rail } from "@/server/rails";
@@ -19,21 +20,37 @@ import {
 import { dec, type Decimal } from "@/lib/money";
 import { isIssuedAsset, type PaymentAsset } from "@/lib/assets";
 import { withRetry } from "@/lib/retry";
-import { payoutFailedReason } from "@/lib/payment-status";
+import {
+  isManualReviewFailureReason,
+  MANUAL_REVIEW_FAILURE_PREFIX,
+  payoutFailedReason,
+} from "@/lib/payment-status";
 import { decryptSecret } from "@/server/crypto/envelope";
 import { audit } from "@/server/auth/audit";
 import { captureException } from "@/server/observability/error-tracking";
 import { captureUserEvent } from "@/server/observability/analytics";
 import { assetContract, railPayload } from "@/server/observability/payment-trail";
 import { payoutRailFor, qrRail } from "@/server/rails/qr";
+import {
+  PaymongoAmbiguousError,
+  PaymongoRequestError,
+  PaymongoResponseMismatchError,
+} from "@/server/rails/paymongo";
+import { XenditRequestError } from "@/server/rails/xendit";
 import type { PayoutResult, PayoutStatus } from "@/server/rails/provider";
-import { enqueueSettle } from "@/server/queue/queues";
+import * as queues from "@/server/queue/queues";
+import type {
+  ManualReviewPersistPayload,
+  PaymentLockHandle,
+  SettleJobData,
+} from "@/server/queue/queues";
 import { creditAsset, debitAsset, releaseAsset } from "@/server/wallet/balances";
 import {
   applyTransition,
   isStatusChanged,
   isTerminal,
   nextStep,
+  TERMINAL,
   XLM_MOVED,
   type TxClient,
 } from "@/server/payments/state-machine";
@@ -51,8 +68,208 @@ function loadPayment(id: string) {
  * Envelope-encrypted secret of the HeyPay treasury account, used only to send a
  * payer's crypto back when their payment is refunded.
  */
-/** How long to wait before re-checking a payout Xendit still reports as pending. */
+/** How long to wait before re-checking a payout the rail still reports as pending. */
 const PAYOUT_RECHECK_MS = Number(process.env.PAYOUT_RECHECK_MS ?? 30_000);
+/**
+ * Stop automatically re-submitting an ambiguous payout request before PayMongo's
+ * ~24h idempotency window expires, so a blind retry can never pay twice.
+ */
+export const PAYOUT_AMBIGUOUS_RETRY_WINDOW_MS = 20 * 60 * 60_000;
+/** Audit action marking a payment whose payout requires manual operator reconciliation. */
+export const PAYOUT_MANUAL_REVIEW_ACTION = "payment.payout_manual_review_required";
+export { MANUAL_REVIEW_FAILURE_PREFIX, isManualReviewFailureReason };
+/** Retry interval when a transient DB outage prevents persisting a manual-review hold. */
+const MANUAL_REVIEW_PERSIST_RETRY_MS = 5_000;
+/** Delay when another worker replica currently holds the distributed payment lock. */
+const PAYMENT_LOCK_CONTENTION_RETRY_MS = 2_000;
+
+export const NOT_MANUAL_REVIEW_FILTER = {
+  OR: [
+    { failureReason: null },
+    { NOT: { failureReason: { startsWith: MANUAL_REVIEW_FAILURE_PREFIX } } },
+  ],
+};
+
+/**
+ * Reentrant per-payment execution mutex (prevents two concurrent jobs in the same
+ * worker from interleaving `markSettled`/`releaseEscrow`/`escalatePayoutManualReview`
+ * on the same payment, while allowing nested calls on the same async call stack).
+ */
+type ActiveDistributedLock = {
+  handle: PaymentLockHandle | null;
+  retainOnExit: boolean;
+};
+
+const heldLocalPaymentLocks = new AsyncLocalStorage<Set<string>>();
+const heldDistributedPaymentLocks = new AsyncLocalStorage<Map<string, ActiveDistributedLock>>();
+const localPaymentLockTails = new Map<string, Promise<void>>();
+
+function optionalQueueHelper<K extends keyof typeof queues>(
+  name: K,
+): (typeof queues)[K] | undefined {
+  try {
+    return Object.hasOwn(queues, name) ? queues[name] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readPendingManualReviewHold(
+  paymentId: string,
+): Promise<ManualReviewPersistPayload | null> {
+  const local = pendingManualReviewHolds.get(paymentId);
+  if (local) return local;
+  const getter = optionalQueueHelper("getPendingManualReviewHold");
+  if (typeof getter !== "function") return null;
+  try {
+    return await getter(paymentId);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Stores the pending manual-review hold in local memory AND shared Redis
+ * (retrying once on transient Redis errors). Returns `true` only when shared
+ * Redis confirmed persistence (or when no Redis helper is mounted in unit tests).
+ */
+async function writePendingManualReviewHold(
+  paymentId: string,
+  payload: ManualReviewPersistPayload,
+): Promise<boolean> {
+  pendingManualReviewHolds.set(paymentId, payload);
+  const setter = optionalQueueHelper("setPendingManualReviewHold");
+  if (typeof setter !== "function") return true;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await setter(paymentId, payload);
+      return true;
+    } catch {
+      // Retry once before reporting failure.
+    }
+  }
+  return false;
+}
+
+async function clearPendingManualReviewHoldEverywhere(paymentId: string): Promise<void> {
+  pendingManualReviewHolds.delete(paymentId);
+  const clearer = optionalQueueHelper("clearPendingManualReviewHold");
+  if (typeof clearer !== "function") return;
+  try {
+    await clearer(paymentId);
+  } catch {
+    // Postgres already holds the durable record; Redis key will expire via TTL.
+  }
+}
+
+function setCurrentPaymentLockRetention(paymentId: string, retain: boolean): void {
+  const entry = heldDistributedPaymentLocks.getStore()?.get(paymentId);
+  if (entry) entry.retainOnExit = retain;
+}
+
+async function assertCurrentPaymentLockHeld(paymentId: string): Promise<boolean> {
+  const entry = heldDistributedPaymentLocks.getStore()?.get(paymentId);
+  if (!entry?.handle) return true;
+  try {
+    return await entry.handle.assertHeld();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Acquires the distributed Redis payment lock reentrantly (never re-acquires
+ * when already held on the current async call stack). **Fails closed** when
+ * Redis rejects the lock command so no worker can proceed to PayMongo or
+ * escrow release without holding a verified lock.
+ */
+async function withDistributedPaymentLock<T>(
+  paymentId: string,
+  fn: () => Promise<T>,
+): Promise<{ acquired: true; value: T } | { acquired: false }> {
+  const held = heldDistributedPaymentLocks.getStore();
+  if (held?.has(paymentId)) {
+    return { acquired: true, value: await fn() };
+  }
+
+  const acquireLock = optionalQueueHelper("acquirePaymentLock");
+  let handle: PaymentLockHandle | null = null;
+  if (typeof acquireLock === "function") {
+    try {
+      handle = await acquireLock(paymentId);
+      if (!handle) return { acquired: false };
+    } catch (err) {
+      captureException(err, { source: "settle", paymentId, step: "acquire_payment_lock" });
+      return { acquired: false };
+    }
+  }
+
+  const nextHeld = new Map(held);
+  const entry: ActiveDistributedLock = { handle, retainOnExit: false };
+  nextHeld.set(paymentId, entry);
+  try {
+    const value = await heldDistributedPaymentLocks.run(nextHeld, fn);
+    return { acquired: true, value };
+  } finally {
+    if (entry.handle) {
+      if (entry.retainOnExit) {
+        entry.handle.stopRenewalWithoutRelease();
+      } else {
+        await entry.handle.release();
+      }
+    }
+  }
+}
+
+/**
+ * Runs `fn` under both the local and distributed per-payment locks without
+ * blocking if another worker replica currently owns the payment. Used by
+ * `reconcile` so it never polls PayMongo or defers a hold while a settle job
+ * is actively processing the same payment.
+ */
+export async function tryWithPaymentLock<T>(
+  paymentId: string,
+  fn: () => Promise<T>,
+): Promise<{ acquired: true; value: T } | { acquired: false }> {
+  return withLocalPaymentLock(paymentId, () => withDistributedPaymentLock(paymentId, fn));
+}
+
+export async function isPaymentUnderManualReview(paymentId: string): Promise<boolean> {
+  return isUnderManualReview(db, paymentId);
+}
+
+async function withLocalPaymentLock<T>(paymentId: string, fn: () => Promise<T>): Promise<T> {
+  const held = heldLocalPaymentLocks.getStore();
+  if (held?.has(paymentId)) return fn();
+
+  const prev = localPaymentLockTails.get(paymentId) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const tail = prev.then(() => current);
+  localPaymentLockTails.set(paymentId, tail);
+
+  await prev;
+  const nextHeld = new Set(held);
+  nextHeld.add(paymentId);
+  try {
+    return await heldLocalPaymentLocks.run(nextHeld, fn);
+  } finally {
+    release();
+    if (localPaymentLockTails.get(paymentId) === tail) {
+      localPaymentLockTails.delete(paymentId);
+    }
+  }
+}
+
+/**
+ * In-memory hold memory for a payment whose DB hold insert failed transiently.
+ * Ensures that even a normal `{ paymentId }` job arriving on this worker before
+ * the delayed `persistManualReview` retry fires will persist the hold instead of
+ * polling the rail again.
+ */
+const pendingManualReviewHolds = new Map<string, ManualReviewPersistPayload>();
 
 /** How long a fast-settled payout is followed before it is reported as stuck. */
 const FAST_SETTLE_VERIFY_WINDOW_MS = 30 * 60_000;
@@ -133,40 +350,88 @@ function heldAmount(p: Parameters<typeof legs>[0] & { externalPublicKey: string 
   return p.externalPublicKey ? dec(p.amountAsset.toString()) : legs(p).assetAmount;
 }
 
-export async function processSettleJob(job: { data: { paymentId: string } }): Promise<void> {
-  const payment = await loadPayment(job.data.paymentId);
-  if (isTerminal(payment.status)) {
-    // A fast-settled payment is final already; only Xendit's own answer is still owed.
-    if (payment.status === PaymentStatus.SETTLED) await verifyFastSettle(payment);
-    if (payment.status === PaymentStatus.REFUNDED) await verifyExpiredPayout(payment);
-    return;
-  }
+export async function processSettleJob(job: { data: SettleJobData }): Promise<void> {
+  const { paymentId, persistManualReview } = job.data;
+  return withLocalPaymentLock(paymentId, async () => {
+    const lockResult = await withDistributedPaymentLock(paymentId, async () => {
+      // Check pending manual-review holds (job payload, local memory, OR shared
+      // Redis key) BEFORE calling `loadPayment`. That guarantees:
+      // 1) A >35s Postgres outage never fails `loadPayment` and exhausts BullMQ's
+      //    5 attempts before `escalatePayoutManualReview` can reschedule.
+      // 2) Another worker replica receiving an ordinary `{ paymentId }` job after
+      //    a failed DB hold write immediately sees the shared Redis hold and
+      //    persists it instead of polling PayMongo or settling.
+      const pendingHold = persistManualReview ?? (await readPendingManualReviewHold(paymentId));
+      if (pendingHold) {
+        await escalatePayoutManualReview(
+          { id: paymentId, reference: pendingHold.reference },
+          pendingHold.reason,
+          pendingHold.metadata,
+        );
+        return;
+      }
 
-  try {
-    await dispatch(payment);
-  } catch (err) {
-    // Another job, or a request, moved the payment while this step worked from the
-    // status it read. That move stands and this step changed nothing, so the
-    // payment is neither failed nor refunded for it: it is picked up again at the
-    // status it is in now.
-    if (isStatusChanged(err)) {
-      await enqueueSettle(payment.id);
-      return;
+      const payment = await loadPayment(paymentId);
+      if (isTerminal(payment.status)) {
+        await clearPendingManualReviewHoldEverywhere(payment.id);
+        // A fast-settled payment is final already; only Xendit's own answer is still owed.
+        if (payment.status === PaymentStatus.SETTLED) await verifyFastSettle(payment);
+        if (payment.status === PaymentStatus.REFUNDED) await verifyExpiredPayout(payment);
+        return;
+      }
+
+      // Hold payments already escalated to manual review across queued retries and
+      // late webhooks so automatic settlement/refund cannot run before an operator acts.
+      if (
+        isManualReviewFailureReason(payment.failureReason) ||
+        (await isUnderManualReview(db, payment.id))
+      ) {
+        return;
+      }
+
+      try {
+        await dispatch(payment);
+      } catch (err) {
+        // Another job, or a request, moved the payment while this step worked from the
+        // status it read. That move stands and this step changed nothing, so the
+        // payment is neither failed nor refunded for it: it is picked up again at the
+        // status it is in now.
+        if (isStatusChanged(err)) {
+          if (!(await isUnderManualReview(db, payment.id))) {
+            await queues.enqueueSettle(payment.id);
+          }
+          return;
+        }
+        await handleFailure(payment, err);
+        return; // terminal/refund path handled; do not rethrow
+      }
+
+      const fresh = await db.payment.findUniqueOrThrow({
+        where: { id: payment.id },
+        select: { status: true, failureReason: true },
+      });
+      // Only chain the next step when this one advanced and no manual-review hold is active.
+      if (
+        fresh.status !== payment.status &&
+        !isTerminal(fresh.status) &&
+        !isManualReviewFailureReason(fresh.failureReason) &&
+        !(await isUnderManualReview(db, payment.id)) &&
+        nextStep(fresh.status)
+      ) {
+        await queues.enqueueSettle(payment.id);
+      }
+    });
+
+    if (!lockResult.acquired) {
+      // Another worker replica currently holds the distributed payment lock;
+      // reschedule without touching Postgres or bypassing the lock.
+      await safeEnqueueSettle(
+        paymentId,
+        PAYMENT_LOCK_CONTENTION_RETRY_MS,
+        persistManualReview ? { persistManualReview } : {},
+      );
     }
-    await handleFailure(payment, err);
-    return; // terminal/refund path handled; do not rethrow
-  }
-
-  const fresh = await db.payment.findUniqueOrThrow({
-    where: { id: payment.id },
-    select: { status: true },
   });
-  // Only chain the next step when this one advanced. A payout still pending at
-  // Xendit leaves the status unchanged; the Xendit webhook or the reconcile job
-  // re-drives it, instead of this job polling Xendit in a tight loop.
-  if (fresh.status !== payment.status && !isTerminal(fresh.status) && nextStep(fresh.status)) {
-    await enqueueSettle(payment.id);
-  }
 }
 
 async function dispatch(p: PaymentWithRels): Promise<void> {
@@ -449,7 +714,7 @@ async function stepConfirmPayerDeposit(p: PaymentWithRels): Promise<void> {
   const held = await payerDepositHeld(p);
   if (held === null) {
     // The contract cannot be read; not knowing never fails a payment.
-    await enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
+    await queues.enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
     return;
   }
   if (held) {
@@ -463,7 +728,7 @@ async function stepConfirmPayerDeposit(p: PaymentWithRels): Promise<void> {
 
   const mayStillLand = Date.now() < (p.quoteExpiresAt?.getTime() ?? 0) + PAYER_DEPOSIT_GRACE_MS;
   if (mayStillLand) {
-    await enqueueSettle(p.id, { delayMs: PAYER_DEPOSIT_RECHECK_MS });
+    await queues.enqueueSettle(p.id, { delayMs: PAYER_DEPOSIT_RECHECK_MS });
     return;
   }
   // The deposit never landed and no longer can: the payment's crypto never left
@@ -498,14 +763,283 @@ async function payerDepositHeld(p: PaymentWithRels): Promise<boolean | null> {
   }
 }
 
+/**
+ * Whether a failed `submitPayout` call is known for certain to have never moved
+ * fiat (so automatically refunding the payer's crypto is safe). Network errors,
+ * timeouts, 5xx, 409 conflicts, 429s, and malformed 2xx responses are ambiguous:
+ * the rail may have accepted the payout, so we must NOT auto-refund.
+ */
+function isDefinitivePayoutRejection(err: unknown): boolean {
+  if (err instanceof PaymongoRequestError) {
+    return err.status >= 400 && err.status < 500 && err.status !== 409 && err.status !== 429;
+  }
+  if (err instanceof XenditRequestError) {
+    return err.status >= 400 && err.status < 500 && err.status !== 409 && err.status !== 429;
+  }
+  if (err instanceof Error && "definitivePreSend" in err && err.definitivePreSend === true) {
+    return true;
+  }
+  return false;
+}
+
+class PreSendPayoutError extends Error {
+  readonly definitivePreSend = true;
+  constructor(message: string, cause?: unknown) {
+    super(message, cause !== undefined ? { cause } : undefined);
+    this.name = "PreSendPayoutError";
+  }
+}
+
+/**
+ * Thrown ONLY when the rail explicitly reports a payout as terminal FAILED.
+ * Only this error may transition a PAYOUT_SUBMITTED payment to REFUND_PENDING.
+ */
+class PayoutTerminalFailedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PayoutTerminalFailedError";
+  }
+}
+
+/**
+ * Thrown ONLY on a fresh first payout attempt (no prior claim/ambiguity) when
+ * the request failed definitively before moving fiat.
+ */
+class DefinitiveFirstAttemptRejectionError extends Error {
+  constructor(message: string, cause?: unknown) {
+    super(message, cause !== undefined ? { cause } : undefined);
+    this.name = "DefinitiveFirstAttemptRejectionError";
+  }
+}
+
+/**
+ * Thrown when `releaseEscrow` discovers the escrow job was ALREADY refunded
+ * on-chain by the payer after the deadline. `handleFailure` allows this to
+ * close the payment cleanly as REFUNDED (no new on-chain refund is sent).
+ */
+class EscrowAlreadyRefundedOnChainError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "EscrowAlreadyRefundedOnChainError";
+  }
+}
+
+/**
+ * Errors that cannot be resolved by blind automatic retries (contradictory
+ * transfer identity/amount, or truncated/no-cursor lookup) and must escalate
+ * immediately to manual operator review instead of retrying for 20 hours.
+ */
+/**
+ * Fixed safe reason code for manual-review audit/error records (never echoes
+ * raw provider response values into audit metadata or exception text).
+ */
+export function manualReviewReasonCode(err: unknown): string {
+  if (err instanceof PaymongoResponseMismatchError) return "payout_response_mismatch";
+  if (err instanceof PaymongoAmbiguousError) return "payout_lookup_inconclusive";
+  return "payout_manual_review";
+}
+
+async function safeAudit(input: Parameters<typeof audit>[0]): Promise<void> {
+  try {
+    await audit(input);
+  } catch (err) {
+    captureException(err, { source: "settle", step: "audit_fallback", action: input.action });
+  }
+}
+
+async function safeEnqueueSettle(
+  paymentId: string,
+  delayMs: number,
+  opts: { persistManualReview?: ManualReviewPersistPayload } = {},
+): Promise<void> {
+  try {
+    await queues.enqueueSettle(paymentId, {
+      delayMs,
+      ...(opts.persistManualReview ? { persistManualReview: opts.persistManualReview } : {}),
+    });
+  } catch (err) {
+    captureException(err, { source: "settle", paymentId, step: "enqueue_fallback" });
+  }
+}
+
+function requiresImmediateManualReview(err: unknown): boolean {
+  if (err instanceof PaymongoResponseMismatchError) return true;
+  if (
+    err instanceof PaymongoAmbiguousError &&
+    /longer than|no cursor|inconclusive/i.test(err.message)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+async function isUnderManualReview(
+  client: {
+    auditLog: Pick<typeof db.auditLog, "findFirst">;
+    payment?: Partial<Pick<typeof db.payment, "findUnique">>;
+  },
+  paymentId: string,
+): Promise<boolean> {
+  if ((await readPendingManualReviewHold(paymentId)) !== null) return true;
+  const row = await client.auditLog.findFirst({
+    where: { action: PAYOUT_MANUAL_REVIEW_ACTION, target: paymentId },
+    select: { id: true },
+  });
+  if (row !== null) return true;
+  if (typeof client.payment?.findUnique === "function") {
+    const paymentRow = await client.payment.findUnique({
+      where: { id: paymentId },
+      select: { failureReason: true },
+    });
+    if (isManualReviewFailureReason(paymentRow?.failureReason)) return true;
+  }
+  return false;
+}
+
+/**
+ * Durably persists a manual-review hold atomically across BOTH `Payment.failureReason`
+ * (`manual_review:<reason>`) and `AuditLog` (`PAYOUT_MANUAL_REVIEW_ACTION`) inside a
+ * single transaction while holding the per-payment distributed lock. If persistence
+ * fails transiently, writes the pending hold to shared Redis BEFORE releasing the
+ * lock and schedules a dedicated `persistManualReview` retry job so no worker can
+ * poll the rail or settle before the hold is committed in Postgres.
+ */
+export async function escalatePayoutManualReview(
+  p: { id: string; reference: string },
+  reason: string,
+  metadata: Record<string, string | number | boolean | null | undefined> = {},
+): Promise<boolean> {
+  return withLocalPaymentLock(p.id, async () => {
+    const payload: ManualReviewPersistPayload = {
+      reference: p.reference,
+      reason,
+      metadata,
+    };
+    const lockResult = await withDistributedPaymentLock(p.id, async () => {
+      const holdReason = `${MANUAL_REVIEW_FAILURE_PREFIX}${reason}`;
+      let persistedNewAudit = false;
+      try {
+        const persist = async (tx: {
+          auditLog: Pick<typeof db.auditLog, "findFirst" | "create">;
+          payment?: Partial<Pick<typeof db.payment, "updateMany">>;
+        }) => {
+          if (typeof tx.payment?.updateMany === "function") {
+            await tx.payment.updateMany({
+              where: { id: p.id, status: { notIn: Array.from(TERMINAL) } },
+              data: { failureReason: holdReason },
+            });
+          }
+          const existing = await tx.auditLog.findFirst({
+            where: { action: PAYOUT_MANUAL_REVIEW_ACTION, target: p.id },
+            select: { id: true },
+          });
+          if (!existing) {
+            await tx.auditLog.create({
+              data: {
+                actorId: null,
+                action: PAYOUT_MANUAL_REVIEW_ACTION,
+                target: p.id,
+                metadata: { reference: p.reference, reason, ...metadata },
+              },
+            });
+            persistedNewAudit = true;
+          }
+        };
+
+        if (typeof db.$transaction === "function") {
+          await db.$transaction(async (tx) => persist(tx));
+        } else {
+          await persist(db);
+        }
+        await clearPendingManualReviewHoldEverywhere(p.id);
+      } catch (err) {
+        // Immediately record local hold, mark lock for fail-safe retention, and
+        // alert operators BEFORE awaiting any Redis I/O so a disconnected Redis
+        // socket can never delay or suppress the money-at-risk alert.
+        pendingManualReviewHolds.set(p.id, payload);
+        setCurrentPaymentLockRetention(p.id, true);
+        try {
+          captureException(err, {
+            source: "settle",
+            paymentId: p.id,
+            reference: p.reference,
+            step: "escalate_manual_review_persist",
+            reason,
+            moneyAtRisk: true,
+          });
+        } catch {
+          // Never suppress hold persistence or retry enqueue if telemetry throws.
+        }
+        const redisHoldSaved = await writePendingManualReviewHold(p.id, payload);
+        if (redisHoldSaved) {
+          // Shared Redis hold is confirmed; safe to release the lock normally.
+          setCurrentPaymentLockRetention(p.id, false);
+        } else {
+          try {
+            captureException(new Error(`Failed to persist Redis pending hold for ${p.reference}`), {
+              source: "settle",
+              paymentId: p.id,
+              reference: p.reference,
+              step: "escalate_manual_review_redis_hold_failed",
+              reason,
+              moneyAtRisk: true,
+            });
+          } catch {
+            // Continue to bounded retry enqueue.
+          }
+        }
+        await safeEnqueueSettle(p.id, MANUAL_REVIEW_PERSIST_RETRY_MS, {
+          persistManualReview: payload,
+        });
+        return false;
+      }
+
+      if (persistedNewAudit) {
+        try {
+          captureException(new Error(`Manual review required for ${p.reference}: ${reason}`), {
+            source: "settle",
+            paymentId: p.id,
+            reference: p.reference,
+            moneyAtRisk: true,
+          });
+        } catch {
+          // Hold is already durably persisted in Postgres; telemetry error must not mark it failed.
+        }
+      }
+      return true;
+    });
+
+    if (!lockResult.acquired) {
+      // Another worker actively holds the lock for this payment (e.g., mid
+      // escrow release); reschedule hold persistence instead of interleaving.
+      await safeEnqueueSettle(p.id, PAYMENT_LOCK_CONTENTION_RETRY_MS, {
+        persistManualReview: payload,
+      });
+      return false;
+    }
+    return lockResult.value;
+  });
+}
+
 // STELLAR_CONFIRMED → PAYOUT_SUBMITTED (decrypt bank acct in-memory)
 async function stepRequestPayout(p: PaymentWithRels): Promise<void> {
   let payoutRef = p.payoutRef;
   if (!payoutRef) {
+    const isRetryAfterClaim = Boolean(p.payoutRequestedAt);
     // A request an earlier run had already claimed is finished, not judged again:
     // since that claim no refund was possible, the rail may already hold the
-    // payout, and asking again is safe (the reference is the idempotency key).
-    if (!p.payoutRequestedAt) {
+    // payout, and asking again is safe while inside the rail's idempotency window.
+    if (p.payoutRequestedAt) {
+      const elapsed = Date.now() - p.payoutRequestedAt.getTime();
+      if (elapsed >= PAYOUT_AMBIGUOUS_RETRY_WINDOW_MS) {
+        // Past the safe idempotency window (~20h vs PayMongo's ~24h): do NOT
+        // automatically re-POST; hold for manual reconciliation instead.
+        await escalatePayoutManualReview(p, "payout_ambiguous_window_expired", {
+          payoutRequestedAt: p.payoutRequestedAt.toISOString(),
+        });
+        return;
+      }
+    } else {
       if (p.escrowJobId) {
         // A payout is only requested against crypto the escrow still holds, with
         // time left on it. This is also what stops a payment from going on after
@@ -520,47 +1054,137 @@ async function stepRequestPayout(p: PaymentWithRels): Promise<void> {
         if (hold === "refunded") throw new Error(ESCROW_EXPIRED_REASON);
         if (hold === "unknown") {
           // The contract cannot be read; the payout waits until it can.
-          await enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
+          await safeEnqueueSettle(p.id, PAYOUT_RECHECK_MS);
           return;
         }
       }
       if (!(await claimPayoutRequest(p))) {
-        // A refund of this payment has started; see shortly how it ended.
-        await enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
+        // A refund of this payment (or another payout worker) has claimed it; re-check shortly.
+        await safeEnqueueSettle(p.id, PAYOUT_RECHECK_MS);
         return;
       }
     }
     // The rail retries internally with the payment reference as its idempotency
     // key, so a retried request never pays the merchant twice.
-    const res = await submitPayout(p);
+    let res: PayoutResult;
+    try {
+      res = await submitPayout(p, { isRetry: isRetryAfterClaim });
+    } catch (err) {
+      // ONLY a definitive rejection on a fresh first claim (zero prior ambiguity)
+      // may trigger an automatic crypto refund. Once a previous worker already
+      // claimed `payoutRequestedAt`, any later error (including 401/422 after key
+      // rotation) stays ambiguous and MUST NOT auto-refund.
+      if (!isRetryAfterClaim && isDefinitivePayoutRejection(err)) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new DefinitiveFirstAttemptRejectionError(msg, err);
+      }
+      if (requiresImmediateManualReview(err)) {
+        await escalatePayoutManualReview(p, manualReviewReasonCode(err), {
+          isRetryAfterClaim,
+          step: "request_payout",
+        });
+        return;
+      }
+      captureException(err, {
+        source: "settle",
+        paymentId: p.id,
+        reference: p.reference,
+        step: "request_payout_ambiguous",
+        isRetryAfterClaim,
+        moneyAtRisk: true,
+      });
+      const alreadyAudited = await db.auditLog
+        .findFirst({
+          where: { action: "payment.payout_outcome_ambiguous", target: p.id },
+          select: { id: true },
+        })
+        .catch(() => null);
+      if (!alreadyAudited) {
+        await safeAudit({
+          action: "payment.payout_outcome_ambiguous",
+          target: p.id,
+          metadata: {
+            reference: p.reference,
+            isRetryAfterClaim,
+            reason: err instanceof Error ? err.message.slice(0, 300) : String(err).slice(0, 300),
+          },
+        });
+      }
+      await safeEnqueueSettle(p.id, PAYOUT_RECHECK_MS);
+      return;
+    }
     payoutRef = res.payoutRef;
-    await db.payment.update({ where: { id: p.id }, data: { payoutRef } });
-    capturePayoutEvent("payment_payout_submitted", p, {
-      payout_ref: payoutRef,
-      xendit_payload: railPayload(res.raw),
-    });
+    try {
+      await db.payment.update({ where: { id: p.id }, data: { payoutRef } });
+      capturePayoutEvent("payment_payout_submitted", p, {
+        payout_ref: payoutRef,
+        xendit_payload: railPayload(res.raw),
+      });
+    } catch (err) {
+      // PayMongo/Xendit ALREADY accepted the payout (`payoutRef` is known). A local
+      // DB/analytics failure here must NEVER reach handleFailure() and refund crypto.
+      captureException(err, {
+        source: "settle",
+        paymentId: p.id,
+        reference: p.reference,
+        payoutRef,
+        step: "persist_payout_ref",
+        moneyAtRisk: true,
+      });
+      await safeEnqueueSettle(p.id, PAYOUT_RECHECK_MS);
+      return;
+    }
   }
-  await applyTransition(db, p, PaymentStatus.PAYOUT_SUBMITTED, { payoutRef });
+  try {
+    await applyTransition(db, p, PaymentStatus.PAYOUT_SUBMITTED, { payoutRef });
+  } catch (err) {
+    if (isStatusChanged(err)) throw err;
+    // Payout is already accepted by the rail; never let a local DB failure refund it.
+    captureException(err, {
+      source: "settle",
+      paymentId: p.id,
+      reference: p.reference,
+      payoutRef,
+      step: "transition_payout_submitted",
+      moneyAtRisk: true,
+    });
+    await safeEnqueueSettle(p.id, PAYOUT_RECHECK_MS);
+  }
 }
 
 /** Pays the merchant's bank account, or the scanned code when no merchant owns it. */
-function submitPayout(p: PaymentWithRels): Promise<PayoutResult> {
+function submitPayout(p: PaymentWithRels, opts: { isRetry?: boolean } = {}): Promise<PayoutResult> {
   const ref = p.reference;
   const phpAmount = dec(p.amountPhp.toString());
   if (p.merchant) {
+    let accountNumber: string;
+    try {
+      accountNumber = decryptSecret(p.merchant.accountNumber);
+    } catch (err) {
+      throw new PreSendPayoutError(`Failed to decrypt settlement account for ${ref}`, err);
+    }
     return rail.createPayout({
       ref,
       phpAmount,
       bank: {
         bankCode: p.merchant.settlementBankCode,
         accountName: p.merchant.accountName,
-        accountNumber: decryptSecret(p.merchant.accountNumber),
+        accountNumber,
       },
       receiptEmail: p.merchant.payoutEmail,
+      isRetry: opts.isRetry,
     });
   }
-  if (!p.qrphRaw) throw new Error(`Payment ${ref} has no merchant and no QR code to pay`);
-  return qrRail().createQrPayout({ ref, phpAmount, qrString: p.qrphRaw });
+  if (!p.qrphRaw) {
+    throw new PreSendPayoutError(`Payment ${ref} has no merchant and no QR code to pay`);
+  }
+  let targetQrRail: ReturnType<typeof qrRail>;
+  try {
+    targetQrRail = qrRail();
+  } catch (err) {
+    throw new PreSendPayoutError(err instanceof Error ? err.message : String(err), err);
+  }
+  return targetQrRail.createQrPayout({ ref, phpAmount, qrString: p.qrphRaw });
 }
 
 /**
@@ -575,12 +1199,18 @@ async function claimPayoutRequest(p: PaymentWithRels): Promise<boolean> {
       id: p.id,
       status: PaymentStatus.STELLAR_CONFIRMED,
       payoutRef: null,
+      payoutRequestedAt: null,
       refundTxHash: null,
       // A refund attempt left unfinished this long has expired without moving
       // anything (the escrow job is still held, or this point is never reached).
-      OR: [
-        { refundSubmittedAt: null },
-        { refundSubmittedAt: { lt: new Date(Date.now() - ESCROW_REFUND_RECLAIM_MS) } },
+      AND: [
+        NOT_MANUAL_REVIEW_FILTER,
+        {
+          OR: [
+            { refundSubmittedAt: null },
+            { refundSubmittedAt: { lt: new Date(Date.now() - ESCROW_REFUND_RECLAIM_MS) } },
+          ],
+        },
       ],
     },
     data: { payoutRequestedAt: new Date() },
@@ -590,7 +1220,28 @@ async function claimPayoutRequest(p: PaymentWithRels): Promise<boolean> {
 
 // PAYOUT_SUBMITTED → SETTLED | (FAILED payout throws → refund) | unchanged while pending
 async function stepCheckPayout(p: PaymentWithRels): Promise<void> {
-  const status = await payoutRailFor(p).getPayoutStatus(p.payoutRef!);
+  let status: PayoutStatus;
+  try {
+    status = await payoutRailFor(p).getPayoutStatus(p.payoutRef!);
+  } catch (err) {
+    if (requiresImmediateManualReview(err)) {
+      await escalatePayoutManualReview(p, manualReviewReasonCode(err), {
+        payoutRef: p.payoutRef,
+        step: "check_payout",
+      });
+      return;
+    }
+    // A transient failure while reading payout status must never trigger a crypto
+    // refund: the payout is already submitted at the rail and may still succeed.
+    captureException(err, {
+      source: "settle",
+      paymentId: p.id,
+      reference: p.reference,
+      step: "check_payout",
+    });
+    await safeEnqueueSettle(p.id, PAYOUT_RECHECK_MS);
+    return;
+  }
   if (status.state === "PENDING") {
     // Only a merchant payout on Xendit's simulator; a QR payout waits for its result.
     if (p.merchantId && fastSettleEnabled()) return settleOnAccept(p, status);
@@ -599,6 +1250,7 @@ async function stepCheckPayout(p: PaymentWithRels): Promise<void> {
     // payment stays open and is settled or refunded by how the payout ends.
     if (p.escrowJobId && (await escrowHold(p)) === "expired") {
       const stopped = await cancelPayout(p);
+      if (stopped === "manual_review") return;
       if (stopped?.state === "FAILED") {
         capturePayoutEvent(
           "payment_payout_cancelled",
@@ -618,9 +1270,9 @@ async function stepCheckPayout(p: PaymentWithRels): Promise<void> {
         return;
       }
     }
-    // Check again shortly. The Xendit webhook usually arrives first; this keeps a
+    // Check again shortly. The webhook usually arrives first; this keeps a
     // payout moving where no webhook can reach us (local dev) or one is missed.
-    await enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
+    await safeEnqueueSettle(p.id, PAYOUT_RECHECK_MS);
     return;
   }
   capturePayoutEvent(
@@ -629,38 +1281,82 @@ async function stepCheckPayout(p: PaymentWithRels): Promise<void> {
     payoutResultProperties(p.payoutRef!, status),
   );
   if (status.state === "FAILED") {
-    throw new Error(payoutFailedReason(p.payoutRef!, status.failureCode));
+    throw new PayoutTerminalFailedError(payoutFailedReason(p.payoutRef!, status.failureCode));
   }
   await markSettled(p, status);
 }
 
 /**
  * PAYOUT_SUBMITTED → SETTLED. Returns false when the escrow release has to be
- * retried first, leaving the payment where it was.
+ * retried first (or when reported settlement amount contradicts `amountPhp`),
+ * leaving the payment where it was.
  */
 async function markSettled(
   p: PaymentWithRels,
   status: PayoutStatus,
   detail: Record<string, string | boolean | undefined> = {},
 ): Promise<boolean> {
+  // Verify the rail's settled amount matches the quoted PHP amount before
+  // releasing escrow and marking SETTLED (covers both normal polling and the
+  // escrow-deadline cancelPayout -> SETTLED branch). Skipped only for Xendit
+  // test-mode fastSettle, where the payout is still PENDING at the rail.
+  if (detail.fastSettle !== true) {
+    const expectedPhp = dec(p.amountPhp.toString());
+    if (
+      !status.netPhp ||
+      !status.netPhp.isFinite() ||
+      !status.netPhp.greaterThan(0) ||
+      status.netPhp.decimalPlaces() > 2 ||
+      !status.netPhp.equals(expectedPhp)
+    ) {
+      await escalatePayoutManualReview(p, "payout_amount_mismatch", {
+        payoutRef: p.payoutRef,
+        expectedPhp: expectedPhp.toFixed(2),
+        reportedNetPhp: status.netPhp ? status.netPhp.toString() : null,
+        railStatus: status.railStatus,
+      });
+      return false;
+    }
+  }
+  // Re-check manual-review hold right before releasing escrow AND enforce
+  // NOT_MANUAL_REVIEW_FILTER atomically on the Payment row inside the
+  // settlement transaction so an overlapping worker that commits a hold cannot
+  // be overwritten by automatic settlement.
+  if (await isUnderManualReview(db, p.id)) return false;
   if (p.escrowJobId && !p.escrowReleaseTxHash && !(await releaseEscrow(p))) return false;
+  const feeUnknown = status.feePhp === undefined;
   const feePhp = dec(status.feePhp?.toString() ?? "0");
   const netPhp = status.netPhp
     ? dec(status.netPhp.toString())
     : dec(p.amountPhp.toString()).minus(feePhp);
-  await db.payment.update({
-    where: { id: p.id },
-    data: {
-      netSettledPhp: netPhp.toFixed(2),
-      payoutFeePhp: feePhp.toFixed(2),
-      settledAt: new Date(),
-    },
+  return db.$transaction(async (tx) => {
+    if (await isUnderManualReview(tx, p.id)) return false;
+    const claimed = await tx.payment.updateMany({
+      where: {
+        id: p.id,
+        status: p.status,
+        ...NOT_MANUAL_REVIEW_FILTER,
+      },
+      data: {
+        netSettledPhp: netPhp.toFixed(2),
+        payoutFeePhp: feePhp.toFixed(2),
+        settledAt: new Date(),
+      },
+    });
+    if (claimed.count === 0) return false;
+    await applyTransition(
+      tx,
+      p,
+      PaymentStatus.SETTLED,
+      {
+        netSettledPhp: netPhp.toFixed(2),
+        ...(feeUnknown ? { feeUnknown: true } : { payoutFeePhp: feePhp.toFixed(2) }),
+        ...detail,
+      },
+      { extraWhere: NOT_MANUAL_REVIEW_FILTER },
+    );
+    return true;
   });
-  await applyTransition(db, p, PaymentStatus.SETTLED, {
-    netSettledPhp: netPhp.toFixed(2),
-    ...detail,
-  });
-  return true;
 }
 
 /**
@@ -676,7 +1372,7 @@ async function settleOnAccept(p: PaymentWithRels, status: PayoutStatus): Promise
     p,
     payoutResultProperties(p.payoutRef!, status),
   );
-  await enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
+  await queues.enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
 }
 
 /**
@@ -702,7 +1398,7 @@ async function verifyFastSettle(p: PaymentWithRels): Promise<void> {
   const status = await payoutRailFor(p).getPayoutStatus(p.payoutRef);
   const overdue = Date.now() - settled.createdAt.getTime() > FAST_SETTLE_VERIFY_WINDOW_MS;
   if (status.state === "PENDING" && !overdue) {
-    await enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
+    await queues.enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
     return;
   }
   await audit({
@@ -765,10 +1461,17 @@ async function escrowHold(
  * Asks the rail to stop the payment's payout. Null when the rail could not be
  * asked: not knowing must never cancel a payment whose payout may still be paid.
  */
-async function cancelPayout(p: PaymentWithRels): Promise<PayoutStatus | null> {
+async function cancelPayout(p: PaymentWithRels): Promise<PayoutStatus | "manual_review" | null> {
   try {
     return await payoutRailFor(p).cancelPayout(p.payoutRef!);
   } catch (err) {
+    if (requiresImmediateManualReview(err)) {
+      await escalatePayoutManualReview(p, manualReviewReasonCode(err), {
+        payoutRef: p.payoutRef,
+        step: "payout_cancel",
+      });
+      return "manual_review";
+    }
     captureException(err, {
       source: "settle",
       paymentId: p.id,
@@ -786,24 +1489,33 @@ async function cancelPayout(p: PaymentWithRels): Promise<PayoutStatus | null> {
  * the settle job does not refund it.
  */
 async function cancelAtDeadline(p: PaymentWithRels): Promise<void> {
+  if (await isUnderManualReview(db, p.id)) return;
   const cancelled = await db.$transaction(async (tx) => {
-    // Only while the payment's payout is as this job saw it. If another job has
-    // started a payout request meanwhile, the payment is not cancelled: the rail
-    // may be about to pay it.
+    if (await isUnderManualReview(tx, p.id)) return false;
+    // Only while the payment's payout is as this job saw it and no manual-review
+    // hold has been stamped on the row. If another job has started a payout
+    // request or escalated the payment meanwhile, do not cancel it.
     const still = await tx.payment.updateMany({
       where: {
         id: p.id,
         status: p.status,
         payoutRef: p.payoutRef,
         payoutRequestedAt: p.payoutRequestedAt,
+        ...NOT_MANUAL_REVIEW_FILTER,
       },
       data: { failureReason: PAYMENT_CANCELLED_REASON },
     });
     if (still.count === 0) return false;
-    await applyTransition(tx, p, PaymentStatus.REFUND_PENDING, {
-      failureReason: PAYMENT_CANCELLED_REASON,
-      [AWAITS_PAYER_REFUND_DETAIL]: true,
-    });
+    await applyTransition(
+      tx,
+      p,
+      PaymentStatus.REFUND_PENDING,
+      {
+        failureReason: PAYMENT_CANCELLED_REASON,
+        [AWAITS_PAYER_REFUND_DETAIL]: true,
+      },
+      { extraWhere: NOT_MANUAL_REVIEW_FILTER },
+    );
     return true;
   });
   if (!cancelled) return;
@@ -853,7 +1565,7 @@ async function verifyExpiredPayout(p: PaymentWithRels): Promise<void> {
   const status = await payoutRailFor(p).getPayoutStatus(p.payoutRef);
   const overdue = Date.now() - expired.createdAt.getTime() > FAST_SETTLE_VERIFY_WINDOW_MS;
   if (status.state === "PENDING" && !overdue) {
-    await enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
+    await queues.enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
     return;
   }
   await audit({
@@ -912,6 +1624,10 @@ async function escrowFeeCharged(p: PaymentWithRels): Promise<Decimal | null> {
  * PAYOUT_SUBMITTED, is re-checked shortly, and the reconcile job re-drives it too.
  */
 async function releaseEscrow(p: PaymentWithRels): Promise<boolean> {
+  // Re-check manual-review hold AND verify our distributed lock lease is still
+  // actively held right before submitting an irreversible on-chain escrow release.
+  if (await isUnderManualReview(db, p.id)) return false;
+  if (!(await assertCurrentPaymentLockHeld(p.id))) return false;
   const escrow = escrowFor(p.asset);
   const jobId = escrowJob(p);
   try {
@@ -933,7 +1649,7 @@ async function releaseEscrow(p: PaymentWithRels): Promise<boolean> {
           target: p.id,
           metadata: { reference: p.reference, escrowJobId: p.escrowJobId },
         });
-        throw new Error(ESCROW_EXPIRED_REASON);
+        throw new EscrowAlreadyRefundedOnChainError(ESCROW_EXPIRED_REASON);
       }
     }
     captureException(err, {
@@ -942,7 +1658,7 @@ async function releaseEscrow(p: PaymentWithRels): Promise<boolean> {
       reference: p.reference,
       step: "escrow_release",
     });
-    await enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
+    await queues.enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
     return false;
   }
 }
@@ -1024,43 +1740,49 @@ async function stepRefundEscrow(p: PaymentWithRels): Promise<void> {
     return;
   }
   if (!txHash) {
-    treasurySecret(); // fail before claiming if the admin key is missing
-    // Claim the refund atomically, as in stepRefund. A marker left by a crashed
-    // attempt is not ambiguous here: the contract refunds a job at most once, and
-    // get_job says whether it did. It is reclaimed once that attempt has expired.
-    const claimed = await db.payment.updateMany({
-      where: {
-        id: p.id,
-        refundTxHash: null,
-        OR: [
-          { refundSubmittedAt: null },
-          { refundSubmittedAt: { lt: new Date(Date.now() - ESCROW_REFUND_RECLAIM_MS) } },
-        ],
-      },
-      data: { refundSubmittedAt: new Date() },
-    });
-    if (claimed.count === 0) return; // another job is refunding it
-    try {
-      txHash = (await escrow.refund(jobId)).txHash;
-    } catch (err) {
-      if (err instanceof EscrowContractError && err.code === "NotHeld") {
-        const job = await escrow.getJob(jobId);
-        // Released means the treasury has the crypto; a person has to refund it.
-        if (job?.status !== "Refunded") throw err;
-        // An earlier attempt refunded it but never saved the hash.
-      } else {
-        // Rejected at simulation or failed on-chain: nothing moved, retry is safe.
-        const nothingMoved =
-          err instanceof EscrowContractError ||
-          (err instanceof EscrowTxFailedError && err.status === "FAILED");
-        if (nothingMoved) {
-          await db.payment.update({ where: { id: p.id }, data: { refundSubmittedAt: null } });
+    // Check on-chain first: if the escrow job was already refunded (e.g. payer
+    // reclaimed after deadline, or an earlier refund landed without saving its
+    // hash), close cleanly without requiring the admin signer or sending another tx.
+    const existingJob = await escrow.getJob(jobId).catch(() => null);
+    if (existingJob?.status !== "Refunded") {
+      treasurySecret(); // fail before claiming if the admin key is missing
+      // Claim the refund atomically, as in stepRefund. A marker left by a crashed
+      // attempt is not ambiguous here: the contract refunds a job at most once, and
+      // get_job says whether it did. It is reclaimed once that attempt has expired.
+      const claimed = await db.payment.updateMany({
+        where: {
+          id: p.id,
+          refundTxHash: null,
+          OR: [
+            { refundSubmittedAt: null },
+            { refundSubmittedAt: { lt: new Date(Date.now() - ESCROW_REFUND_RECLAIM_MS) } },
+          ],
+        },
+        data: { refundSubmittedAt: new Date() },
+      });
+      if (claimed.count === 0) return; // another job is refunding it
+      try {
+        txHash = (await escrow.refund(jobId)).txHash;
+      } catch (err) {
+        if (err instanceof EscrowContractError && err.code === "NotHeld") {
+          const job = await escrow.getJob(jobId);
+          // Released means the treasury has the crypto; a person has to refund it.
+          if (job?.status !== "Refunded") throw err;
+          // An earlier attempt refunded it but never saved the hash.
+        } else {
+          // Rejected at simulation or failed on-chain: nothing moved, retry is safe.
+          const nothingMoved =
+            err instanceof EscrowContractError ||
+            (err instanceof EscrowTxFailedError && err.status === "FAILED");
+          if (nothingMoved) {
+            await db.payment.update({ where: { id: p.id }, data: { refundSubmittedAt: null } });
+          }
+          throw err;
         }
-        throw err;
       }
-    }
-    if (txHash) {
-      await db.payment.update({ where: { id: p.id }, data: { refundTxHash: txHash } });
+      if (txHash) {
+        await db.payment.update({ where: { id: p.id }, data: { refundTxHash: txHash } });
+      }
     }
   } else {
     // Saved by an earlier run that stopped before crediting; a fresh refund above
@@ -1074,7 +1796,7 @@ async function stepRefundEscrow(p: PaymentWithRels): Promise<void> {
   await creditRefund(p, txHash);
   // After the payer's own refund the payout may still be paid; see how it ends.
   if (p.payoutRef && (await expiredEvent(p.id))) {
-    await enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
+    await queues.enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
   }
 }
 
@@ -1211,25 +1933,13 @@ function capturePayoutEvent(
       ? {
           bank_code: m.settlementBankCode,
           bank_name: m.settlementBankName,
-          bank_account_number: accountNumberForTrail(m.accountNumber),
           bank_account_last4: m.accountNumberLast4,
-          bank_account_name: m.accountName,
-          payout_email: m.payoutEmail,
         }
-      : { unregistered_qr: true, payee_name: p.payeeName }),
+      : { unregistered_qr: true }),
     ...extra,
   };
   if (m) captureUserEvent(event, { id: m.userId, role: "MERCHANT" }, props);
   captureUserEvent(event, { id: p.payerId, role: "PAYER" }, props);
-}
-
-/** The merchant's decrypted account number; undefined if it cannot be decrypted. */
-function accountNumberForTrail(encrypted: string): string | undefined {
-  try {
-    return decryptSecret(encrypted);
-  } catch {
-    return undefined;
-  }
 }
 
 function payoutResultProperties(
@@ -1268,13 +1978,52 @@ async function handleFailure(p: PaymentWithRels, err: unknown): Promise<void> {
     return;
   }
 
+  // Payout safety invariant: once a payout may have been sent to the rail
+  // (PAYOUT_SUBMITTED, or STELLAR_CONFIRMED with payoutRequestedAt set), NEVER
+  // automatically transition to REFUND_PENDING on an arbitrary local/network
+  // error. Only an explicit terminal FAILED payout or a verified first-attempt
+  // pre-send/4xx rejection may trigger an automatic crypto refund.
+  if (
+    current.status === PaymentStatus.PAYOUT_SUBMITTED &&
+    !(err instanceof PayoutTerminalFailedError) &&
+    !(err instanceof EscrowAlreadyRefundedOnChainError)
+  ) {
+    return;
+  }
+  if (
+    current.status === PaymentStatus.STELLAR_CONFIRMED &&
+    current.payoutRequestedAt !== null &&
+    !(err instanceof DefinitiveFirstAttemptRejectionError)
+  ) {
+    return;
+  }
+
   if (XLM_MOVED.has(current.status)) {
-    // Crypto already left the wallet → refund branch.
-    await db.$transaction(async (tx) => {
-      await tx.payment.update({ where: { id: p.id }, data: { failureReason: reason } });
-      await applyTransition(tx, current, PaymentStatus.REFUND_PENDING, { failureReason: reason });
+    // Crypto already left the wallet → refund branch (unless another overlapping
+    // job has flagged this payment for manual review).
+    if (await isUnderManualReview(db, p.id)) return;
+    const movedToRefund = await db.$transaction(async (tx) => {
+      if (await isUnderManualReview(tx, p.id)) return false;
+      const claimed = await tx.payment.updateMany({
+        where: {
+          id: p.id,
+          status: current.status,
+          ...NOT_MANUAL_REVIEW_FILTER,
+        },
+        data: { failureReason: reason },
+      });
+      if (claimed.count === 0) return false;
+      await applyTransition(
+        tx,
+        current,
+        PaymentStatus.REFUND_PENDING,
+        { failureReason: reason },
+        { extraWhere: NOT_MANUAL_REVIEW_FILTER },
+      );
+      return true;
     });
-    await enqueueSettle(p.id); // drive REFUND_PENDING → REFUNDED
+    if (!movedToRefund || (await isUnderManualReview(db, p.id))) return;
+    await queues.enqueueSettle(p.id); // drive REFUND_PENDING → REFUNDED
     return;
   }
 

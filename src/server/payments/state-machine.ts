@@ -78,6 +78,7 @@ export async function applyTransition(
   payment: { id: string; status: PaymentStatus },
   toStatus: PaymentStatus,
   detail?: Prisma.InputJsonValue,
+  opts?: { extraWhere?: Prisma.PaymentWhereInput },
 ): Promise<Payment> {
   if (!canTransition(payment.status, toStatus)) {
     throw conflict(`illegal transition ${payment.status} -> ${toStatus}`);
@@ -87,7 +88,7 @@ export async function applyTransition(
   // cannot both move it: the second finds the status changed and is refused,
   // and its transaction, with whatever it wrote before this, is rolled back.
   const moved = await client.payment.updateMany({
-    where: { id: payment.id, status: payment.status },
+    where: { id: payment.id, status: payment.status, ...(opts?.extraWhere ?? {}) },
     data: { status: toStatus },
   });
   if (moved.count === 0) {

@@ -4,6 +4,7 @@ import { dec, phpToAsset, Decimal } from "@/lib/money";
 import { db } from "@/server/db";
 import { rail } from "@/server/rails";
 import { anyQrEnabled, unregisteredQrMaxPhp } from "@/server/rails/qr";
+import { INSTAPAY_MAX_CENTAVOS } from "@/server/rails/paymongo";
 import { decodeQrph } from "@/server/qrph/decode";
 import { resolveMerchant } from "@/server/qrph/resolve";
 import { walletService } from "@/server/stellar/wallet";
@@ -139,10 +140,32 @@ async function resolvePayee(input: CreateQuoteInput): Promise<Payee> {
 }
 
 export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteResult> {
+  if (
+    !input.amountPhp.isFinite() ||
+    !input.amountPhp.greaterThan(0) ||
+    input.amountPhp.decimalPlaces() > 2
+  ) {
+    throw badRequest("Amount must be a positive peso amount with at most 2 decimal places.");
+  }
   const asset: PaymentAsset = input.asset ?? "XLM";
   assertAssetEnabled(asset); // gated behind PAYMENT_ASSETS
 
   const payee = await resolvePayee(input);
+
+  const railEnv = (process.env.PAYMENT_RAIL ?? "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .toLowerCase();
+  const instaPayMaxPhp = dec(INSTAPAY_MAX_CENTAVOS).dividedBy(100);
+  if (
+    payee.merchantId !== null &&
+    railEnv === "paymongo" &&
+    input.amountPhp.greaterThan(instaPayMaxPhp)
+  ) {
+    throw badRequest(
+      `Single merchant payouts over InstaPay are limited to ₱${instaPayMaxPhp.toFixed(2)}.`,
+    );
+  }
 
   const { wallet, own } = await payingWallet(input.payerId);
 

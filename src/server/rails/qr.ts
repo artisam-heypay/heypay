@@ -6,8 +6,9 @@ import "server-only";
 import { dec, type Decimal } from "@/lib/money";
 import { rail } from "@/server/rails";
 import { mockQrRail } from "@/server/rails/mock";
-import { paymongoQrRail } from "@/server/rails/paymongo";
+import { assertPaymongoKey, paymongoQrRail } from "@/server/rails/paymongo";
 import type { PayoutTracker, QrPayoutRail } from "@/server/rails/provider";
+import { isMainnet } from "@/server/stellar/horizon";
 
 const DEFAULT_MAX_PHP = "5000";
 
@@ -16,8 +17,18 @@ function selectedQrRail(): QrPayoutRail | null {
     .trim()
     .replace(/^["']+|["']+$/g, "")
     .toLowerCase();
-  if (name === "paymongo") return paymongoQrRail;
-  if (name === "mock") return mockQrRail;
+  if (name === "paymongo") {
+    if (process.env.NEXT_PHASE !== "phase-production-build") {
+      assertPaymongoKey(process.env.PAYMONGO_SECRET_KEY?.trim() ?? "");
+    }
+    return paymongoQrRail;
+  }
+  if (name === "mock") {
+    if (isMainnet()) {
+      throw new Error("QR_PAYOUT_RAIL=mock is not permitted on Stellar mainnet");
+    }
+    return mockQrRail;
+  }
   return null;
 }
 

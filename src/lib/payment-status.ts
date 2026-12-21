@@ -36,6 +36,16 @@ export function bankRefusedPayout(failureReason: string | null | undefined): boo
   return /^Payout \S+ failed: /.test(failureReason ?? "");
 }
 
+/**
+ * Prefix stamped onto `Payment.failureReason` when a payment is held for
+ * manual operator reconciliation. Visible to admins, hidden from payers.
+ */
+export const MANUAL_REVIEW_FAILURE_PREFIX = "manual_review:";
+
+export function isManualReviewFailureReason(reason: string | null | undefined): boolean {
+  return typeof reason === "string" && reason.startsWith(MANUAL_REVIEW_FAILURE_PREFIX);
+}
+
 export function statusLabel(s: PaymentStatus | string): string {
   return LABELS[s as PaymentStatus] ?? String(s);
 }
