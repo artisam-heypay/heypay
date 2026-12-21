@@ -15,10 +15,17 @@ if [[ -z "$TREASURY_PUBLIC_KEY" ]]; then
   exit 1
 fi
 
-# A plain assignment (not a command prefix) so `set -e` stops on a failed decrypt.
-ESCROW_ADMIN="$(node --env-file=.env --conditions=react-server --import tsx --input-type=module -e '
+# Prefer a named Stellar CLI secure-store / Ledger identity (ESCROW_ADMIN_IDENTITY)
+# so no raw secret ever enters the environment. When falling back to decrypting
+# HEYPAY_TREASURY_SECRET_ENC from .env, pass it only via env (STELLAR_ACCOUNT
+# inside escrow-deploy.sh), never as a CLI argument.
+if [[ -n "${ESCROW_ADMIN_IDENTITY:-}" ]]; then
+  ESCROW_ADMIN="$ESCROW_ADMIN_IDENTITY" ESCROW_EXPECT_ADMIN="$TREASURY_PUBLIC_KEY" scripts/escrow-deploy.sh
+else
+  # A plain assignment (not a command prefix) so `set -e` stops on a failed decrypt.
+  ESCROW_ADMIN="$(node --env-file=.env --conditions=react-server --import tsx --input-type=module -e '
 const { decryptSecret } = await import(process.cwd() + "/src/server/crypto/envelope.ts");
 process.stdout.write(decryptSecret(process.env.HEYPAY_TREASURY_SECRET_ENC ?? ""));
 ')"
-
-ESCROW_ADMIN="$ESCROW_ADMIN" ESCROW_EXPECT_ADMIN="$TREASURY_PUBLIC_KEY" scripts/escrow-deploy.sh
+  ESCROW_ADMIN="$ESCROW_ADMIN" ESCROW_EXPECT_ADMIN="$TREASURY_PUBLIC_KEY" scripts/escrow-deploy.sh
+fi
