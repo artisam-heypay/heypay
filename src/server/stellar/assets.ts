@@ -24,6 +24,7 @@ import "server-only";
 import { Asset } from "@stellar/stellar-sdk";
 import { isIssuedAsset, type PaymentAsset } from "@/lib/assets";
 import { serverError } from "@/lib/errors";
+import { isMainnet } from "@/server/stellar/horizon";
 
 const ISSUER_ENV_KEY: Record<Exclude<PaymentAsset, "XLM">, string> = {
   USDC: "USDC_ASSET_ISSUER",
@@ -46,10 +47,6 @@ const TESTNET_ISSUER: Record<Exclude<PaymentAsset, "XLM">, string> = {
   USDC: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
   USDT: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5",
 };
-
-function isMainnet(): boolean {
-  return process.env.STELLAR_NETWORK === "mainnet";
-}
 
 /** Stellar asset code as it appears on-chain (`balances[].asset_code`). */
 export function assetCode(asset: PaymentAsset): string {

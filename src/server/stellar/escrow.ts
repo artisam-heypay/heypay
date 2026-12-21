@@ -12,7 +12,7 @@ import { decryptSecret } from "@/server/crypto/envelope";
 import { Client, Error as ContractErrors, type Job } from "./escrow-bindings";
 import { resolveStellarAsset } from "./assets";
 import { escrowContractEnvKey, escrowContractId } from "./escrow-config";
-import { getNetworkPassphrase } from "./horizon";
+import { getNetworkPassphrase, isMainnet } from "./horizon";
 
 /** The escrow contract's `Error` enum, by name. */
 export type EscrowErrorCode =
@@ -132,7 +132,21 @@ let defaultServer: rpc.Server | null = null;
 
 function getSorobanRpc(): rpc.Server {
   if (!defaultServer) {
-    const url = requireEnv("SOROBAN_RPC_URL");
+    const url = requireEnv("SOROBAN_RPC_URL").trim();
+    if (isMainnet()) {
+      if (!url.startsWith("https://")) {
+        throw new Error("SOROBAN_RPC_URL must use https:// on Stellar mainnet");
+      }
+      let host = "";
+      try {
+        host = new URL(url).hostname.toLowerCase();
+      } catch {
+        throw new Error("SOROBAN_RPC_URL is not a valid URL");
+      }
+      if (host.includes("testnet") || host.includes("futurenet")) {
+        throw new Error(`SOROBAN_RPC_URL (${host}) points to a test network on Stellar mainnet`);
+      }
+    }
     defaultServer = new rpc.Server(url, { allowHttp: url.startsWith("http://") });
   }
   return defaultServer;

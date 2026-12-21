@@ -1,0 +1,28 @@
+# .github/workflows/audit.yml
+# ci.yml only audits on a push to main or a PR, so a branch nobody pushes to can
+# sit on a newly published advisory unflagged. This audits main and develop
+# every day. Scheduled runs use this file from the default branch (develop).
+name: audit
+on:
+  schedule:
+    - cron: "17 1 * * *"
+  workflow_dispatch:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [main, develop]
+    name: audit (${{ matrix.ref }})
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+
+      - uses: pnpm/action-setup@v4
+
+      # pnpm audit reads the lockfile, so no install is needed.
+      - name: Audit (prod deps)
+        run: pnpm audit --prod

@@ -1,6 +1,9 @@
 # syntax=docker/dockerfile:1.7
 # ---- Base: Node 22 + pnpm via corepack ----
-FROM node:22-bookworm-slim AS base
+# Pinned to a patched Node release by digest (CVE-2026-111497 & Dec 2026 release
+# 22.24.0), so a rebuild never silently reuses an older base. Keep in step with
+# ci.yml and engines.
+FROM node:22.24.0-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS base
 ENV PNPM_HOME="/pnpm" PATH="/pnpm:$PATH"
 RUN corepack enable
 WORKDIR /app
