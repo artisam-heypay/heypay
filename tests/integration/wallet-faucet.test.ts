@@ -165,6 +165,7 @@ describe("POST /api/wallet/faucet", () => {
   });
 
   it("is off on mainnet when only the passphrase says so", async () => {
+    delete process.env.STELLAR_NETWORK;
     process.env.STELLAR_NETWORK_PASSPHRASE = Networks.PUBLIC;
     const { user } = await signIn();
     expect((await postFaucet(req(), noParams)).status).toBe(404);

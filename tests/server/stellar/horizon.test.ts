@@ -40,9 +40,18 @@ describe("horizon singleton", () => {
     expect(isMainnet()).toBe(false);
     process.env.STELLAR_NETWORK = "mainnet";
     expect(isMainnet()).toBe(true);
-    process.env.STELLAR_NETWORK = "testnet";
+    delete process.env.STELLAR_NETWORK;
     process.env.STELLAR_NETWORK_PASSPHRASE = Networks.PUBLIC;
     expect(isMainnet()).toBe(true);
+  });
+
+  it("refuses a network setting that contradicts the passphrase", () => {
+    process.env.STELLAR_NETWORK = "testnet";
+    process.env.STELLAR_NETWORK_PASSPHRASE = Networks.PUBLIC;
+    expect(() => isMainnet()).toThrow(/conflicts/);
+    process.env.STELLAR_NETWORK = "mainnet";
+    process.env.STELLAR_NETWORK_PASSPHRASE = Networks.TESTNET;
+    expect(() => isMainnet()).toThrow(/conflicts/);
   });
 
   it("throws when STELLAR_HORIZON_URL is missing", () => {

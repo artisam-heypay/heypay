@@ -1,3 +1,4 @@
+import { Networks } from "@stellar/stellar-sdk";
 import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import {
   assetIssuer,
@@ -12,6 +13,13 @@ const OTHER_ISSUER = "GDEWOLMOPAVRTGNJVWOE6U6LHZVAWIJZVWM6PDLCFTUTJJEKSU32TO5W";
 const TESTNET_ISSUER = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
 
 const network = process.env.STELLAR_NETWORK;
+const passphrase = process.env.STELLAR_NETWORK_PASSPHRASE;
+
+/** Mainnet needs both settings to agree; the network guard rejects a mix. */
+function useMainnet(): void {
+  process.env.STELLAR_NETWORK = "mainnet";
+  process.env.STELLAR_NETWORK_PASSPHRASE = Networks.PUBLIC;
+}
 
 beforeEach(() => {
   process.env.STELLAR_NETWORK = "testnet";
@@ -20,6 +28,8 @@ afterEach(() => {
   delete process.env.USDT_ASSET_ISSUER;
   delete process.env.USDC_ASSET_ISSUER;
   process.env.STELLAR_NETWORK = network;
+  if (passphrase === undefined) delete process.env.STELLAR_NETWORK_PASSPHRASE;
+  else process.env.STELLAR_NETWORK_PASSPHRASE = passphrase;
 });
 
 describe("issuer defaults", () => {
@@ -36,7 +46,7 @@ describe("issuer defaults", () => {
   });
 
   it("has no default on mainnet — a wrong issuer there means real money lost", () => {
-    process.env.STELLAR_NETWORK = "mainnet";
+    useMainnet();
     expect(assetIssuer("USDC")).toBeNull();
     expect(isAssetConfigured("USDC")).toBe(false);
     expect(() => resolveStellarAsset("USDC")).toThrow(/USDC_ASSET_ISSUER/);
@@ -62,7 +72,7 @@ describe("resolveStellarAsset", () => {
   });
 
   it("throws rather than guessing an issuer on mainnet when one is not configured", () => {
-    process.env.STELLAR_NETWORK = "mainnet";
+    useMainnet();
     expect(isAssetConfigured("USDT")).toBe(false);
     expect(() => resolveStellarAsset("USDT")).toThrow(/USDT_ASSET_ISSUER/);
   });
@@ -94,7 +104,7 @@ describe("matchPaymentAsset", () => {
   });
 
   it("rejects an issued asset when no issuer is configured", () => {
-    process.env.STELLAR_NETWORK = "mainnet"; // no testnet fallback applies
+    useMainnet(); // no testnet fallback applies
     const rec = { asset_type: "credit_alphanum4", asset_code: "USDT", asset_issuer: ISSUER };
     expect(matchPaymentAsset(rec, ["XLM", "USDT"])).toBeNull();
   });

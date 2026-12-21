@@ -585,9 +585,10 @@ describe("processSettleJob — payout fails → on-chain refund from the treasur
 
     const first = processSettleJob({ data: { paymentId: payment.id } });
     await vi.waitFor(() => expect(sendAsset).toHaveBeenCalledTimes(1));
-    await processSettleJob({ data: { paymentId: payment.id } }); // the racing job
+    // The racing job waits on the payment lock until the first job finishes.
+    const second = processSettleJob({ data: { paymentId: payment.id } });
     release();
-    await first;
+    await Promise.all([first, second]);
 
     expect(sendAsset).toHaveBeenCalledTimes(1);
     const p = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
