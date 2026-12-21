@@ -75,8 +75,7 @@ function remember(tracking: Tracking | null, ownerId: string): void {
     if (tracking?.following) {
       const saved: Saved = { ...tracking, ownerId };
       sessionStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
-    }
-    else sessionStorage.removeItem(STORAGE_KEY);
+    } else sessionStorage.removeItem(STORAGE_KEY);
   } catch {
     // Storage can be unavailable (private window); tracking then lasts until reload.
   }

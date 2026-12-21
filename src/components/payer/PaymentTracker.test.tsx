@@ -343,7 +343,11 @@ describe("PaymentTracker", () => {
 
   it("stops following a payment the server will not show this payer", async () => {
     await startFollowing();
-    vi.mocked(fetch).mockResolvedValue({ ok: false, status: 403, json: async () => ({}) } as Response);
+    vi.mocked(fetch).mockResolvedValue({
+      ok: false,
+      status: 403,
+      json: async () => ({}),
+    } as Response);
 
     expect(screen.getByRole("button", { name: "Minimize" })).toBeInTheDocument();
 
