@@ -1,0 +1,125 @@
+==> Building the escrow contract
+ℹ️  CARGO_BUILD_RUSTFLAGS=--remap-path-prefix=/Users/ronaldajusan/.cargo/registry/src= SOROBAN_SDK_BUILD_SYSTEM_SUPPORTS_SPEC_SHAKING_V2=1 STELLAR_CLI_VERSION=28.1.0 cargo rustc --manifest-path=contracts/escrow/Cargo.toml --crate-type=cdylib --target=wasm32v1-none --release
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.26
+   Compiling serde_core v1.0.229
+   Compiling serde v1.0.229
+   Compiling zmij v1.0.23
+   Compiling serde_json v1.0.151
+   Compiling itoa v1.0.18
+   Compiling memchr v2.8.3
+   Compiling ident_case v1.0.1
+   Compiling strsim v0.11.1
+   Compiling version_check v0.9.5
+   Compiling typenum v1.20.1
+   Compiling generic-array v0.14.9
+   Compiling autocfg v1.5.1
+   Compiling libc v0.2.189
+   Compiling schemars v0.8.22
+   Compiling dyn-clone v1.0.20
+   Compiling cfg-if v1.0.5
+   Compiling data-encoding v2.11.1
+   Compiling escape-bytes v0.1.1
+   Compiling ethnum v1.5.3
+   Compiling num-traits v0.2.19
+   Compiling semver v1.0.28
+   Compiling either v1.18.0
+   Compiling itertools v0.13.0
+   Compiling syn v3.0.6
+   Compiling syn v2.0.119
+   Compiling cpufeatures v0.2.17
+   Compiling thiserror v1.0.69
+   Compiling equivalent v1.0.2
+   Compiling hashbrown v0.17.1
+   Compiling indexmap v2.14.2
+   Compiling darling_core v0.24.1
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.6
+   Compiling digest v0.10.7
+   Compiling fnv v1.0.7
+   Compiling prettyplease v0.2.37
+   Compiling sha2 v0.10.9
+   Compiling darling_core v0.20.11
+   Compiling wasmparser v0.116.1
+   Compiling byteorder v1.5.0
+   Compiling serde_derive v1.0.229
+   Compiling cfg_eval v0.1.2
+   Compiling num-derive v0.4.2
+   Compiling thiserror-impl v1.0.69
+   Compiling base64 v0.22.1
+   Compiling heapless v0.8.0
+   Compiling darling_macro v0.20.11
+   Compiling darling_macro v0.24.1
+   Compiling hash32 v0.3.1
+   Compiling num-integer v0.1.47
+   Compiling rustc_version v0.4.1
+   Compiling darling v0.24.1
+   Compiling static_assertions v1.1.0
+   Compiling stable_deref_trait v1.2.1
+   Compiling num-bigint v0.4.8
+   Compiling darling v0.20.11
+   Compiling macro-string v0.1.4
+   Compiling heck v0.5.0
+   Compiling visibility v0.1.1
+   Compiling bytes-lit v0.0.6
+   Compiling serde_with_macros v3.24.0
+   Compiling crate-git-revision v0.0.9
+   Compiling crate-git-revision v0.0.6
+   Compiling hex v0.4.3
+   Compiling stellar-strkey v0.0.13
+   Compiling stellar-strkey v0.0.16
+   Compiling stellar-xdr v28.0.0
+   Compiling soroban-env-common v28.0.2
+   Compiling soroban-sdk v28.0.0
+   Compiling serde_with v3.24.0
+   Compiling soroban-spec v28.0.0
+   Compiling soroban-spec-rust v28.0.0
+   Compiling soroban-env-macros v28.0.2
+   Compiling soroban-env-guest v28.0.2
+   Compiling soroban-sdk-macros v28.0.0
+   Compiling escrow v0.1.0 (/Users/ronaldajusan/Documents/HeyPay/contracts/escrow)
+    Finished `release` profile [optimized] target(s) in 35.82s
+ℹ️  Build Summary:
+    Wasm File: target/wasm32v1-none/release/escrow.wasm (7881 bytes optimized (original size was 9069 bytes))
+    Wasm Hash: f3ccfe37fa39403a82bc835f18f0b68c83d1503a5d058ec02ae5878143872f60
+    Wasm Size: 7881 bytes optimized (original size was 9069 bytes)
+    Exported Functions: 10 found
+      • admin
+      • deposit
+      • get_job
+      • initialize
+      • refund
+      • refund_after_timeout
+      • release
+      • set_timeout
+      • timeout
+      • token
+✅ Build Complete
+
+==> Built target/wasm32v1-none/release/escrow.wasm (sha256=f3ccfe37fa39403a82bc835f18f0b68c83d1503a5d058ec02ae5878143872f60)
+==> Deploying target/wasm32v1-none/release/escrow.wasm to mainnet
+ℹ️  Uploading contract WASM…
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: b67813be103acece5639f6e8381c7f75ebd6845c872cbc52be93ddd567c98a8f
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/public/tx/b67813be103acece5639f6e8381c7f75ebd6845c872cbc52be93ddd567c98a8f
+ℹ️  Deploying contract using wasm hash f3ccfe37fa39403a82bc835f18f0b68c83d1503a5d058ec02ae5878143872f60
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: 85c03d0b56e1bc4fbafc6264365103f97437ce5209390c5e41b618f3a1481dc1
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/public/tx/85c03d0b56e1bc4fbafc6264365103f97437ce5209390c5e41b618f3a1481dc1
+🔗 https://lab.stellar.org/r/mainnet/contract/CARMCVVMRXGTPCX2VLITJMUR2YAULD4B42BYB3CQBEWJO47FVLJ656ZR
+✅ Deployed!
+==> Initializing: admin=GDZ2BQPZQLLXTBFVKJX6UVZQAIZCIC4HDGT4XDLH5JOWO7WWP2KLIN37 token=CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: ae66082a36b555eb044ce25d7aa5c78cbb056563e2ae64f8c4a330c45a8ce928
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/public/tx/ae66082a36b555eb044ce25d7aa5c78cbb056563e2ae64f8c4a330c45a8ce928
+==> Checking the deployed admin and token
+ESCROW_CONTRACT_ID=CARMCVVMRXGTPCX2VLITJMUR2YAULD4B42BYB3CQBEWJO47FVLJ656ZR
+ESCROW_WASM_SHA256=f3ccfe37fa39403a82bc835f18f0b68c83d1503a5d058ec02ae5878143872f60
+https://stellar.expert/explorer/public/contract/CARMCVVMRXGTPCX2VLITJMUR2YAULD4B42BYB3CQBEWJO47FVLJ656ZR
