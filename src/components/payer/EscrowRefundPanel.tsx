@@ -6,14 +6,16 @@ import {
   buildEscrowTimeoutRefund,
   type EscrowTimeoutRefundInstructions,
 } from "@/lib/client/escrow-timeout-refund";
-import { shortAddress, signWithFreighter } from "@/components/wallet/freighter";
+import { shortAddress } from "@/components/wallet/freighter";
+import { signWithOwnWallet } from "@/components/wallet/own-wallet";
+import { useOwnWalletName, type OwnWalletName } from "@/components/wallet/OwnWalletName";
 import { WALLET_UPDATED_EVENT } from "./HoldingsLive";
 
 /** The payer's own wallet, when the payment's deposit came from it. */
 export type EscrowRefundSigner = {
   /** The account the deposit came from; the refund is signed by it and paid to it. */
   address: string;
-  /** The network HeyPay runs on; Freighter must be on the same one. */
+  /** The network HeyPay runs on; the wallet must be on the same one. */
   networkPassphrase: string;
   networkName: string;
 };
@@ -28,7 +30,7 @@ export type EscrowRefund = {
   refundDelayed?: boolean;
   /**
    * Set when the payer paid from their own wallet: only that account can take
-   * the payment back, so the refund is signed in Freighter.
+   * the payment back, so the refund is signed in that wallet.
    */
   ownWallet?: EscrowRefundSigner | null;
 };
@@ -39,11 +41,13 @@ export type EscrowRefundResult = { status?: string; failureReason?: string | nul
 /** Where a refund signed in the payer's own wallet has got to. */
 type SigningStep = "preparing" | "signing" | "sending";
 
-const SIGNING_STEP_NOTE: Record<SigningStep, string> = {
-  preparing: "Preparing the refund…",
-  signing: "Approve the refund in Freighter…",
-  sending: "Sending the signed refund…",
-};
+function signingStepNote(step: SigningStep, wallet: OwnWalletName): string {
+  return {
+    preparing: "Preparing the refund…",
+    signing: `Approve the refund in ${wallet}…`,
+    sending: "Sending the signed refund…",
+  }[step];
+}
 
 function waitLabel(seconds: number): string {
   return seconds < 90 ? `${seconds} seconds` : `${Math.ceil(seconds / 60)} minutes`;
@@ -54,12 +58,13 @@ function availableNote(
   state: EscrowRefund,
   asset: string,
   own: EscrowRefundSigner | null | undefined,
+  walletName: OwnWalletName,
 ): string {
   const why = state.refundDelayed
     ? `Your refund is taking longer than usual. You can take your ${asset} back yourself now.`
     : `This payment was not completed in time and can't proceed. You can take your ${asset} back now.`;
   return own
-    ? `${why} It returns to the wallet you paid from (${shortAddress(own.address)}), and you approve it in Freighter.`
+    ? `${why} It returns to the wallet you paid from (${shortAddress(own.address)}), and you approve it in ${walletName}.`
     : why;
 }
 
@@ -89,7 +94,7 @@ function buildFailure(err: unknown): string {
  * payer can take it back themselves; the refund then appears in the payment
  * detail as "Timeout refund on Stellar". A payer who paid from the HeyPay
  * wallet has HeyPay sign the refund for them; one who paid from their own
- * wallet signs it in Freighter, because only that account can take it back.
+ * wallet signs it, because only that account can take it back.
  */
 export function EscrowRefundPanel({
   paymentId,
@@ -105,6 +110,7 @@ export function EscrowRefundPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [signingStep, setSigningStep] = useState<SigningStep | null>(null);
+  const walletName = useOwnWalletName();
   const own = state.ownWallet ?? null;
 
   async function refund() {
@@ -128,8 +134,8 @@ export function EscrowRefundPanel({
 
   /**
    * Takes the payment back with the payer's own wallet. The server says what
-   * the refund must be, this browser builds it, Freighter signs it, and the
-   * server checks the signed transaction before it is sent. Until the server
+   * the refund must be, this browser builds it, the payer's wallet signs it,
+   * and the server checks the signed transaction before it is sent. Until the server
    * has taken it nothing was sent, so the payer can simply try again.
    */
   async function signAndRefund(signer: EscrowRefundSigner) {
@@ -155,7 +161,7 @@ export function EscrowRefundPanel({
       }
 
       setSigningStep("signing");
-      const signature = await signWithFreighter(built.xdr, signer);
+      const signature = await signWithOwnWallet(built.xdr, signer);
       if (!signature.ok) {
         setError(signature.message);
         return;
@@ -188,7 +194,7 @@ export function EscrowRefundPanel({
         {state.waitingOnPayout
           ? `The bank transfer to the merchant is already on its way and can't be stopped, so this payment can't be refunded yet. If the transfer fails, your ${asset} is refunded automatically.`
           : state.available
-            ? availableNote(state, asset, own)
+            ? availableNote(state, asset, own, walletName)
             : `If this payment is not completed, you can take your ${asset} back in about ${waitLabel(state.secondsUntilAvailable)}.`}
       </p>
       {error && (
@@ -198,7 +204,7 @@ export function EscrowRefundPanel({
       )}
       {signingStep && (
         <p role="status" className="text-body-sm text-on-surface-variant">
-          {SIGNING_STEP_NOTE[signingStep]}
+          {signingStepNote(signingStep, walletName)}
         </p>
       )}
       {state.available &&

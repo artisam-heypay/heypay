@@ -17,6 +17,7 @@ import type { User } from "@/generated/prisma/client";
 import { sendEmail, type Email } from "@/server/email/send";
 import { captureUserEvent } from "@/server/observability/analytics";
 import { requestWalletActivation } from "@/server/wallet/activation";
+import { expireFirstPartyCookie, firstPartyCookieFlags } from "@/server/wallet/lantern-frame";
 import { createVerifiedAccount, type SignupRole } from "./accounts";
 import { audit } from "./audit";
 import { hashPassword } from "./password";
@@ -82,13 +83,9 @@ function newCode(): string {
   return String(randomInt(0, 1_000_000)).padStart(6, "0");
 }
 
-function cookieOptions() {
-  return {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax" as const,
-    path: "/",
-  };
+// SameSite=Lax, except inside Lantern's frame (server/wallet/lantern-frame.ts).
+async function cookieOptions() {
+  return { httpOnly: true, path: "/", ...(await firstPartyCookieFlags()) };
 }
 
 export function signupCodeEmail(to: string, code: string): Email {
@@ -180,7 +177,7 @@ export async function startSignup(input: SignupInput, meta: RequestMeta): Promis
     throw err;
   }
 
-  store.set(SIGNUP_COOKIE, token, { ...cookieOptions(), maxAge: COOKIE_TTL_SEC });
+  store.set(SIGNUP_COOKIE, token, { ...(await cookieOptions()), maxAge: COOKIE_TTL_SEC });
   await audit({ action: "auth.signup.code_sent", target: input.email, ip: meta.ip });
 }
 
@@ -269,7 +266,7 @@ export async function verifySignup(code: string, meta: RequestMeta): Promise<Use
 
   // Attempts for the same address from other browsers are now dead ends.
   await db.pendingSignup.deleteMany({ where: { email: pending.email } });
-  (await cookies()).delete(SIGNUP_COOKIE);
+  await expireFirstPartyCookie(SIGNUP_COOKIE);
 
   await createSession(user.id, meta);
   await audit({

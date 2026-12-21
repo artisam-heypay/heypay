@@ -8,6 +8,7 @@ import { getAssetRate } from "@/server/payments/rate";
 import { assetIssuer } from "@/server/stellar/assets";
 import { walletService } from "@/server/stellar/wallet";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
+import { ownWalletName } from "@/server/wallet/lantern-frame";
 import { PrefundView, type PrefundAsset } from "@/components/payer/PrefundView";
 import { OwnWalletNotice } from "@/components/payer/OwnWalletNotice";
 
@@ -52,13 +53,14 @@ export default async function PayerPrefundPage() {
 
   const qrSvg = wallet ? await QRCode.toString(wallet.publicKey, { type: "svg", margin: 1 }) : "";
   const paysFromOwn = nonCustodialEnabled() ? ownWalletAccount(await getOwnWallet(user.id)) : null;
+  const walletName = await ownWalletName();
 
   return (
     <div className="mx-auto flex max-w-lg flex-col gap-stack-lg">
       <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">Prefund Account</h1>
       {paysFromOwn && (
         <OwnWalletNotice>
-          You pay with Freighter now. This adds money to your HeyPay wallet.
+          You pay with {walletName} now. This adds money to your HeyPay wallet.
         </OwnWalletNotice>
       )}
       {wallet && <PrefundView publicKey={wallet.publicKey} qrSvg={qrSvg} assets={assets} />}

@@ -252,8 +252,9 @@ From `src/server/stellar/escrow-config.ts`:
 
 ## Own-wallet API
 
-A payer who pays from their own wallet (Freighter) signs the escrow call
-themselves. HeyPay holds no key to that account. The pattern is the same for a deposit and a refund:
+A payer who pays from their own wallet (Freighter, or Lantern inside the
+Lantern app) signs the escrow call themselves. HeyPay holds no key to that
+account. The pattern is the same for a deposit and a refund:
 
 1. **prepare**: the server says what the call must be.
 2. **build**: the browser builds and simulates it with the payer's account as
@@ -288,9 +289,9 @@ never built.
 
 ### Signing
 
-`signWithFreighter(xdr, { address, networkPassphrase, networkName })` in
-`src/components/wallet/freighter.ts` asks Freighter (through
-StellarWalletsKit). It returns `{ ok: true, signedXdr }` or
+`signWithOwnWallet(xdr, { address, networkPassphrase, networkName })` in
+`src/components/wallet/own-wallet.ts` asks Freighter (through
+StellarWalletsKit) or Lantern. It returns `{ ok: true, signedXdr }` or
 `{ ok: false, reason, message }`, where `reason` is `not_installed`,
 `cancelled`, `failed`, `wrong_network` or `wrong_account`. It checks the wallet
 is on the right network and account before asking, so the payer is not asked

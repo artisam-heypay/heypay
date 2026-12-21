@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { lookupSession, SESSION_COOKIE } from "@/server/auth/sessions";
 import { evaluateAccess } from "@/lib/route-roles";
 import { applySecurityHeaders } from "@/lib/security-headers";
+import { isLanternEnabled, LANTERN_FRAME_COOKIE } from "@/lib/lantern";
 
 export async function proxy(req: NextRequest): Promise<NextResponse> {
   const { pathname } = req.nextUrl;
@@ -26,7 +27,28 @@ export async function proxy(req: NextRequest): Promise<NextResponse> {
 
   // Security headers on EVERY response (allow/redirect/forbidden alike).
   applySecurityHeaders(res);
+  markLanternFrame(req, res);
   return res;
+}
+
+/**
+ * A page loading into another site's frame, while Lantern is on, can only be
+ * loading into Lantern (the CSP's frame-ancestors admits nothing else). Mark
+ * it with a cookie partitioned under the framing site, so every later request
+ * from inside that frame says so too (server/wallet/lantern-frame.ts).
+ */
+function markLanternFrame(req: NextRequest, res: NextResponse): void {
+  if (!isLanternEnabled()) return;
+  if (req.headers.get("sec-fetch-dest") !== "iframe") return;
+  if (req.headers.get("sec-fetch-site") !== "cross-site") return;
+  res.cookies.set(LANTERN_FRAME_COOKIE, "1", {
+    httpOnly: true,
+    secure: true,
+    sameSite: "none",
+    partitioned: true,
+    path: "/",
+    maxAge: 60 * 60 * 24 * 30,
+  });
 }
 
 export const config = {

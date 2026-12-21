@@ -21,7 +21,7 @@ export const DEMO_QRPH_RAW =
 export const DEMO_QRPH_MERCHANT_NAME = "HEYPAY DEMO MERCHANT";
 
 const CRC_POLY = 0x1021;
-function crc16ccitt(data: string): string {
+export function crc16ccitt(data: string): string {
   let crc = 0xffff;
   for (let i = 0; i < data.length; i++) {
     crc ^= data.charCodeAt(i) << 8;

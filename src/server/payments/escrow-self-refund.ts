@@ -32,7 +32,7 @@ import {
   ESCROW_REFUND_RECLAIM_MS,
 } from "@/server/queue/jobs/settle";
 import { enqueueSettle } from "@/server/queue/queues";
-import { rail } from "@/server/rails";
+import { payoutRailFor } from "@/server/rails/qr";
 import { applyTransition, type TxClient } from "@/server/payments/state-machine";
 import {
   awaitSentTransaction,
@@ -68,11 +68,11 @@ const PAYOUT_IN_PROGRESS =
   "The bank transfer to the merchant is already on its way and can't be stopped. " +
   "If it fails, your payment is refunded automatically.";
 
-/** The payer's own wallet, as the screen that asks Freighter to sign needs it. */
+/** The payer's own wallet, as the screen that asks it to sign needs it. */
 export type OwnWalletSigner = {
   /** The account the deposit came from; the refund is signed by it and paid to it. */
   address: string;
-  /** The network HeyPay runs on; Freighter must be on the same one. */
+  /** The network HeyPay runs on; the wallet must be on the same one. */
   networkPassphrase: string;
   networkName: string;
 };
@@ -149,6 +149,7 @@ type StatePayment = Pick<
   | "payoutRef"
   | "payoutRequestedAt"
   | "externalPublicKey"
+  | "merchantId"
 >;
 
 /**
@@ -221,7 +222,7 @@ async function refundState(p: StatePayment): Promise<EscrowSelfRefundState | nul
     const waiting = { available: false, secondsUntilAvailable: 0, waitingOnPayout: true };
     // A request started but not recorded yet: the rail may hold a payout.
     if (!p.payoutRef) return waiting;
-    const payout = await rail.getPayoutStatus(p.payoutRef);
+    const payout = await payoutRailFor(p).getPayoutStatus(p.payoutRef);
     if (payout.state === "SETTLED") return null; // about to be completed
     if (payout.state === "PENDING") return waiting;
   }
@@ -244,7 +245,10 @@ async function assertRefundOpen(escrow: EscrowService, jobId: Buffer): Promise<v
   }
 }
 
-type ClaimablePayment = Pick<Payment, "id" | "reference" | "payoutRef" | "payoutRequestedAt">;
+type ClaimablePayment = Pick<
+  Payment,
+  "id" | "reference" | "payoutRef" | "payoutRequestedAt" | "merchantId"
+>;
 
 /**
  * Makes sure no payout can be paid for this payment before its crypto goes
@@ -256,15 +260,17 @@ type ClaimablePayment = Pick<Payment, "id" | "reference" | "payoutRef" | "payout
 async function stopPayout(p: ClaimablePayment): Promise<void> {
   if (!p.payoutRequestedAt && !p.payoutRef) return;
   if (!p.payoutRef) throw conflict(PAYOUT_IN_PROGRESS, { waitingOnPayout: true });
-  const stopped = await rail.cancelPayout(p.payoutRef).catch((err: unknown) => {
-    captureException(err, {
-      source: "escrow.self_refund",
-      paymentId: p.id,
-      reference: p.reference,
-      step: "payout_cancel",
+  const stopped = await payoutRailFor(p)
+    .cancelPayout(p.payoutRef)
+    .catch((err: unknown) => {
+      captureException(err, {
+        source: "escrow.self_refund",
+        paymentId: p.id,
+        reference: p.reference,
+        step: "payout_cancel",
+      });
+      return null;
     });
-    return null;
-  });
   if (stopped?.state === "SETTLED") {
     await enqueueSettle(p.id);
     throw conflict("The merchant has just been paid, so this payment is being completed.");
@@ -557,7 +563,7 @@ export async function acceptSignedRefund(input: {
   if (fault === "not_signed") {
     throw badRequest(
       `The transaction is not signed by the wallet you paid from (${shortAddress(from)}). ` +
-        "Switch Freighter to that account and to HeyPay's network, then try again.",
+        "Switch your wallet to that account and to HeyPay's network, then try again.",
       { reason: "not_signed" satisfies SignedRefundRefusal },
     );
   }

@@ -3,6 +3,7 @@ import { randomBytes, createHash } from "node:crypto";
 import { cookies } from "next/headers";
 import { db } from "@/server/db";
 import { unauthorized, forbidden } from "@/lib/errors";
+import { expireFirstPartyCookie, firstPartyCookieFlags } from "@/server/wallet/lantern-frame";
 import type { Role } from "@/generated/prisma/client";
 
 export type SessionUser = { id: string; username: string; role: Role; isActive: boolean };
@@ -16,13 +17,9 @@ function hashToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
-function baseCookieOptions() {
-  return {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "lax" as const,
-    path: "/",
-  };
+// SameSite=Lax, except inside Lantern's frame (server/wallet/lantern-frame.ts).
+async function baseCookieOptions() {
+  return { httpOnly: true, path: "/", ...(await firstPartyCookieFlags()) };
 }
 
 function toSessionUser(u: {
@@ -53,7 +50,7 @@ export async function createSession(
   });
 
   const store = await cookies();
-  store.set(SESSION_COOKIE, token, { ...baseCookieOptions(), maxAge: TTL_SEC });
+  store.set(SESSION_COOKIE, token, { ...(await baseCookieOptions()), maxAge: TTL_SEC });
 }
 
 // Raw-token lookup used by proxy.ts (which reads NextRequest cookies, not next/headers).
@@ -85,7 +82,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     const expiresAt = new Date(Date.now() + TTL_MS);
     await db.session.update({ where: { id: session.id }, data: { expiresAt } });
     try {
-      store.set(SESSION_COOKIE, token, { ...baseCookieOptions(), maxAge: TTL_SEC });
+      store.set(SESSION_COOKIE, token, { ...(await baseCookieOptions()), maxAge: TTL_SEC });
     } catch {
       // cookies() is read-only inside a Server Component render — safe to ignore.
     }
@@ -113,7 +110,7 @@ export async function destroySession(): Promise<void> {
     await db.session.deleteMany({ where: { tokenHash: hashToken(token) } });
   }
   try {
-    store.delete(SESSION_COOKIE);
+    await expireFirstPartyCookie(SESSION_COOKIE);
   } catch {
     // ignore in read-only contexts
   }

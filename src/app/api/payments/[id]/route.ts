@@ -3,6 +3,7 @@ import { route, json } from "@/lib/http";
 import { requireUser } from "@/server/auth/sessions";
 import { db } from "@/server/db";
 import { notFound, forbidden } from "@/lib/errors";
+import { payeeName } from "@/lib/payee";
 import { stellarTxUrl } from "@/lib/stellar-explorer";
 import { escrowSelfRefundState } from "@/server/payments/escrow-self-refund";
 
@@ -55,7 +56,7 @@ export const GET = route(async (req, ctx) => {
       amountAsset: payment.amountAsset.toFixed(7),
       networkFeeXlm: payment.networkFeeXlm.toFixed(7),
       netSettledPhp: payment.netSettledPhp?.toFixed(2) ?? null,
-      merchantName: payment.merchant.businessName,
+      merchantName: payeeName(payment),
       stellarTxHash: payment.stellarTxHash,
       stellarTxUrl: payment.stellarTxHash ? stellarTxUrl(payment.stellarTxHash) : null,
       refundTxHash: payment.refundTxHash,

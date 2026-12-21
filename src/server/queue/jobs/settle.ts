@@ -25,7 +25,8 @@ import { audit } from "@/server/auth/audit";
 import { captureException } from "@/server/observability/error-tracking";
 import { captureUserEvent } from "@/server/observability/analytics";
 import { assetContract, railPayload } from "@/server/observability/payment-trail";
-import type { PayoutStatus } from "@/server/rails/provider";
+import { payoutRailFor, qrRail } from "@/server/rails/qr";
+import type { PayoutResult, PayoutStatus } from "@/server/rails/provider";
 import { enqueueSettle } from "@/server/queue/queues";
 import { creditAsset, debitAsset, releaseAsset } from "@/server/wallet/balances";
 import {
@@ -529,19 +530,9 @@ async function stepRequestPayout(p: PaymentWithRels): Promise<void> {
         return;
       }
     }
-    const accountNumber = decryptSecret(p.merchant.accountNumber);
     // The rail retries internally with the payment reference as its idempotency
     // key, so a retried request never pays the merchant twice.
-    const res = await rail.createPayout({
-      ref: p.reference,
-      phpAmount: dec(p.amountPhp.toString()),
-      bank: {
-        bankCode: p.merchant.settlementBankCode,
-        accountName: p.merchant.accountName,
-        accountNumber,
-      },
-      receiptEmail: p.merchant.payoutEmail,
-    });
+    const res = await submitPayout(p);
     payoutRef = res.payoutRef;
     await db.payment.update({ where: { id: p.id }, data: { payoutRef } });
     capturePayoutEvent("payment_payout_submitted", p, {
@@ -550,6 +541,26 @@ async function stepRequestPayout(p: PaymentWithRels): Promise<void> {
     });
   }
   await applyTransition(db, p, PaymentStatus.PAYOUT_SUBMITTED, { payoutRef });
+}
+
+/** Pays the merchant's bank account, or the scanned code when no merchant owns it. */
+function submitPayout(p: PaymentWithRels): Promise<PayoutResult> {
+  const ref = p.reference;
+  const phpAmount = dec(p.amountPhp.toString());
+  if (p.merchant) {
+    return rail.createPayout({
+      ref,
+      phpAmount,
+      bank: {
+        bankCode: p.merchant.settlementBankCode,
+        accountName: p.merchant.accountName,
+        accountNumber: decryptSecret(p.merchant.accountNumber),
+      },
+      receiptEmail: p.merchant.payoutEmail,
+    });
+  }
+  if (!p.qrphRaw) throw new Error(`Payment ${ref} has no merchant and no QR code to pay`);
+  return qrRail().createQrPayout({ ref, phpAmount, qrString: p.qrphRaw });
 }
 
 /**
@@ -579,9 +590,10 @@ async function claimPayoutRequest(p: PaymentWithRels): Promise<boolean> {
 
 // PAYOUT_SUBMITTED → SETTLED | (FAILED payout throws → refund) | unchanged while pending
 async function stepCheckPayout(p: PaymentWithRels): Promise<void> {
-  const status = await rail.getPayoutStatus(p.payoutRef!);
+  const status = await payoutRailFor(p).getPayoutStatus(p.payoutRef!);
   if (status.state === "PENDING") {
-    if (fastSettleEnabled()) return settleOnAccept(p, status);
+    // Only a merchant payout on Xendit's simulator; a QR payout waits for its result.
+    if (p.merchantId && fastSettleEnabled()) return settleOnAccept(p, status);
     // Past the escrow deadline the payer may take the crypto back, so the payout
     // must not go on: stop it first. If the rail cannot stop it any more, the
     // payment stays open and is settled or refunded by how the payout ends.
@@ -687,7 +699,7 @@ async function verifyFastSettle(p: PaymentWithRels): Promise<void> {
   });
   if (recorded) return;
 
-  const status = await rail.getPayoutStatus(p.payoutRef);
+  const status = await payoutRailFor(p).getPayoutStatus(p.payoutRef);
   const overdue = Date.now() - settled.createdAt.getTime() > FAST_SETTLE_VERIFY_WINDOW_MS;
   if (status.state === "PENDING" && !overdue) {
     await enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
@@ -755,7 +767,7 @@ async function escrowHold(
  */
 async function cancelPayout(p: PaymentWithRels): Promise<PayoutStatus | null> {
   try {
-    return await rail.cancelPayout(p.payoutRef!);
+    return await payoutRailFor(p).cancelPayout(p.payoutRef!);
   } catch (err) {
     captureException(err, {
       source: "settle",
@@ -838,7 +850,7 @@ async function verifyExpiredPayout(p: PaymentWithRels): Promise<void> {
   });
   if (recorded) return;
 
-  const status = await rail.getPayoutStatus(p.payoutRef);
+  const status = await payoutRailFor(p).getPayoutStatus(p.payoutRef);
   const overdue = Date.now() - expired.createdAt.getTime() > FAST_SETTLE_VERIFY_WINDOW_MS;
   if (status.state === "PENDING" && !overdue) {
     await enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
@@ -1185,6 +1197,7 @@ function capturePayoutEvent(
   p: PaymentWithRels,
   extra: Record<string, string | number | undefined>,
 ): void {
+  const m = p.merchant;
   const props = {
     payment_id: p.id,
     reference: p.reference,
@@ -1194,15 +1207,19 @@ function capturePayoutEvent(
     amount_php: Number(p.amountPhp),
     payer_wallet_address: p.externalPublicKey ?? p.payer.wallet?.stellarPublicKey,
     stellar_tx_hash: p.stellarTxHash,
-    bank_code: p.merchant.settlementBankCode,
-    bank_name: p.merchant.settlementBankName,
-    bank_account_number: accountNumberForTrail(p.merchant.accountNumber),
-    bank_account_last4: p.merchant.accountNumberLast4,
-    bank_account_name: p.merchant.accountName,
-    payout_email: p.merchant.payoutEmail,
+    ...(m
+      ? {
+          bank_code: m.settlementBankCode,
+          bank_name: m.settlementBankName,
+          bank_account_number: accountNumberForTrail(m.accountNumber),
+          bank_account_last4: m.accountNumberLast4,
+          bank_account_name: m.accountName,
+          payout_email: m.payoutEmail,
+        }
+      : { unregistered_qr: true, payee_name: p.payeeName }),
     ...extra,
   };
-  captureUserEvent(event, { id: p.merchant.userId, role: "MERCHANT" }, props);
+  if (m) captureUserEvent(event, { id: m.userId, role: "MERCHANT" }, props);
   captureUserEvent(event, { id: p.payerId, role: "PAYER" }, props);
 }
 

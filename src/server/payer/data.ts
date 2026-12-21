@@ -2,6 +2,7 @@ import "server-only";
 import { db } from "@/server/db";
 import { dec, type Decimal } from "@/lib/money";
 import { displayAsset, displayPhp } from "@/lib/money";
+import { payeeCity, payeeName } from "@/lib/payee";
 import { enabledAssets, type PaymentAsset } from "@/lib/assets";
 import { isAssetConfigured } from "@/server/stellar/assets";
 import { getAssetBalances, type WalletAssetBalance } from "@/server/wallet/balances";
@@ -53,8 +54,8 @@ export async function getRecentPayments(payerId: string, limit = 5): Promise<Rec
   return rows.map((p) => ({
     id: p.id,
     reference: p.reference,
-    merchantName: p.merchant.businessName,
-    merchantCity: p.merchant.qrphMerchantCity,
+    merchantName: payeeName(p),
+    merchantCity: payeeCity(p),
     asset: p.asset,
     amountAsset: dec(p.amountAsset.toString()),
     amountPhp: dec(p.amountPhp.toString()),
@@ -91,8 +92,8 @@ export async function getPayerPayments(
   const items = page.map((p) => ({
     id: p.id,
     reference: p.reference,
-    merchantName: p.merchant.businessName,
-    merchantCity: p.merchant.qrphMerchantCity,
+    merchantName: payeeName(p),
+    merchantCity: payeeCity(p),
     asset: p.asset,
     amountAsset: displayAsset(dec(p.amountAsset.toString()), p.asset),
     amountPhp: displayPhp(dec(p.amountPhp.toString())),

@@ -131,9 +131,11 @@ export async function applyTransition(
       failure_reason: failureReason(detail),
     };
     captureUserEvent("payment_status_changed", { id: updated.payerId, role: "PAYER" }, props);
-    const merchant = await client.merchant
-      .findUnique({ where: { id: updated.merchantId }, select: { userId: true } })
-      .catch(() => null);
+    const merchant = updated.merchantId
+      ? await client.merchant
+          .findUnique({ where: { id: updated.merchantId }, select: { userId: true } })
+          .catch(() => null)
+      : null;
     if (merchant) {
       captureUserEvent(
         "merchant_payment_status_changed",

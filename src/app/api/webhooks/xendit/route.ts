@@ -95,11 +95,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     xendit_payload: railPayload(parsed.data),
   };
   if (payment) {
-    captureUserEvent(
-      "xendit_webhook_received",
-      { id: payment.merchant.userId, role: "MERCHANT" },
-      props,
-    );
+    if (payment.merchant) {
+      captureUserEvent(
+        "xendit_webhook_received",
+        { id: payment.merchant.userId, role: "MERCHANT" },
+        props,
+      );
+    }
     captureUserEvent("xendit_webhook_received", { id: payment.payerId, role: "PAYER" }, props);
   } else {
     captureEvent("xendit_webhook_received", "xendit-webhook", props);

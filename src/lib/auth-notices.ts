@@ -14,5 +14,7 @@ const NOTICES: Record<string, string> = {
 };
 
 export function authNotice(code: string | string[] | undefined): string | null {
-  return typeof code === "string" ? (NOTICES[code] ?? null) : null;
+  // Own keys only: "constructor" or "__proto__" in the URL would otherwise find
+  // what every object inherits, which is not a message and cannot be rendered.
+  return typeof code === "string" && Object.hasOwn(NOTICES, code) ? (NOTICES[code] ?? null) : null;
 }

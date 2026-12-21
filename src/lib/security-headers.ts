@@ -1,3 +1,5 @@
+import { lanternOrigins } from "@/lib/lantern";
+
 // CSP. Google Fonts CSS from fonts.googleapis.com (style) and font files from
 // fonts.gstatic.com (font). Next.js App Router injects inline bootstrap/hydration
 // scripts, so script-src must permit inline (via 'unsafe-inline'); dev additionally
@@ -10,6 +12,9 @@
 // WalletConnect's relay, its modal's API and fonts, and its verify frame are
 // allowed only while NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID is set: Freighter's
 // mobile app reaches HeyPay only through them (src/components/wallet/freighter.ts).
+// frame-ancestors admits Lantern's origins only while NEXT_PUBLIC_LANTERN_ORIGINS
+// lists them (src/lib/lantern.ts): Lantern runs HeyPay in a frame and signs for
+// it from there. Otherwise nothing may frame HeyPay.
 // NOTE: 'unsafe-inline' for scripts is a known trade-off; a nonce/'strict-dynamic'
 // CSP (nonce generated in proxy.ts per request) is the stricter hardening follow-up.
 export function buildCsp(): string {
@@ -35,7 +40,7 @@ export function buildCsp(): string {
     `connect-src ${connectSrc}`,
     walletConnect ? `frame-src 'self' ${WALLETCONNECT_FRAME}` : "",
     "worker-src 'self' blob:",
-    "frame-ancestors 'none'",
+    `frame-ancestors ${lanternOrigins().join(" ") || "'none'"}`,
     "base-uri 'self'",
     "form-action 'self'",
     "object-src 'none'",
@@ -81,7 +86,9 @@ export function applySecurityHeaders(res: { headers: Headers }): void {
   res.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains; preload");
   res.headers.set("X-Content-Type-Options", "nosniff");
   res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
-  res.headers.set("X-Frame-Options", "DENY");
+  // X-Frame-Options can't name another origin, and a browser that reads both
+  // obeys frame-ancestors, so with Lantern on the CSP is the one rule.
+  if (lanternOrigins().length === 0) res.headers.set("X-Frame-Options", "DENY");
 
   // Only the payer QR scanner uses the camera, but this header cannot be scoped to
   // its route: a policy binds to the document, and reaching /payer/scan through a

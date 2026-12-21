@@ -6,6 +6,7 @@ import type { PaymentAsset } from "@/lib/assets";
 import { enqueueSettle } from "@/server/queue/queues";
 import { audit } from "@/server/auth/audit";
 import { conflict, notFound } from "@/lib/errors";
+import { payeeName } from "@/lib/payee";
 import { encodeCursor, decodeCursor, type Page } from "./pagination";
 
 export type AdminPaymentRow = {
@@ -50,14 +51,15 @@ function toRow(p: {
   failureReason: string | null;
   createdAt: Date;
   payer: { username: string };
-  merchant: { businessName: string };
+  merchant: { businessName: string } | null;
+  payeeName: string | null;
 }): AdminPaymentRow {
   return {
     id: p.id,
     reference: p.reference,
     status: p.status,
     payerUsername: p.payer.username,
-    merchantName: p.merchant.businessName,
+    merchantName: payeeName(p),
     amountPhp: dec(String(p.amountPhp)),
     asset: p.asset,
     amountAsset: dec(String(p.amountAsset)),

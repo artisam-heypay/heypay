@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "@/server/db";
 import { dec, Decimal } from "@/lib/money";
+import { payeeName } from "@/lib/payee";
 import type { PaymentStatus, Prisma } from "@/generated/prisma/client";
 
 export type AdminOverview = {
@@ -93,7 +94,7 @@ export async function getOverview(): Promise<AdminOverview> {
     recentFailures: failures.map((p) => ({
       id: p.id,
       reference: p.reference,
-      merchantName: p.merchant.businessName,
+      merchantName: payeeName(p),
       amountPhp: dec(p.amountPhp.toString()),
       failureReason: p.failureReason,
       status: p.status,

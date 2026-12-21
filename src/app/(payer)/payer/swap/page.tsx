@@ -7,6 +7,7 @@ import { getWalletSummary } from "@/server/payer/data";
 import { getRecentSwaps, swapsAvailable } from "@/server/payer/swap";
 import { walletService } from "@/server/stellar/wallet";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
+import { ownWalletName } from "@/server/wallet/lantern-frame";
 import { Card } from "@/components/ui";
 import { SwapPanel } from "@/components/payer/SwapPanel";
 import { OwnWalletNotice } from "@/components/payer/OwnWalletNotice";
@@ -39,6 +40,7 @@ export default async function PayerSwapPage() {
     wallet.balances.find((b) => b.asset === asset)?.available.toFixed(7) ?? "0.0000000";
   const swaps = await getRecentSwaps(user.id);
   const paysFromOwn = nonCustodialEnabled() ? ownWalletAccount(await getOwnWallet(user.id)) : null;
+  const walletName = await ownWalletName();
   const network = process.env.STELLAR_NETWORK;
   const testnet = network !== "mainnet" && network !== "public";
 
@@ -47,7 +49,8 @@ export default async function PayerSwapPage() {
       <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">Swap</h1>
       {paysFromOwn && (
         <OwnWalletNotice>
-          You pay with Freighter now. This swaps your HeyPay wallet; swap in Freighter instead.
+          You pay with {walletName} now. This swaps your HeyPay wallet; swap in {walletName}{" "}
+          instead.
         </OwnWalletNotice>
       )}
       <SwapPanel

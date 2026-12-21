@@ -1,7 +1,8 @@
 "use client";
 import { useState } from "react";
 import { Button, Card, Icon } from "@/components/ui";
-import { connectFreighter } from "./freighter";
+import { connectOwnWallet } from "./own-wallet";
+import { useOwnWalletName } from "./OwnWalletName";
 
 type WalletMode = "CUSTODIAL" | "EXTERNAL";
 type OwnWallet = { walletMode: WalletMode; externalPublicKey: string | null };
@@ -12,9 +13,10 @@ function shortAddress(address: string): string {
 }
 
 /**
- * Lets a payer connect their own wallet (Freighter) and choose whether their
- * payments are signed with it or with the HeyPay wallet. HeyPay is only told
- * the account's address; the key stays in Freighter.
+ * Lets a payer connect their own wallet (Freighter, or Lantern when HeyPay is
+ * open inside it) and choose whether their payments are signed with it or
+ * with the HeyPay wallet. HeyPay is only told the account's address; the key
+ * stays in the wallet.
  */
 export function OwnWalletCard({
   walletMode,
@@ -22,7 +24,7 @@ export function OwnWalletCard({
   networkPassphrase,
   networkName,
 }: OwnWallet & {
-  /** The network HeyPay runs on; Freighter must be on the same one. */
+  /** The network HeyPay runs on; the wallet must be on the same one. */
   networkPassphrase: string;
   networkName: string;
 }) {
@@ -30,6 +32,7 @@ export function OwnWalletCard({
   const [wallet, setWallet] = useState<OwnWallet>({ walletMode, externalPublicKey });
   const [busy, setBusy] = useState<"connect" | "mode" | "disconnect" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const walletName = useOwnWalletName();
 
   async function save(method: "PUT" | "PATCH" | "DELETE", body?: unknown): Promise<void> {
     try {
@@ -54,14 +57,14 @@ export function OwnWalletCard({
     setBusy("connect");
     setError(null);
     try {
-      const freighter = await connectFreighter({ networkPassphrase, networkName });
-      if (!freighter.ok) {
-        setError(freighter.message);
+      const connection = await connectOwnWallet({ networkPassphrase, networkName });
+      if (!connection.ok) {
+        setError(connection.message);
         return;
       }
-      await save("PUT", { publicKey: freighter.address });
+      await save("PUT", { publicKey: connection.address });
     } catch {
-      setError("Could not reach Freighter. Try again.");
+      setError(`Could not reach ${walletName}. Try again.`);
     } finally {
       setBusy(null);
     }
@@ -88,7 +91,7 @@ export function OwnWalletCard({
     <Card className="flex flex-col gap-stack-md">
       <h2 className="font-display text-headline-md">Your own wallet</h2>
       <p className="text-body-md">
-        Pay from a wallet you hold the key to. You approve each payment in Freighter, and HeyPay
+        Pay from a wallet you hold the key to. You approve each payment in {walletName}, and HeyPay
         never sees your key.
       </p>
 
@@ -131,7 +134,7 @@ export function OwnWalletCard({
           </div>
           <p className="text-body-sm text-on-surface-variant">
             {useOwn
-              ? "Payments are signed in Freighter."
+              ? `Payments are signed in ${walletName}.`
               : "Payments are signed with your HeyPay wallet."}
           </p>
           <Button
@@ -153,7 +156,7 @@ export function OwnWalletCard({
           loading={busy === "connect"}
           trailingIcon="account_balance_wallet"
         >
-          {busy === "connect" ? "Connecting…" : "Connect Freighter"}
+          {busy === "connect" ? "Connecting…" : `Connect ${walletName}`}
         </Button>
       )}
 

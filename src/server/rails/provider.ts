@@ -70,6 +70,21 @@ export interface PaymentRailProvider {
   cancelPayout(payoutRef: string): Promise<PayoutStatus>;
 }
 
+/** How a payout already created is followed and stopped, whichever rail holds it. */
+export type PayoutTracker = Pick<PaymentRailProvider, "getPayoutStatus" | "cancelPayout">;
+
+/**
+ * Pays a QR Ph code itself, for a recipient HeyPay holds no bank details for.
+ * `ref` is the payment reference and doubles as the idempotency key.
+ */
+export interface QrPayoutRail extends PayoutTracker {
+  createQrPayout(input: {
+    ref: string;
+    phpAmount: Decimal;
+    qrString: string;
+  }): Promise<PayoutResult>;
+}
+
 /**
  * The HeyPay treasury: the Stellar account every payer's crypto is sent to.
  * Null when unset, so callers can refuse rather than pay to nowhere.

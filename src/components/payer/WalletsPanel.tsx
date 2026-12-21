@@ -4,6 +4,7 @@ import Link from "next/link";
 import { clsx } from "clsx";
 import { dec, displayPhp } from "@/lib/money";
 import { Icon } from "@/components/ui";
+import { useOwnWalletName } from "@/components/wallet/OwnWalletName";
 import type { HoldingsSnapshot } from "./HoldingsLive";
 import { useLiveHoldings } from "./useLiveHoldings";
 import { WalletModeButton } from "./WalletModeButton";
@@ -75,10 +76,10 @@ function readOwn(body: unknown): HoldingsSnapshot | null | undefined {
 }
 
 /**
- * The payer's wallets side by side: their own wallet (Freighter), when one is
- * connected, and the HeyPay wallet. Both are laid out the same way and kept to
- * what a glance needs: whose wallet it is, its balance, and whether payments
- * come from it. The balances are never added together, because who can move
+ * The payer's wallets side by side: their own wallet (Freighter, or Lantern
+ * inside Lantern), when one is connected, and the HeyPay wallet. Both are laid
+ * out the same way and kept to what a glance needs: whose wallet it is, its
+ * balance, and whether payments come from it. The balances are never added together, because who can move
  * the money differs.
  */
 export function WalletsPanel({
@@ -111,6 +112,7 @@ export function WalletsPanel({
 function OwnWalletCard({ own, selected }: { own: OwnWalletView; selected: boolean }) {
   const holdings = useLiveHoldings(own.holdings, "/api/wallet/external", readOwn, 30_000);
   const [copied, setCopied] = useState(false);
+  const walletName = useOwnWalletName();
 
   async function copyAddress() {
     try {
@@ -125,7 +127,7 @@ function OwnWalletCard({ own, selected }: { own: OwnWalletView; selected: boolea
   return (
     <WalletCard
       icon="account_balance_wallet"
-      title="Freighter"
+      title={walletName}
       testId="wallet-own"
       subtitle={
         <span className="flex items-center gap-1">
@@ -306,6 +308,7 @@ function WalletCard({
 
 /** Where the payer's own wallet goes when none is connected yet. */
 function ConnectWalletCard() {
+  const walletName = useOwnWalletName();
   return (
     <article
       aria-label="Your own wallet, not connected"
@@ -321,7 +324,7 @@ function ConnectWalletCard() {
         </span>
         <div>
           <h3 className="font-display text-body-lg font-bold">Your own wallet</h3>
-          <p className="text-body-sm text-on-surface-variant">Pay from Freighter</p>
+          <p className="text-body-sm text-on-surface-variant">Pay from {walletName}</p>
         </div>
       </div>
       <div className="mt-auto">

@@ -34,7 +34,7 @@ export async function confirmPayment(input: ConfirmPaymentInput): Promise<Confir
     // A payer who chose their own wallet signs the escrow deposit themselves
     // (payments/signed.ts). The custodial wallet does not pay in their place.
     if (ownWalletAccount(payment.payer)) {
-      throw conflict("You pay from your own wallet. Sign this payment in Freighter.", {
+      throw conflict("You pay from your own wallet. Sign this payment in it.", {
         reason: "own_wallet_pays" satisfies PayingWalletChange,
       });
     }

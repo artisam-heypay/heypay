@@ -5,6 +5,7 @@ import { requireRole } from "@/server/auth/sessions";
 import { assertSameOrigin } from "@/server/auth/csrf";
 import { decodeQrph, decodeQrphImage, type QrphDecoded } from "@/server/qrph/decode";
 import { resolveMerchant } from "@/server/qrph/resolve";
+import { anyQrEnabled, unregisteredQrMaxPhp } from "@/server/rails/qr";
 import { badRequest } from "@/lib/errors";
 import { captureUserEvent } from "@/server/observability/analytics";
 
@@ -47,6 +48,15 @@ export const POST = route(async (req) => {
           amountPhp: decoded.amountPhp ?? null,
         }
       : null,
+    // Set when no merchant owns the code but HeyPay can pay the code itself.
+    recipient:
+      !merchant && anyQrEnabled()
+        ? {
+            name: decoded.merchantName ?? null,
+            city: decoded.merchantCity ?? null,
+            maxPhp: unregisteredQrMaxPhp().toFixed(2),
+          }
+        : null,
   });
 });
 

@@ -2,8 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-const { replace, refresh } = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn() }));
+const { replace, refresh, tracker } = vi.hoisted(() => ({
+  replace: vi.fn(),
+  refresh: vi.fn(),
+  tracker: { show: vi.fn(), follow: vi.fn(), fail: vi.fn() },
+}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace, refresh }) }));
+vi.mock("./PaymentTracker", () => ({ usePaymentTracker: () => tracker }));
 
 import { ConfirmPayment } from "./ConfirmPayment";
 
@@ -126,9 +131,8 @@ describe("ConfirmPayment — refused payments", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Not enough USDC — add more or pay with XLM.",
     );
-    // Nothing was held, so the screen is back, not a failed payment.
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: PAY_BUTTON })).toBeEnabled();
+    expect(tracker.fail).toHaveBeenCalledWith("Not enough USDC — add more or pay with XLM.");
+    expect(tracker.follow).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: "Add USDC" })).toHaveAttribute(
       "href",
       "/payer/prefund",
@@ -213,7 +217,7 @@ describe("ConfirmPayment when the payer turned on their own wallet meanwhile", (
   it("pays nothing from the HeyPay wallet and draws the page again for their own", async () => {
     mockApi({
       "/api/payments/p1/confirm": [
-        refused(409, "You pay from your own wallet. Sign this payment in Freighter.", {
+        refused(409, "You pay from your own wallet. Sign this payment in it.", {
           reason: "own_wallet_pays",
         }),
       ],
@@ -222,9 +226,9 @@ describe("ConfirmPayment when the payer turned on their own wallet meanwhile", (
 
     await userEvent.click(screen.getByRole("button", { name: PAY_BUTTON }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(/Sign this payment in Freighter/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Sign this payment in it/);
     await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(tracker.follow).not.toHaveBeenCalled();
     // Not left disabled: once redrawn, the button signs with their own wallet.
     expect(screen.getByRole("button", { name: PAY_BUTTON })).toBeEnabled();
   });
@@ -298,14 +302,14 @@ describe("ConfirmPayment for a payer who pays from their own wallet", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /sign with freighter/i }));
 
-    // The progress overlay takes over once the server has the signed transaction.
-    expect(await screen.findByRole("dialog")).toHaveTextContent("Processing payment…");
+    await waitFor(() => expect(tracker.follow).toHaveBeenCalledWith("AUTHORIZED"));
     expect(requested(fetchMock)).toEqual(["/api/payments/p1/prepare", "/api/payments/p1/signed"]);
     // Built from what the server said the deposit must be, signed by the connected account.
     expect(buildEscrowDeposit).toHaveBeenCalledWith(INSTRUCTIONS);
     expect(signWithFreighter).toHaveBeenCalledWith("UNSIGNED-XDR", OWN);
     const sent = fetchMock.mock.calls.find(([url]) => url === "/api/payments/p1/signed")![1];
     expect(JSON.parse(String(sent?.body))).toEqual({ xdr: "SIGNED-XDR" });
+    expect(tracker.show).toHaveBeenCalledTimes(1);
   });
 
   it("offers no Cancel while the payment is being signed, and again once nothing was sent", async () => {
@@ -340,7 +344,7 @@ describe("ConfirmPayment for a payer who pays from their own wallet", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent("You cancelled — nothing was sent.");
     expect(requested(fetchMock)).toEqual(["/api/payments/p1/prepare"]);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(tracker.show).not.toHaveBeenCalled();
     // The payment is still a quote: the payer can try again.
     expect(screen.getByRole("button", { name: /sign with freighter/i })).toBeEnabled();
   });
@@ -365,7 +369,7 @@ describe("ConfirmPayment for a payer who pays from their own wallet", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
     expect(requested(fetchMock)).toEqual(["/api/payments/p1/prepare"]);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(tracker.show).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /sign with freighter/i })).toBeEnabled();
   });
 
@@ -392,8 +396,8 @@ describe("ConfirmPayment for a payer who pays from their own wallet", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /sign with freighter/i }));
 
-    expect(await screen.findByRole("dialog")).toHaveTextContent("Processing payment…");
-    expect(requested(fetchMock).slice(0, 4)).toEqual([
+    await waitFor(() => expect(tracker.follow).toHaveBeenCalledWith("AUTHORIZED"));
+    expect(requested(fetchMock)).toEqual([
       "/api/payments/p1/prepare",
       "/api/payments/p1/signed",
       "/api/payments/p1/prepare",
@@ -403,6 +407,7 @@ describe("ConfirmPayment for a payer who pays from their own wallet", () => {
     expect(signWithFreighter).toHaveBeenNthCalledWith(2, "UNSIGNED-2", OWN);
     const sent = fetchMock.mock.calls.filter(([url]) => url === "/api/payments/p1/signed");
     expect(JSON.parse(String(sent[1]![1]?.body))).toEqual({ xdr: "SIGNED-2" });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("does not send a deposit approved after it stopped being valid, and stops after one more try", async () => {
@@ -421,7 +426,7 @@ describe("ConfirmPayment for a payer who pays from their own wallet", () => {
     );
     expect(requested(fetchMock)).toEqual(["/api/payments/p1/prepare", "/api/payments/p1/prepare"]);
     expect(signWithFreighter).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(tracker.show).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /sign with freighter/i })).toBeEnabled();
   });
 
@@ -447,7 +452,7 @@ describe("ConfirmPayment for a payer who pays from their own wallet", () => {
     expect(requested(fetchMock)).toEqual(["/api/payments/p1/prepare"]);
     expect(buildEscrowDeposit).not.toHaveBeenCalled();
     expect(signWithFreighter).not.toHaveBeenCalled();
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(tracker.show).not.toHaveBeenCalled();
   });
 
   it("falls back as well when the switch happens between signing and sending", async () => {
@@ -465,7 +470,7 @@ describe("ConfirmPayment for a payer who pays from their own wallet", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/switched back to your HeyPay/);
     expect(refresh).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(tracker.follow).not.toHaveBeenCalled();
   });
 
   it("shows why the server turned the signed transaction down", async () => {
@@ -484,7 +489,7 @@ describe("ConfirmPayment for a payer who pays from their own wallet", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       /not signed by your connected wallet/,
     );
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(tracker.follow).not.toHaveBeenCalled();
   });
 
   it("asks nothing of Freighter when the server will not prepare the payment", async () => {

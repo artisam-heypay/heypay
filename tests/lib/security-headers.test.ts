@@ -68,6 +68,32 @@ describe("WalletConnect, for Freighter's mobile app", () => {
   });
 });
 
+describe("framing by Lantern", () => {
+  const EXTENSION = "chrome-extension://iflpkjgolcbleombhldiibhojohjpnmd";
+  const headersOf = () => {
+    const res = { headers: new Headers() };
+    applySecurityHeaders(res);
+    return res.headers;
+  };
+
+  afterEach(() => {
+    delete process.env.NEXT_PUBLIC_LANTERN_ORIGINS;
+  });
+
+  it("lets only Lantern's origins frame HeyPay once they are listed", () => {
+    process.env.NEXT_PUBLIC_LANTERN_ORIGINS = `https://android.golantern.xyz, ${EXTENSION}`;
+    expect(buildCsp()).toContain(`frame-ancestors https://android.golantern.xyz ${EXTENSION};`);
+    // X-Frame-Options can't name an origin; with it set, Lantern could not frame HeyPay.
+    expect(headersOf().get("X-Frame-Options")).toBeNull();
+  });
+
+  it("drops what isn't an exact origin, and with nothing left nothing may frame HeyPay", () => {
+    process.env.NEXT_PUBLIC_LANTERN_ORIGINS = "chrome-extension:// http://android.golantern.xyz *";
+    expect(buildCsp()).toContain("frame-ancestors 'none'");
+    expect(headersOf().get("X-Frame-Options")).toBe("DENY");
+  });
+});
+
 describe("applySecurityHeaders", () => {
   const headersOf = () => {
     const res = { headers: new Headers() };

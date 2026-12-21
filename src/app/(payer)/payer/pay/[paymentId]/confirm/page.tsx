@@ -12,7 +12,9 @@ import { escrowAppliesTo, escrowFeeEstimateXlm } from "@/server/stellar/escrow-c
 import { getNetworkPassphrase, isMainnet } from "@/server/stellar/horizon";
 import { walletService } from "@/server/stellar/wallet";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
+import { payeeCity, payeeName } from "@/lib/payee";
 import { ConfirmPayment } from "@/components/payer/ConfirmPayment";
+import { UnverifiedPayeeNotice } from "@/components/payer/UnverifiedPayeeNotice";
 
 /**
  * What the payer's own account holds, read from the chain: HeyPay keeps no
@@ -61,23 +63,24 @@ export default async function ConfirmPaymentPage({
       canReceive: b.canReceive,
     }));
 
+  const name = payeeName(payment);
+  const city = payeeCity(payment);
+
   return (
     <div className="mx-auto flex max-w-lg flex-col gap-stack-lg">
       <div>
         <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">
           Confirm Payment
         </h1>
-        <p className="mt-stack-sm font-display text-headline-md">{payment.merchant.businessName}</p>
-        {payment.merchant.qrphMerchantCity && (
-          <p className="text-body-sm text-on-surface-variant">
-            {payment.merchant.qrphMerchantCity}
-          </p>
-        )}
+        <p className="mt-stack-sm font-display text-headline-md">{name}</p>
+        {city && <p className="text-body-sm text-on-surface-variant">{city}</p>}
+        {!payment.merchant && <UnverifiedPayeeNotice />}
       </div>
 
       <ConfirmPayment
         paymentId={payment.id}
         merchantId={payment.merchantId}
+        qrRaw={payment.qrphRaw}
         asset={payment.asset}
         assetOptions={assetOptions}
         amountPhp={payment.amountPhp.toFixed(2)}
@@ -86,7 +89,7 @@ export default async function ConfirmPaymentPage({
         networkFeeXlm={payment.networkFeeXlm.toFixed(7)}
         escrowFeeXlm={escrowAppliesTo(payment.asset) ? escrowFeeEstimateXlm().toFixed(7) : null}
         quoteExpiresAt={payment.quoteExpiresAt?.toISOString() ?? null}
-        merchantName={payment.merchant.businessName}
+        merchantName={name}
         walletPublicKey={own ?? wallet?.publicKey ?? ""}
         ownWallet={
           own

@@ -13,12 +13,17 @@ import { PayWithChoice, type PayChoice } from "./PayWithChoice";
 
 type Decoded = {
   merchant: { id: string; businessName?: string | null } | null;
+  /** Set when no merchant owns the code but it can still be paid. */
+  recipient?: { name: string | null } | null;
   decoded: { amountPhp?: string | null };
 };
 
+/** What a quote pays: a HeyPay merchant, or the scanned code itself. */
+type PayTarget = { merchantId: string } | { qrRaw: string };
+
 /** A payment that could not be started, kept so it can be tried in another asset. */
 type RefusedStart = {
-  merchantId: string;
+  target: PayTarget;
   amountPhp: string;
   asset: string;
   failure: RefusedRequest;
@@ -48,7 +53,7 @@ export function Scanner({
   // The last code that could not be used, so a camera held on it does not resend it every frame.
   const failedRawRef = useRef<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
-  const [merchantId, setMerchantId] = useState<string | null>(null);
+  const [target, setTarget] = useState<PayTarget | null>(null);
   const [merchantName, setMerchantName] = useState<string | null>(null);
   // The code carried its own amount, so there is no amount to go back and change.
   const [amountFromCode, setAmountFromCode] = useState(false);
@@ -57,7 +62,7 @@ export function Scanner({
   const [refused, setRefused] = useState<RefusedStart | null>(null);
   // More than one asset can pay: the payer picks before a price is locked.
   const [choice, setChoice] = useState<{
-    merchantId: string;
+    target: PayTarget;
     amountPhp: string;
     options: PayChoice[];
   } | null>(null);
@@ -79,7 +84,7 @@ export function Scanner({
     setRefused(null);
     setChoice(null);
     setPending(null);
-    setMerchantId(null);
+    setTarget(null);
     setMerchantName(null);
     setAmountFromCode(false);
     setNotRegistered(false);
@@ -114,15 +119,20 @@ export function Scanner({
       const data = (await res.json()) as Decoded;
       // The code is read: what comes next is not the scan view, so the camera is done.
       stopCamera();
-      if (!data.merchant) {
+      const payTarget: PayTarget | null = data.merchant
+        ? { merchantId: data.merchant.id }
+        : data.recipient
+          ? { qrRaw: raw }
+          : null;
+      if (!payTarget) {
         setNotRegistered(true);
         return;
       }
-      setMerchantId(data.merchant.id);
-      setMerchantName(data.merchant.businessName ?? null);
+      setTarget(payTarget);
+      setMerchantName(data.merchant?.businessName ?? data.recipient?.name ?? null);
       setAmountFromCode(Boolean(data.decoded.amountPhp));
       if (data.decoded.amountPhp) {
-        await quoteAndGo(data.merchant.id, data.decoded.amountPhp);
+        await quoteAndGo(payTarget, data.decoded.amountPhp);
       } else {
         setStatus(null); // show AmountPrompt
       }
@@ -139,7 +149,7 @@ export function Scanner({
    * Quotes the payment in `asset`. With none given, the server starts it in the
    * one asset the wallet can pay with, or answers with the ones that can.
    */
-  async function quoteAndGo(mId: string, amountPhp: string, asset?: string) {
+  async function quoteAndGo(payTarget: PayTarget, amountPhp: string, asset?: string) {
     setBusy(true);
     setRefused(null);
     setStatus("Locking exchange rate…");
@@ -148,7 +158,7 @@ export function Scanner({
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          merchantId: mId,
+          ...payTarget,
           amountPhp,
           ...(asset ? { asset } : { chooseAsset: true }),
         }),
@@ -159,7 +169,7 @@ export function Scanner({
           await res.json().catch(() => null),
           "Could not start payment. Try again.",
         );
-        setRefused({ merchantId: mId, amountPhp, asset: asset ?? "XLM", failure });
+        setRefused({ target: payTarget, amountPhp, asset: asset ?? "XLM", failure });
         setChoice(null);
         setPending(null);
         setStatus(null);
@@ -171,7 +181,7 @@ export function Scanner({
       };
       stopCamera();
       if (choose) {
-        setChoice({ merchantId: mId, amountPhp, options: choose });
+        setChoice({ target: payTarget, amountPhp, options: choose });
         setStatus(null);
         return;
       }
@@ -269,7 +279,7 @@ export function Scanner({
         backLabel={amountFromCode ? "Scan again" : "Change amount"}
         onPick={(asset) => {
           setPending(asset);
-          void quoteAndGo(choice.merchantId, choice.amountPhp, asset);
+          void quoteAndGo(choice.target, choice.amountPhp, asset);
         }}
         // Back to the amount, which shows again once no choice is open.
         onBack={amountFromCode ? reset : () => setChoice(null)}
@@ -277,8 +287,8 @@ export function Scanner({
     );
   }
 
-  if (merchantId && !busy && status === null && !refused) {
-    return <AmountPrompt onSubmit={(amt) => quoteAndGo(merchantId, amt)} busy={busy} />;
+  if (target && !busy && status === null && !refused) {
+    return <AmountPrompt onSubmit={(amt) => quoteAndGo(target, amt)} busy={busy} />;
   }
 
   return (
@@ -319,7 +329,7 @@ export function Scanner({
           refused={refused.failure}
           currentAsset={refused.asset}
           busy={busy}
-          onPayWith={(asset) => void quoteAndGo(refused.merchantId, refused.amountPhp, asset)}
+          onPayWith={(asset) => void quoteAndGo(refused.target, refused.amountPhp, asset)}
         />
       )}
       {refused && faucetXlm && shortOfXlm(refused.failure) && (
@@ -332,7 +342,7 @@ export function Scanner({
             variant="outline-pill"
             className="self-start"
             disabled={busy}
-            onClick={() => void quoteAndGo(refused.merchantId, refused.amountPhp, refused.asset)}
+            onClick={() => void quoteAndGo(refused.target, refused.amountPhp, refused.asset)}
           >
             Try again
           </Button>

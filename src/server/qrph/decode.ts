@@ -21,6 +21,25 @@ export type QrphDecoded = {
 
 const PHP_CURRENCY = "608";
 
+/** A SWIFT code of a Philippine institution, e.g. GXCHPHM2XXX. */
+const PH_BIC = /^[A-Z0-9]{4}PH[A-Z0-9]{2}(?:[A-Z0-9]{3})?$/;
+
+/**
+ * What tells this code's owner apart from every other code. National QR Ph codes
+ * put the institution's BIC in subtag 01, the same on every code it issues, so
+ * the owner is the account after it, kept with the BIC because two banks can
+ * number accounts alike. Other layouts carry their identifier in the first
+ * subtag present.
+ */
+function ownerIdOf(sub: Record<string, string>): string | undefined {
+  const first = sub["01"];
+  if (first && PH_BIC.test(first)) {
+    const account = sub["04"] ?? sub["03"] ?? sub["02"];
+    return account ? `${first}:${account}` : first;
+  }
+  return first ?? sub["02"] ?? sub["03"];
+}
+
 export function decodeQrph(raw: string): QrphDecoded {
   const trimmed = raw.trim();
   // CRC is always the final tag: "63" "04" + 4 hex chars (8 chars total).
@@ -54,7 +73,7 @@ export function decodeQrph(raw: string): QrphDecoded {
     if (tagNum >= 26 && tagNum <= 51) {
       const sub = parseTemplate(node.value);
       acquirerId ??= sub["00"];
-      merchantId ??= sub["01"] ?? sub["02"] ?? sub["03"];
+      merchantId ??= ownerIdOf(sub);
     }
   }
 

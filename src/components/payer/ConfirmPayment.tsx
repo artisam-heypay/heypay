@@ -1,21 +1,19 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { dec, displayAsset, displayPhp } from "@/lib/money";
-import { bankRefusedPayout } from "@/lib/payment-status";
 import { payingWalletChange, readRefusal, type RefusedRequest } from "@/lib/payment-refusal";
 import { EscrowCallBuildError } from "@/lib/client/escrow-call";
 import { buildEscrowDeposit, type EscrowDepositInstructions } from "@/lib/client/escrow-deposit";
-import { signWithFreighter } from "@/components/wallet/freighter";
+import { signWithOwnWallet } from "@/components/wallet/own-wallet";
+import { useOwnWalletName, type OwnWalletName } from "@/components/wallet/OwnWalletName";
 import { Button, Icon } from "@/components/ui";
 import { AssetPicker } from "./AssetPicker";
 import { ConversionBreakdown } from "./ConversionBreakdown";
 import { PaymentRefusalNotice } from "./PaymentRefusalNotice";
 import { WalletSourceRow } from "./WalletSourceRow";
-import { ProcessingOverlay } from "./ProcessingOverlay";
+import { usePaymentTracker } from "./PaymentTracker";
 import type { PaymentStatus } from "@/generated/prisma/client";
-
-const TERMINAL = new Set(["SETTLED", "FAILED", "REFUNDED"]);
 
 export type ConfirmAssetOption = { asset: string; available: string; canReceive: boolean };
 
@@ -23,7 +21,7 @@ export type ConfirmAssetOption = { asset: string; available: string; canReceive:
 export type ConfirmOwnWallet = {
   /** The account they connected; the escrow deposit comes from it. */
   address: string;
-  /** The network HeyPay runs on; Freighter must be on the same one. */
+  /** The network HeyPay runs on; the wallet must be on the same one. */
   networkPassphrase: string;
   networkName: string;
 };
@@ -31,14 +29,16 @@ export type ConfirmOwnWallet = {
 /** Where a payment signed in the payer's own wallet has got to. */
 type SigningStep = "preparing" | "signing" | "resigning" | "sending";
 
-const SIGNING_STEP_NOTE: Record<SigningStep, string> = {
-  preparing: "Preparing the payment…",
-  signing: "Approve the payment in Freighter…",
-  resigning:
-    "That approval came after the transaction expired, so nothing was sent. " +
-    "Approve the new one in Freighter…",
-  sending: "Sending the signed payment…",
-};
+function signingStepNote(step: SigningStep, wallet: OwnWalletName): string {
+  return {
+    preparing: "Preparing the payment…",
+    signing: `Approve the payment in ${wallet}…`,
+    resigning:
+      "That approval came after the transaction expired, so nothing was sent. " +
+      `Approve the new one in ${wallet}…`,
+    sending: "Sending the signed payment…",
+  }[step];
+}
 
 // A deposit is valid for two minutes at most. One approved after that is asked
 // for once more, on a fresh deposit, before the payer is told to start again.
@@ -67,7 +67,9 @@ function buildFailure(err: unknown): string {
 
 export function ConfirmPayment(props: {
   paymentId: string;
-  merchantId: string;
+  merchantId: string | null;
+  /** The scanned code, when no HeyPay merchant owns it. */
+  qrRaw?: string | null;
   asset: string;
   assetOptions: ConfirmAssetOption[];
   amountPhp: string;
@@ -83,12 +85,14 @@ export function ConfirmPayment(props: {
   approxPhp: string;
   /**
    * Set when the payer pays from their own wallet: the balances above are that
-   * account's, and the payment is signed in Freighter instead of confirmed
+   * account's, and the payment is signed in that wallet instead of confirmed
    * with the HeyPay wallet.
    */
   ownWallet?: ConfirmOwnWallet | null;
 }) {
   const router = useRouter();
+  const tracker = usePaymentTracker();
+  const walletName = useOwnWalletName();
   const amountPhp = dec(props.amountPhp);
   const amountAsset = dec(props.amountAsset);
   const networkFeeXlm = dec(props.networkFeeXlm);
@@ -106,19 +110,10 @@ export function ConfirmPayment(props: {
 
   const [processing, setProcessing] = useState(false);
   const [switching, setSwitching] = useState(false);
-  const [status, setStatus] = useState<PaymentStatus>("AUTHORIZED");
-  // Why the payment being followed failed, as the overlay shows it.
-  const [failureReason, setFailureReason] = useState<string | null>(null);
-  // The shop's bank refused the payout. Read from the status poll.
-  const [bankRefused, setBankRefused] = useState(false);
   // The last quote or confirmation the server turned down, and why.
   const [refused, setRefused] = useState<RefusedRequest | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
-  // Set while a payment is being signed in the payer's own wallet. The progress
-  // overlay only takes over once the server has the signed transaction.
   const [signingStep, setSigningStep] = useState<SigningStep | null>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const pollBusyRef = useRef(false);
 
   const expired = secondsLeft !== null && secondsLeft <= 0;
   const insufficient = availableAsset.lessThan(requiredAsset);
@@ -131,13 +126,6 @@ export function ConfirmPayment(props: {
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
   }, [props.quoteExpiresAt]);
-
-  useEffect(() => {
-    return () => {
-      if (pollRef.current) clearInterval(pollRef.current);
-      pollBusyRef.current = false;
-    };
-  }, []);
 
   /**
    * A quote locks one asset's rate, so picking a different asset means cancelling
@@ -153,7 +141,7 @@ export function ConfirmPayment(props: {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          merchantId: props.merchantId,
+          ...(props.qrRaw ? { qrRaw: props.qrRaw } : { merchantId: props.merchantId }),
           amountPhp: props.amountPhp,
           asset,
         }),
@@ -176,9 +164,15 @@ export function ConfirmPayment(props: {
     }
   }
 
+  // The tracker owns the progress overlay from here on, so it keeps following
+  // the payment after the payer leaves this page.
   async function confirm() {
     setProcessing(true);
-    setRefused(null);
+    tracker.show({
+      paymentId: props.paymentId,
+      merchantName: props.merchantName,
+      amountPhpDisplay: displayPhp(amountPhp),
+    });
     try {
       const res = await fetch(`/api/payments/${props.paymentId}/confirm`, {
         method: "POST",
@@ -188,6 +182,7 @@ export function ConfirmPayment(props: {
       if (!res.ok) {
         const body: unknown = await res.json().catch(() => null);
         const failed = readRefusal(body, "Could not authorize the payment.");
+        tracker.fail(failed.message);
         // The payer turned on their own wallet after this page was drawn. The
         // HeyPay wallet paid nothing; draw the page again for the wallet that pays.
         if (payingWalletChange(body) === "own_wallet_pays") {
@@ -200,50 +195,20 @@ export function ConfirmPayment(props: {
         if (failed.refusal) {
           setRefused(failed);
           setProcessing(false);
-          return;
         }
-        setStatus("FAILED");
-        setFailureReason(failed.message);
         return;
       }
-      const { status: s } = (await res.json()) as { status: PaymentStatus };
-      setStatus(s);
-      poll();
+      const { status } = (await res.json()) as { status: PaymentStatus };
+      tracker.follow(status);
     } catch {
-      setStatus("FAILED");
-      setFailureReason("Network error.");
+      tracker.fail("Network error.");
     }
-  }
-
-  function poll() {
-    if (pollRef.current) return;
-    pollRef.current = setInterval(async () => {
-      if (pollBusyRef.current) return;
-      pollBusyRef.current = true;
-      try {
-        const res = await fetch(`/api/payments/${props.paymentId}`);
-        if (!res.ok) return;
-        const { payment } = (await res.json()) as {
-          payment: { status: PaymentStatus; failureReason?: string | null };
-        };
-        setStatus(payment.status);
-        setBankRefused(bankRefusedPayout(payment.failureReason));
-        if (TERMINAL.has(payment.status) && pollRef.current) {
-          clearInterval(pollRef.current);
-          pollRef.current = null;
-        }
-      } catch {
-        // transient — keep polling
-      } finally {
-        pollBusyRef.current = false;
-      }
-    }, 2000);
   }
 
   /**
    * Pays from the payer's own wallet. The server says what the escrow deposit
-   * must be, this browser builds it, Freighter signs it, and the server checks
-   * the signed transaction against the payment before it is sent. HeyPay signs
+   * must be, this browser builds it, the payer's wallet signs it, and the server
+   * checks the signed transaction against the payment before it is sent. HeyPay signs
    * nothing. Until the server has taken it, nothing was sent, so every failure
    * on the way leaves the payment as it was and the payer can try again.
    */
@@ -253,6 +218,7 @@ export function ConfirmPayment(props: {
     const stop = (failed: RefusedRequest) => {
       setRefused(failed);
       setSigningStep(null);
+      setProcessing(false);
     };
     // The payer switched back to their HeyPay wallet (or own wallets were turned
     // off) after this page was drawn. Nothing was signed for it or sent; draw
@@ -269,6 +235,7 @@ export function ConfirmPayment(props: {
     const wrongWallet = (res: Response, body: unknown) =>
       res.status === 404 || payingWalletChange(body) === "heypay_wallet_pays";
 
+    setProcessing(true);
     setRefused(null);
     try {
       const json = { "content-type": "application/json" };
@@ -294,7 +261,7 @@ export function ConfirmPayment(props: {
         }
 
         if (attempt === 1) setSigningStep("signing");
-        const signature = await signWithFreighter(deposit.xdr, own);
+        const signature = await signWithOwnWallet(deposit.xdr, own);
         if (!signature.ok) return stop({ message: signature.message, refusal: null });
 
         // Approved after the deposit stopped being valid: the network would turn
@@ -308,11 +275,14 @@ export function ConfirmPayment(props: {
             body: JSON.stringify({ xdr: signature.signedXdr }),
           });
           if (res.ok) {
-            const { status: s } = (await res.json()) as { status: PaymentStatus };
+            const { status } = (await res.json()) as { status: PaymentStatus };
             setSigningStep(null);
-            setStatus(s);
-            setProcessing(true);
-            poll();
+            tracker.show({
+              paymentId: props.paymentId,
+              merchantName: props.merchantName,
+              amountPhpDisplay: displayPhp(amountPhp),
+            });
+            tracker.follow(status);
             return;
           }
           const body: unknown = await res.json().catch(() => null);
@@ -343,104 +313,92 @@ export function ConfirmPayment(props: {
   }
 
   return (
-    <>
-      <div className="flex flex-col gap-stack-lg">
-        <AssetPicker
-          options={props.assetOptions.map((o) => ({
-            asset: o.asset,
-            balance: `${o.available} ${o.asset}`,
-            canReceive: o.canReceive,
-          }))}
-          value={props.asset}
-          onChange={(asset) => asset !== props.asset && switchAsset(asset)}
-          busy={switching || processing || signingStep !== null}
-        />
+    <div className="flex flex-col gap-stack-lg">
+      <AssetPicker
+        options={props.assetOptions.map((o) => ({
+          asset: o.asset,
+          balance: `${o.available} ${o.asset}`,
+          canReceive: o.canReceive,
+        }))}
+        value={props.asset}
+        onChange={(asset) => asset !== props.asset && switchAsset(asset)}
+        busy={switching || processing}
+      />
 
-        <ConversionBreakdown
-          amountPhp={amountPhp}
-          asset={props.asset}
-          quotedRate={dec(props.quotedRate)}
-          amountAsset={amountAsset}
-          networkFeeXlm={networkFeeXlm}
-          escrowFeeXlm={escrowFeeXlm}
-        />
-        <WalletSourceRow
-          publicKey={props.walletPublicKey}
-          asset={props.asset}
-          availableAsset={availableAsset}
-          approxPhp={dec(props.approxPhp)}
-          requiredAsset={requiredAsset}
-          own={Boolean(props.ownWallet)}
-        />
+      <ConversionBreakdown
+        amountPhp={amountPhp}
+        asset={props.asset}
+        quotedRate={dec(props.quotedRate)}
+        amountAsset={amountAsset}
+        networkFeeXlm={networkFeeXlm}
+        escrowFeeXlm={escrowFeeXlm}
+      />
+      <WalletSourceRow
+        publicKey={props.walletPublicKey}
+        asset={props.asset}
+        availableAsset={availableAsset}
+        approxPhp={dec(props.approxPhp)}
+        requiredAsset={requiredAsset}
+        own={Boolean(props.ownWallet)}
+      />
 
-        {expired ? (
-          // A payer who stopped to read gets a new price here, without scanning again.
-          <div className="flex flex-wrap items-center gap-stack-md">
-            <p role="status" className="text-body-md text-on-surface-variant">
-              This price ran out.
-            </p>
-            <Button
-              type="button"
-              size="md"
-              variant="outline-pill"
-              disabled={switching || processing}
-              onClick={() => switchAsset(props.asset)}
-            >
-              Get a new price
-            </Button>
-          </div>
-        ) : (
-          secondsLeft !== null && (
-            <p className="text-body-sm text-on-surface-variant">Rate locked for {secondsLeft}s</p>
-          )
-        )}
-        {!processing && refused && (
-          <PaymentRefusalNotice
-            refused={refused}
-            currentAsset={props.asset}
-            busy={switching}
-            onPayWith={switchAsset}
-          />
-        )}
-
-        {signingStep && (
+      {expired ? (
+        // A payer who stopped to read gets a new price here, without scanning again.
+        <div className="flex flex-wrap items-center gap-stack-md">
           <p role="status" className="text-body-md text-on-surface-variant">
-            {SIGNING_STEP_NOTE[signingStep]}
+            This price ran out.
           </p>
-        )}
-
-        <div className="flex flex-wrap gap-stack-md">
-          <button
+          <Button
             type="button"
-            onClick={props.ownWallet ? signAndPay : confirm}
-            disabled={expired || insufficient || processing || switching || signingStep !== null}
-            aria-busy={processing || signingStep !== null || undefined}
-            className="inline-flex min-h-11 flex-1 items-center justify-center gap-stack-sm rounded-full bg-primary px-stack-lg py-4 font-display font-bold text-on-primary disabled:opacity-60"
+            size="md"
+            variant="outline-pill"
+            disabled={switching || processing}
+            onClick={() => switchAsset(props.asset)}
           >
-            {props.ownWallet ? "Sign with Freighter" : payLabel}
-            <Icon name={props.ownWallet ? "account_balance_wallet" : "lock"} />
-          </button>
-          {/* Not while a payment is being signed or sent: it may already be on its way. */}
-          <button
-            type="button"
-            onClick={cancel}
-            disabled={processing || signingStep !== null}
-            className="inline-flex min-h-11 items-center justify-center rounded-full border-2 border-primary px-stack-lg py-4 font-display font-bold text-primary hover:bg-primary/5 disabled:opacity-60"
-          >
-            Cancel
-          </button>
+            Get a new price
+          </Button>
         </div>
-      </div>
-
-      {processing && (
-        <ProcessingOverlay
-          status={status}
-          merchantName={props.merchantName}
-          amountPhpDisplay={displayPhp(amountPhp)}
-          failureReason={failureReason}
-          bankRefused={bankRefused}
+      ) : (
+        secondsLeft !== null && (
+          <p className="text-body-sm text-on-surface-variant">Rate locked for {secondsLeft}s</p>
+        )
+      )}
+      {!processing && refused && (
+        <PaymentRefusalNotice
+          refused={refused}
+          currentAsset={props.asset}
+          busy={switching}
+          onPayWith={switchAsset}
         />
       )}
-    </>
+
+      {signingStep && (
+        <p role="status" className="text-body-md text-on-surface-variant">
+          {signingStepNote(signingStep, walletName)}
+        </p>
+      )}
+
+      <div className="flex flex-wrap gap-stack-md">
+        <button
+          type="button"
+          onClick={props.ownWallet ? signAndPay : confirm}
+          disabled={expired || insufficient || processing || switching}
+          aria-busy={processing || undefined}
+          className="inline-flex min-h-11 flex-1 items-center justify-center gap-stack-sm rounded-full bg-primary px-stack-lg py-4 font-display font-bold text-on-primary disabled:opacity-60"
+        >
+          {props.ownWallet ? `Sign with ${walletName}` : payLabel}
+          <Icon name={props.ownWallet ? "account_balance_wallet" : "lock"} />
+        </button>
+        {/* Not while a payment is being signed or sent: it may already be on its way. */}
+        <button
+          type="button"
+          onClick={cancel}
+          disabled={processing}
+          className="inline-flex min-h-11 items-center justify-center rounded-full border-2 border-primary px-stack-lg py-4 font-display font-bold text-primary hover:bg-primary/5 disabled:opacity-60"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
   );
 }

@@ -26,6 +26,8 @@ RUN pnpm prisma generate
 ARG NEXT_PUBLIC_POSTHOG_KEY
 ARG NEXT_PUBLIC_POSTHOG_UI_HOST
 ARG POSTHOG_HOST
+# Lantern origins (src/lib/lantern.ts): the browser needs them to know it is framed by Lantern.
+ARG NEXT_PUBLIC_LANTERN_ORIGINS
 # WalletConnect project id (src/components/wallet/freighter.ts): how Freighter's mobile app connects.
 ARG NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID
 ENV NEXT_TELEMETRY_DISABLED=1

@@ -260,8 +260,13 @@ model Payment {
   reference         String        @unique         // human-facing TXN-XXXX
   payerId           String
   payer             User          @relation("PayerPayments", fields: [payerId], references: [id])
-  merchantId        String
-  merchant          Merchant      @relation(fields: [merchantId], references: [id])
+  // Null when the payer scanned a QR Ph code no HeyPay merchant owns; the three
+  // columns below then say who is paid.
+  merchantId        String?
+  merchant          Merchant?     @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  qrphRaw           String?                              // the code the payout is sent to
+  payeeName         String?                              // tag 59, often partly masked
+  payeeCity         String?                              // tag 60
 
   asset             PaymentAsset  @default(XLM)          // payer's funding asset
   amountPhp         Decimal       @db.Decimal(14, 2)   // requested PHP amount
@@ -286,7 +291,7 @@ model Payment {
 
   // external references
   stellarTxHash     String?       @unique
-  payoutRef         String?       @unique         // Xendit payout id (disb-...)
+  payoutRef         String?       @unique         // the rail's payout id (Xendit disb-..., PayMongo tr_...)
   // Set just *before* the payout request is sent. From then on the rail may hold a
   // payout for this payment, so a refund is only allowed once the rail confirms
   // it will not be paid. The refund's own claim (`refundSubmittedAt`) and this one

@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { ProcessingOverlay } from "./ProcessingOverlay";
 
 describe("ProcessingOverlay", () => {
@@ -28,6 +28,72 @@ describe("ProcessingOverlay", () => {
       "href",
       "/payer/transactions",
     );
+  });
+
+  it("offers Minimize only while the payment is still running", () => {
+    const onMinimize = vi.fn();
+    const { rerender } = render(
+      <ProcessingOverlay
+        status="PAYOUT_SUBMITTED"
+        merchantName="Sari Store"
+        amountPhpDisplay="₱500.00"
+        onMinimize={onMinimize}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Minimize/ }));
+    expect(onMinimize).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <ProcessingOverlay
+        status="SETTLED"
+        merchantName="Sari Store"
+        amountPhpDisplay="₱500.00"
+        onMinimize={onMinimize}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /Minimize/ })).not.toBeInTheDocument();
+  });
+
+  it("stops looking like progress once the escrow deadline has passed", () => {
+    render(
+      <ProcessingOverlay
+        status="PAYOUT_SUBMITTED"
+        merchantName="Sari Store"
+        amountPhpDisplay="₱500.00"
+        expired
+        notice={<p>refund panel</p>}
+      />,
+    );
+    expect(screen.queryByText("Processing payment…")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Payment not completed in time");
+    expect(screen.getByText("refund panel")).toBeInTheDocument();
+    expect(screen.getByText(/so this payment can't proceed/)).toBeInTheDocument();
+    // The steps stay, so the payer sees where it stopped.
+    expect(screen.getByText("Paying the merchant in PHP")).toBeInTheDocument();
+  });
+
+  it("shows the notice of a failed payment the payer still has to take back", () => {
+    const { rerender } = render(
+      <ProcessingOverlay
+        status="REFUND_PENDING"
+        merchantName="Sari Store"
+        amountPhpDisplay="₱500.00"
+        notice={<p>refund panel</p>}
+      />,
+    );
+    expect(screen.getByText("refund panel")).toBeInTheDocument();
+    // The panel says what to do; the money is not on its way back by itself.
+    expect(screen.queryByText(/is being returned/)).not.toBeInTheDocument();
+
+    rerender(
+      <ProcessingOverlay
+        status="REFUNDED"
+        merchantName="Sari Store"
+        amountPhpDisplay="₱500.00"
+        notice={<p>refund panel</p>}
+      />,
+    );
+    expect(screen.queryByText("refund panel")).not.toBeInTheDocument();
   });
 
   it("says plainly that the merchant was not paid, without the server's reason", () => {

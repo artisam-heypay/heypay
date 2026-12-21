@@ -44,6 +44,8 @@ export default defineConfig({
       HEYPAY_TREASURY_SECRET_ENC: encryptForApp(TREASURY.secret(), ENCRYPTION_MASTER_KEY),
       // Magic PHP amount the admin-retry-refund spec uses to force a settlement failure.
       MOCK_FAIL_PHP_AMOUNT: "66.66",
+      // Codes no merchant owns are paid by the mock too (payer-any-qr.spec.ts).
+      QR_PAYOUT_RAIL: "mock",
       STELLAR_NETWORK: "testnet",
       STELLAR_HORIZON_URL: "https://horizon-testnet.stellar.org",
       STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015",

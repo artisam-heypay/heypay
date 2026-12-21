@@ -19,6 +19,10 @@ export function ProcessingOverlay({
   amountPhpDisplay,
   failureReason,
   bankRefused = false,
+  onMinimize,
+  onDismiss,
+  notice,
+  expired = false,
 }: {
   status: PaymentStatus;
   merchantName: string;
@@ -30,6 +34,20 @@ export function ProcessingOverlay({
   failureReason?: string | null;
   /** The shop's bank refused the payout, which is why the shop was not paid. */
   bankRefused?: boolean;
+  /** Shrinks the overlay while the payment is still running. */
+  onMinimize?: () => void;
+  /** The payer left a result screen through one of its links. */
+  onDismiss?: () => void;
+  /**
+   * Shown under the steps while the payment is still running, and under the
+   * reason of a failed payment whose crypto the payer has yet to take back.
+   */
+  notice?: React.ReactNode;
+  /**
+   * The escrow's deadline passed before the payment settled. It is no longer
+   * shown as progressing: the payer can take their crypto back (see `notice`).
+   */
+  expired?: boolean;
 }) {
   const settled = status === "SETTLED";
   const failed = NOT_PAID_HEADING[status] !== undefined;
@@ -68,6 +86,7 @@ export function ProcessingOverlay({
           </h2>
           <Link
             href="/payer/transactions"
+            onClick={onDismiss}
             className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-primary px-margin-desktop py-4 font-display text-body-lg font-bold text-on-primary-container shadow-lg shadow-primary/20 transition-[filter] hover:brightness-110"
           >
             Done
@@ -95,11 +114,14 @@ export function ProcessingOverlay({
                 ? (failureReason ?? notPaid)
                 : notPaid}
           </p>
-          {refunding ? (
+          {/* A refund the payer takes back themselves is explained by the notice. */}
+          {refunding && notice ? (
+            <div className="w-full max-w-sm">{notice}</div>
+          ) : refunding ? (
             <p className="max-w-sm text-center text-body-md font-bold text-on-surface">
               Your {amountPhpDisplay} is being returned to your wallet.
             </p>
-          ) : refunded ? (
+          ) : status === "REFUNDED" ? (
             <p className="max-w-sm text-center text-body-md font-bold text-on-surface">
               Your {amountPhpDisplay} is back in your wallet.
             </p>
@@ -107,6 +129,7 @@ export function ProcessingOverlay({
           <div className="flex gap-stack-md">
             <Link
               href="/payer/dashboard"
+              onClick={onDismiss}
               className="inline-flex min-h-11 items-center rounded-full border-2 border-primary px-stack-lg py-3 font-display font-bold text-primary"
             >
               Back
@@ -114,12 +137,24 @@ export function ProcessingOverlay({
             {!refunding && (
               <Link
                 href="/payer/scan"
+                onClick={onDismiss}
                 className="inline-flex min-h-11 items-center rounded-full bg-primary px-stack-lg py-3 font-display font-bold text-on-primary"
               >
                 Pay again
               </Link>
             )}
           </div>
+        </>
+      ) : expired ? (
+        <>
+          <Icon name="error" filled className="text-6xl text-error" />
+          <h2 role="alert" className="text-center font-display text-headline-md text-error">
+            Payment not completed in time
+          </h2>
+          <p className="max-w-sm text-center text-body-md text-on-surface-variant">
+            The merchant was not paid within the time limit, so this payment can't proceed. Take
+            your money back below.
+          </p>
         </>
       ) : (
         <>
@@ -129,6 +164,17 @@ export function ProcessingOverlay({
           </div>
           <h2 className="font-display text-headline-md">Processing payment…</h2>
         </>
+      )}
+
+      {!settled && !failed && onMinimize && (
+        <button
+          type="button"
+          onClick={onMinimize}
+          className="absolute right-margin-mobile top-margin-mobile inline-flex min-h-11 items-center gap-1 rounded-full px-stack-md text-body-md text-on-surface-variant hover:bg-surface-container-high"
+        >
+          <Icon name="close_fullscreen" />
+          Minimize
+        </button>
       )}
 
       {!settled && !failed && (
@@ -142,13 +188,15 @@ export function ProcessingOverlay({
                     s === "done"
                       ? "check_circle"
                       : s === "active"
-                        ? "sync"
+                        ? expired
+                          ? "cancel"
+                          : "sync"
                         : "radio_button_unchecked"
                   }
                   filled={s === "done"}
                   className={clsx(
                     s === "done" && "text-primary",
-                    s === "active" && "animate-pulse text-secondary",
+                    s === "active" && (expired ? "text-error" : "animate-pulse text-secondary"),
                     s === "todo" && "text-on-surface-variant/50",
                   )}
                 />
@@ -165,6 +213,8 @@ export function ProcessingOverlay({
           })}
         </ul>
       )}
+
+      {!settled && !failed && notice && <div className="w-full max-w-sm">{notice}</div>}
     </div>
   );
 }

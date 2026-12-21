@@ -107,7 +107,7 @@ export function signedDepositProblem(
         reason: "not_signed",
         message:
           `The transaction is not signed by your connected wallet (${shortAddress(from)}). ` +
-          "Switch Freighter to that account and to HeyPay's network, then try again.",
+          "Switch your wallet to that account and to HeyPay's network, then try again.",
       };
     default:
       return {

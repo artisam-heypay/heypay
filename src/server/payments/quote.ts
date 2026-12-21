@@ -3,6 +3,9 @@ import "server-only";
 import { dec, phpToAsset, Decimal } from "@/lib/money";
 import { db } from "@/server/db";
 import { rail } from "@/server/rails";
+import { anyQrEnabled, unregisteredQrMaxPhp } from "@/server/rails/qr";
+import { decodeQrph } from "@/server/qrph/decode";
+import { resolveMerchant } from "@/server/qrph/resolve";
 import { walletService } from "@/server/stellar/wallet";
 import { escrowAppliesTo, escrowFeeEstimateXlm } from "@/server/stellar/escrow-config";
 import { withRetry } from "@/lib/retry";
@@ -23,10 +26,9 @@ export const STELLAR_BASE_FEE_XLM: Decimal = dec("0.0000100");
 
 export type CreateQuoteInput = {
   payerId: string;
-  merchantId: string;
   amountPhp: Decimal;
   asset?: PaymentAsset;
-};
+} & ({ merchantId: string; qrRaw?: undefined } | { qrRaw: string; merchantId?: undefined });
 export type CreateQuoteResult = {
   paymentId: string;
   reference: string;
@@ -92,13 +94,55 @@ export async function payableAssets(payerId: string, amountPhp: Decimal): Promis
   return options;
 }
 
+/** Who a payment pays, as stored on it. */
+type Payee = {
+  merchantId: string | null;
+  qrphRaw: string | null;
+  payeeName: string | null;
+  payeeCity: string | null;
+};
+
+const merchantPayee = (merchantId: string): Payee => ({
+  merchantId,
+  qrphRaw: null,
+  payeeName: null,
+  payeeCity: null,
+});
+
+async function resolvePayee(input: CreateQuoteInput): Promise<Payee> {
+  if (input.merchantId !== undefined) {
+    const merchant = await db.merchant.findUnique({ where: { id: input.merchantId } });
+    if (!merchant || merchant.status !== "ACTIVE")
+      throw notFound("merchant not available for payment");
+    return merchantPayee(merchant.id);
+  }
+  if (!anyQrEnabled()) throw notFound("This QR code can't be paid here.");
+  // Read again here: what the browser said about the code is not trusted.
+  const decoded = decodeQrph(input.qrRaw);
+  const merchant = await resolveMerchant(decoded);
+  if (merchant) return merchantPayee(merchant.id);
+  if (decoded.amountPhp && !dec(decoded.amountPhp).equals(input.amountPhp)) {
+    throw badRequest("The amount must match the one on the QR code.");
+  }
+  const max = unregisteredQrMaxPhp();
+  if (input.amountPhp.greaterThan(max)) {
+    throw badRequest(
+      `Payments to QR codes not registered with HeyPay are limited to ₱${max.toFixed(2)}.`,
+    );
+  }
+  return {
+    merchantId: null,
+    qrphRaw: decoded.raw,
+    payeeName: decoded.merchantName ?? null,
+    payeeCity: decoded.merchantCity ?? null,
+  };
+}
+
 export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteResult> {
   const asset: PaymentAsset = input.asset ?? "XLM";
   assertAssetEnabled(asset); // gated behind PAYMENT_ASSETS
 
-  const merchant = await db.merchant.findUnique({ where: { id: input.merchantId } });
-  if (!merchant || merchant.status !== "ACTIVE")
-    throw notFound("merchant not available for payment");
+  const payee = await resolvePayee(input);
 
   const { wallet, own } = await payingWallet(input.payerId);
 
@@ -141,7 +185,7 @@ export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteR
       data: {
         reference: newPaymentReference(),
         payerId: input.payerId,
-        merchantId: input.merchantId,
+        ...payee,
         asset,
         amountPhp: input.amountPhp.toFixed(2),
         quotedRate: rate.toFixed(8),
