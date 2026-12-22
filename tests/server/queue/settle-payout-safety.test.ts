@@ -147,6 +147,7 @@ function makePayment(overrides: Record<string, unknown> = {}) {
     merchant: {
       id: "merch_1",
       userId: "merch_user_1",
+      status: "ACTIVE",
       settlementBankCode: "GCASH",
       settlementBankName: "GCash",
       accountName: "Test Shop",

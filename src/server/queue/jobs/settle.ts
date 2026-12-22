@@ -1,7 +1,7 @@
 // src/server/queue/jobs/settle.ts
 import "server-only";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { PaymentStatus } from "@/generated/prisma/client";
+import { MerchantStatus, PaymentStatus } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import { fastSettleEnabled, rail } from "@/server/rails";
 import { walletService } from "@/server/stellar/wallet";
@@ -36,6 +36,7 @@ import { payoutRailFor, qrRail } from "@/server/rails/qr";
 import {
   PaymongoAmbiguousError,
   PaymongoRequestError,
+  PaymongoPreSendError,
   PaymongoResponseMismatchError,
 } from "@/server/rails/paymongo";
 import { XenditRequestError } from "@/server/rails/xendit";
@@ -1085,6 +1086,29 @@ export async function escalatePayoutManualReview(
   });
 }
 
+function railNotReached(err: unknown, p: PaymentWithRels) {
+  captureException(err, { source: "settle", paymentId: p.id, step: "resolve_manual_review" });
+  return conflict("The payout provider could not be asked. Try again in a few minutes.");
+}
+
+/** The payout of a payment: the one saved, or the one the rail finds by its reference. */
+async function payoutOnRecord(p: PaymentWithRels): Promise<string | null> {
+  if (p.payoutRef) return p.payoutRef;
+  try {
+    return (await submitPayout(p, { isRetry: true, onlyExisting: true })).payoutRef;
+  } catch (err) {
+    // The rail has none, cannot tell, or was never sent one: the admin decides.
+    if (
+      requiresImmediateManualReview(err) ||
+      err instanceof PreSendPayoutError ||
+      err instanceof PaymongoPreSendError
+    ) {
+      return null;
+    }
+    throw railNotReached(err, p);
+  }
+}
+
 /** What an admin found at the rail for a payment on hold. */
 export type HeldPaymentAnswer = { outcome: "paid"; payoutRef?: string } | { outcome: "not_paid" };
 
@@ -1104,19 +1128,31 @@ export async function resolvePayoutManualReview(
     if (isTerminal(p.status) || !(await isUnderManualReview(db, p.id))) {
       throw conflict("This payment is not on hold for a check.");
     }
-    const payoutRef = (answer.outcome === "paid" && answer.payoutRef) || p.payoutRef;
+    const payoutRef = (answer.outcome === "paid" && answer.payoutRef) || (await payoutOnRecord(p));
     if (payoutRef) {
       const taken = await db.payment.findFirst({
         where: { payoutRef, id: { not: p.id } },
         select: { reference: true },
       });
       if (taken) throw conflict(`Transfer ${payoutRef} belongs to payment ${taken.reference}.`);
-      const status = await payoutRailFor(p).getPayoutStatus(payoutRef);
-      const paid = status.state === "SETTLED" && !!status.netPhp?.equals(p.amountPhp.toString());
-      if (answer.outcome === "paid" ? !paid : status.state !== "FAILED") {
-        const amount = status.netPhp ? ` for ₱${status.netPhp.toFixed(2)}` : "";
+      const status = await payoutRailFor(p)
+        .getPayoutStatus(payoutRef)
+        .catch((err: unknown) => {
+          // An answer that contradicts itself is why such a payment is on hold. It
+          // proves no payment, and does not outweigh an admin who saw there was none.
+          if (err instanceof PaymongoResponseMismatchError) return null;
+          throw railNotReached(err, p);
+        });
+      if (status?.madeFor && status.madeFor !== p.reference) {
+        throw conflict(`Transfer ${payoutRef} was made for payment ${status.madeFor}.`);
+      }
+      const paid = status?.state === "SETTLED" && status.netPhp?.equals(p.amountPhp.toString());
+      const contradicted = status !== null && status.state !== "FAILED";
+      if (answer.outcome === "paid" ? !paid : contradicted) {
+        const amount = status?.netPhp ? ` for ₱${status.netPhp.toFixed(2)}` : "";
+        const says = status ? `is ${status.railStatus ?? status.state}${amount}` : "is unclear";
         throw conflict(
-          `The payout provider says transfer ${payoutRef} is ${status.railStatus ?? status.state}${amount}, which does not match.`,
+          `The payout provider says transfer ${payoutRef} ${says}, which does not match.`,
         );
       }
     } else if (answer.outcome === "paid") {
@@ -1201,6 +1237,11 @@ async function stepRequestPayout(p: PaymentWithRels): Promise<void> {
           await safeEnqueueSettle(p.id, PAYOUT_RECHECK_MS);
           return;
         }
+      }
+      // Suspended since the payer confirmed, or their new bank account or QR code is
+      // not approved yet: the payer gets their crypto back instead.
+      if (p.merchant && p.merchant.status !== MerchantStatus.ACTIVE) {
+        throw new Error("The merchant cannot take payments right now");
       }
       if (!(await claimPayoutRequest(p))) {
         // A refund of this payment (or another payout worker) has claimed it; re-check shortly.

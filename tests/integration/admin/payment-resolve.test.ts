@@ -4,11 +4,25 @@ import { dec } from "@/lib/money";
 import { db } from "@/server/db";
 import * as queues from "@/server/queue/queues";
 
-const { getPayoutStatus } = vi.hoisted(() => ({ getPayoutStatus: vi.fn() }));
+const { getPayoutStatus, createPayout } = vi.hoisted(() => ({
+  getPayoutStatus: vi.fn(),
+  createPayout: vi.fn(),
+}));
 vi.mock("@/server/rails/qr", async (orig) => ({
   ...(await orig<typeof import("@/server/rails/qr")>()),
   payoutRailFor: () => ({ getPayoutStatus }),
 }));
+vi.mock("@/server/rails", async (orig) => ({
+  ...(await orig<typeof import("@/server/rails")>()),
+  rail: { createPayout },
+}));
+vi.mock("@/server/crypto/envelope", async (orig) => ({
+  ...(await orig<typeof import("@/server/crypto/envelope")>()),
+  decryptSecret: () => "1234567890",
+}));
+
+import { PaymongoAmbiguousError, PaymongoResponseMismatchError } from "@/server/rails/paymongo";
+import { PayoutNotFoundError } from "@/server/rails/provider";
 
 import { POST } from "@/app/api/admin/payments/[id]/resolve/route";
 import { POST as RETRY } from "@/app/api/admin/payments/[id]/retry/route";
@@ -41,6 +55,7 @@ describe("POST /api/admin/payments/[id]/resolve", () => {
   beforeEach(async () => {
     await resetDb();
     getPayoutStatus.mockReset();
+    createPayout.mockReset().mockRejectedValue(new PayoutNotFoundError("TXN"));
     enqueue = vi.spyOn(queues, "enqueueSettle").mockResolvedValue();
   });
   afterEach(() => {
@@ -100,6 +115,47 @@ describe("POST /api/admin/payments/[id]/resolve", () => {
     expect((await call(id, { outcome: "paid", payoutRef: "tr_taken" })).status).toBe(409);
     expect((await call(id, { outcome: "paid" })).status).toBe(400);
     expect(await isPaymentUnderManualReview(id)).toBe(true);
+  });
+
+  it("refuses a transfer the provider made for another payment", async () => {
+    await asAdmin();
+    const id = await heldPayment();
+    getPayoutStatus.mockResolvedValue({
+      state: "SETTLED",
+      netPhp: dec("100.00"),
+      madeFor: "TXN-OTHER",
+    });
+    expect((await call(id, { outcome: "paid", payoutRef: "tr_other" })).status).toBe(409);
+    expect(await isPaymentUnderManualReview(id)).toBe(true);
+  });
+
+  it("not paid: refused when the provider finds a transfer by the reference", async () => {
+    await asAdmin();
+    const id = await heldPayment();
+    createPayout.mockResolvedValue({ payoutRef: "tr_lost" });
+    getPayoutStatus.mockResolvedValue({ state: "SETTLED", netPhp: dec("100.00") });
+    expect((await call(id, { outcome: "not_paid" })).status).toBe(409);
+    expect(createPayout).toHaveBeenCalledWith(expect.objectContaining({ onlyExisting: true }));
+    // Told it was paid instead, it needs no id: the transfer is already found.
+    expect((await call(id, { outcome: "paid" })).status).toBe(200);
+    expect((await reload(id)).payoutRef).toBe("tr_lost");
+  });
+
+  it("not paid: waits while the provider cannot be asked", async () => {
+    await asAdmin();
+    const id = await heldPayment();
+    createPayout.mockRejectedValue(new PaymongoAmbiguousError("lookup failed", new Error("503")));
+    expect((await call(id, { outcome: "not_paid" })).status).toBe(409);
+    expect(await isPaymentUnderManualReview(id)).toBe(true);
+  });
+
+  it("not paid: the admin's word counts when the provider's answer contradicts itself", async () => {
+    await asAdmin();
+    const id = await heldPayment("tr_odd");
+    getPayoutStatus.mockRejectedValue(new PaymongoResponseMismatchError("no currency"));
+    expect((await call(id, { outcome: "paid" })).status).toBe(409);
+    expect((await call(id, { outcome: "not_paid" })).status).toBe(200);
+    expect((await reload(id)).status).toBe("REFUND_PENDING");
   });
 
   it("answers a hold once, and nothing that is not on hold", async () => {

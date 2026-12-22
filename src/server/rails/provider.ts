@@ -28,6 +28,8 @@ export type PayoutStatus = {
   failureCode?: string;
   /** The rail's own status string, e.g. Xendit's `ACCEPTED` or `SUCCEEDED`. */
   railStatus?: string;
+  /** The payment reference the rail holds for this payout, when it says one. */
+  madeFor?: string;
   raw?: RailPayload;
 };
 
@@ -72,8 +74,8 @@ export interface PaymentRailProvider {
     isRetry?: boolean;
     /**
      * Return a payout the rail already has for `ref`, and throw a
-     * PayoutNotFoundError rather than create one. PayMongo honours it; the test
-     * rails, which move no real money, do not.
+     * PayoutNotFoundError rather than create one. A rail that cannot look one up
+     * by `ref` always throws it.
      */
     onlyExisting?: boolean;
   }): Promise<PayoutResult>;

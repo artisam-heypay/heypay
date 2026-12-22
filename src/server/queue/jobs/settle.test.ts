@@ -1097,6 +1097,19 @@ describe("processSettleJob — escrow on (ESCROW_ENABLED)", () => {
     });
   });
 
+  it("refunds instead of paying a merchant suspended, or back in review, since the payer paid", async () => {
+    escrow.refund.mockResolvedValue({ txHash: "REFUND-SUSPENDED" });
+    const { wallet, merchant, payment } = await makeAuthorized();
+    await db.payment.update({
+      where: { id: payment.id },
+      data: { status: "STELLAR_CONFIRMED", escrowJobId: escrowJobId(payment.id).toString("hex") },
+    });
+    escrow.getJob.mockResolvedValue(held(wallet.stellarPublicKey));
+    await db.merchant.update({ where: { id: merchant.id }, data: { status: "PENDING_REVIEW" } });
+    expect((await drive(payment.id)).status).toBe("REFUNDED");
+    expect(createPayout).not.toHaveBeenCalled();
+  });
+
   it("sends no new payout on a retry once the payer has the crypto back", async () => {
     const { wallet, payment } = await makeAuthorized();
     await db.payment.update({

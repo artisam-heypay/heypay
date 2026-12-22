@@ -328,7 +328,12 @@ function toPayoutStatus(t: z.infer<typeof transferSchema>, secretKey = ""): Payo
   if (t.currency != null && t.currency.toUpperCase() !== "PHP") {
     throw new PaymongoResponseMismatchError("PayMongo transfer currency is not PHP");
   }
-  const common = { railStatus: t.status, raw: t as RailPayload };
+  const madeFor = isRecord(t.metadata) ? t.metadata.heypay_reference : undefined;
+  const common = {
+    railStatus: t.status,
+    ...(typeof madeFor === "string" && { madeFor }),
+    raw: t as RailPayload,
+  };
   switch (state) {
     case "succeeded":
       if (t.currency == null) {
