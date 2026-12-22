@@ -432,6 +432,28 @@ describe("executeSwap", () => {
     expect((await balancesOf(wallet.id)).xlmHeld).toBe("0.0000000");
   });
 
+  it("frees the amount once when its hold was saved but the reply was lost", async () => {
+    const { user, wallet } = await makePayer({
+      cachedXlm: "100.0000000",
+      reservedXlm: "20.0000000", // another payment's
+    });
+    const run = db.$transaction.bind(db) as (fn: unknown) => Promise<unknown>;
+    const lost = vi.spyOn(db, "$transaction").mockImplementationOnce((async (fn: unknown) => {
+      await run(fn);
+      throw new Error("connection lost after commit");
+    }) as never);
+    await refusal(
+      executeSwap({ userId: user.id, from: "XLM", amount: dec("10"), minReceived: dec("9") }),
+    );
+    lost.mockRestore();
+    expect(swap).not.toHaveBeenCalled();
+    expect((await balancesOf(wallet.id)).xlmHeld).toBe("30.0000100");
+    await db.unconfirmedSwap.updateMany({ data: { createdAt: new Date(Date.now() - 600_000) } });
+    swapOutcome.mockResolvedValue({ state: "expired" });
+    for (let i = 0; i < 2; i++) await resolveUnconfirmedSwaps();
+    expect((await balancesOf(wallet.id)).xlmHeld).toBe("20.0000000");
+  });
+
   it("finishes a swap that went through but could not be written down", async () => {
     const { user, wallet } = await makePayer({ cachedXlm: "100.0000000" });
     const result = {
