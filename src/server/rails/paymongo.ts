@@ -323,6 +323,18 @@ function failureCodeOf(t: z.infer<typeof transferSchema>, secretKey: string): st
 }
 
 /**
+ * The HeyPay payment a transfer names: in its metadata or, without that, in a
+ * `reference_number` that reads like one of HeyPay's (PayMongo stores the hyphen
+ * as a space). A number of PayMongo's or a bank's own names no payment.
+ */
+function heypayReferenceOf(t: z.infer<typeof transferSchema>): string | undefined {
+  const tagged = isRecord(t.metadata) ? t.metadata.heypay_reference : undefined;
+  if (typeof tagged === "string") return tagged;
+  const code = /^\s*TXN[ -]([A-Z2-7]{8})\s*$/.exec(String(t.reference_number ?? ""))?.[1];
+  return code && `TXN-${code}`;
+}
+
+/**
  * PayMongo status → rail state. Anything not yet final is PENDING. A
  * succeeded transfer must say it paid PHP and a whole, positive number of
  * centavos, so a SETTLED payout always carries a verified `netPhp`.
@@ -332,10 +344,10 @@ function toPayoutStatus(t: z.infer<typeof transferSchema>, secretKey = ""): Payo
   if (t.currency != null && t.currency.toUpperCase() !== "PHP") {
     throw new PaymongoResponseMismatchError("PayMongo transfer currency is not PHP");
   }
-  const madeFor = isRecord(t.metadata) ? t.metadata.heypay_reference : undefined;
+  const madeFor = heypayReferenceOf(t);
   const common = {
     railStatus: t.status,
-    ...(typeof madeFor === "string" && { madeFor }),
+    ...(madeFor && { madeFor }),
     raw: t as RailPayload,
   };
   switch (state) {

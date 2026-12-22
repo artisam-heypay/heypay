@@ -1274,6 +1274,16 @@ describe("PayMongo round 3 hardening", () => {
       );
     });
 
+    it.each([
+      ["its metadata", { metadata: { heypay_reference: "TXN-AAAA2222" } }, "TXN-AAAA2222"],
+      ["its reference number", { reference_number: "TXN AAAA2222" }, "TXN-AAAA2222"],
+      ["a number of the bank's own", { reference_number: "20261222000123" }, undefined],
+    ])("says which payment a transfer names in %s", async (_l, extra, madeFor) => {
+      const paid = { id: "tr_1", status: "succeeded", amount: 15050, currency: "PHP" };
+      const res = await status({ ...paid, ...extra }).getPayoutStatus("tr_1");
+      expect(res.madeFor).toBe(madeFor);
+    });
+
     it("accepts an answer whose ids match the ref", async () => {
       await expect(
         status({
