@@ -16,6 +16,7 @@ import {
   paymongoReferenceForm,
   toCentavos,
 } from "@/server/rails/paymongo";
+import { PayoutNotFoundError } from "@/server/rails/provider";
 import type { LiveRates } from "@/server/rates/live";
 
 type Call = { url: string; init: RequestInit };
@@ -324,6 +325,19 @@ describe("PayMongo merchant rail", () => {
           },
         ],
       });
+    });
+
+    it.each([
+      ["another payment", { metadata: { heypay_reference: "TXN-OTHER" } }],
+      ["another bank", { destination_account: { bic: "OTHRPHM2XXX" } }],
+      ["another account", { destination_account: { number: "009999999999" } }],
+    ])("does not take a transfer PayMongo answers with for %s", async (_, wrong) => {
+      const answer = created();
+      Object.assign(answer.body.data.transfers[0]!, wrong);
+      const { fetchImpl } = fakeFetch(answer);
+      await expect(provider(fetchImpl).createPayout(merchantPayout)).rejects.toBeInstanceOf(
+        PaymongoResponseMismatchError,
+      );
     });
 
     it("maps an e-wallet to its BIC with the mobile number as account", async () => {
@@ -1050,6 +1064,14 @@ describe("PayMongo round 2 hardening", () => {
         ["GET", "https://api.paymongo.com/v2/transfers?reference_number=TXN-ABCD1234&limit=100"],
         ["POST", "https://api.paymongo.com/v2/batch_transfers"],
       ]);
+    });
+
+    it("sends nothing when only an existing payout will do and there is none", async () => {
+      const { fetchImpl, calls } = fakeFetch(list(), list());
+      await expect(
+        recovering(fetchImpl).createPayout({ ...retryPayout, onlyExisting: true }),
+      ).rejects.toBeInstanceOf(PayoutNotFoundError);
+      expect(calls.map((c) => c.init.method ?? "GET")).toEqual(["GET", "GET"]);
     });
 
     it("returns the transfer an earlier run created instead of paying again", async () => {

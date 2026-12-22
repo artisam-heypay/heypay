@@ -6,6 +6,7 @@ import "server-only";
 import { dec, type Decimal } from "@/lib/money";
 import type { PaymentAsset } from "@/lib/assets";
 import { captureException } from "@/server/observability/error-tracking";
+import { isMainnet } from "@/server/stellar/horizon";
 
 /**
  * Where each asset's escrow contract ID is configured. One contract holds one
@@ -20,9 +21,11 @@ const ESCROW_CONTRACT_ENV_KEY: Partial<Record<PaymentAsset, string>> = {
  * Whether a new payment in `asset` goes through the escrow: XLM and USDC do,
  * each in its own instance. USDT has no escrow and keeps the direct treasury
  * path. An escrowed asset whose contract ID is not set is refused at quote time.
+ * ESCROW_ENABLED is for test networks: on mainnet the escrow is always on, so a
+ * mistyped flag cannot send real crypto straight to the treasury.
  */
 export function escrowAppliesTo(asset: PaymentAsset): boolean {
-  return process.env.ESCROW_ENABLED === "true" && asset in ESCROW_CONTRACT_ENV_KEY;
+  return (isMainnet() || process.env.ESCROW_ENABLED === "true") && asset in ESCROW_CONTRACT_ENV_KEY;
 }
 
 /** The env var naming `asset`'s escrow instance, or null when the asset has none. */

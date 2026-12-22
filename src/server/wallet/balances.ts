@@ -173,6 +173,20 @@ export async function debitAsset(
   return nextCached;
 }
 
+/**
+ * Debit an amount nothing was held for, such as a network fee whose size is known
+ * only afterwards. What is held belongs to other payments and stays held. Returns
+ * the new cached balance.
+ */
+export async function debitUnheld(
+  tx: TxClient,
+  walletId: string,
+  asset: PaymentAsset,
+  amount: Decimal,
+): Promise<Decimal> {
+  return creditAsset(tx, walletId, asset, amount.negated());
+}
+
 /** Credit `amount` (deposit or refund). Returns the new cached balance. */
 export async function creditAsset(
   tx: TxClient,

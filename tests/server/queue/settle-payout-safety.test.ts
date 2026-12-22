@@ -108,6 +108,8 @@ vi.mock("@/server/stellar/escrow", async (orig) => {
 vi.mock("@/server/wallet/balances", () => ({
   creditAsset: vi.fn().mockResolvedValue(dec("10.0000000")),
   debitAsset: vi.fn().mockResolvedValue(dec("8.0000000")),
+  debitUnheld: vi.fn().mockResolvedValue(dec("8.0000000")),
+  lockWallet: vi.fn().mockResolvedValue(undefined),
   releaseAsset: vi.fn().mockResolvedValue(undefined),
 }));
 

@@ -92,6 +92,8 @@ export interface EscrowService {
   setTimeout(ledgers: number): Promise<{ txHash: string }>;
   /** The network's latest ledger, to compare with a job's deadline ledger. */
   getLatestLedger(): Promise<number>;
+  /** When the newest ledger the RPC server knows of closed. */
+  getLatestLedgerClosedAt(): Promise<Date>;
   /**
    * The XLM fee a successful escrow transaction actually charged its source
    * (Soroban resource fee included, after the refund of unused resources), or
@@ -337,6 +339,12 @@ export function createEscrowService(
 
     async getLatestLedger() {
       return (await server().getLatestLedger()).sequence;
+    },
+
+    async getLatestLedgerClosedAt() {
+      const closedAt = new Date(Number((await server().getLatestLedger()).closeTime) * 1000);
+      if (Number.isNaN(closedAt.getTime())) throw new Error("the latest ledger has no close time");
+      return closedAt;
     },
 
     async getJob(jobId) {

@@ -21,6 +21,7 @@ import {
   NOT_MANUAL_REVIEW_FILTER,
   PAYOUT_AMBIGUOUS_RETRY_WINDOW_MS,
   PAYOUT_MANUAL_REVIEW_ACTION,
+  PAYOUT_MANUAL_REVIEW_RESOLVED_ACTION,
   tryWithPaymentLock,
 } from "@/server/queue/jobs/settle";
 
@@ -34,14 +35,10 @@ const MAX_PAYMENTS_PER_RUN = 50;
 // A payout carries a rail reference we can authoritatively diff against. This
 // is also the fallback for a missed webhook.
 const PAYOUT_STATES: PaymentStatus[] = [PaymentStatus.PAYOUT_SUBMITTED];
-// A deposit the payer signed with their own wallet was handed to the network
-// before its settle job was queued, so it may sit in the escrow while the
-// payment is still in one of these states. If that job is lost, nothing else
-// moves the payment on. A custodial payment this early has sent nothing yet.
-const PAYER_SIGNED_STATES: PaymentStatus[] = [
-  PaymentStatus.AUTHORIZED,
-  PaymentStatus.STELLAR_SUBMITTED,
-];
+// Confirmed by the payer, with the deposit still to be sent or to be seen landing.
+// If the settle job of such a payment is lost, nothing else moves it on, and the
+// payer can no longer cancel it.
+const DEPOSIT_STATES: PaymentStatus[] = [PaymentStatus.AUTHORIZED, PaymentStatus.STELLAR_SUBMITTED];
 
 export type ReconcileResult = {
   checked: number; // wallets checked (XLM leg)
@@ -130,12 +127,18 @@ async function reconcilePayments(): Promise<{ checked: number; drift: number }> 
   const manualReviewCutoff = new Date(Date.now() - PAYOUT_AMBIGUOUS_RETRY_WINDOW_MS);
   // Exclude payments already escalated to manual review so they cannot occupy
   // all MAX_PAYMENTS_PER_RUN slots and starve automatic reconciliation.
+  // A payment's newest entry counts: an admin's answer ends its hold.
   const manualReviewRows = await db.auditLog.findMany({
-    where: { action: PAYOUT_MANUAL_REVIEW_ACTION, target: { not: null } },
-    select: { target: true },
+    where: {
+      action: { in: [PAYOUT_MANUAL_REVIEW_ACTION, PAYOUT_MANUAL_REVIEW_RESOLVED_ACTION] },
+      target: { not: null },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { target: true, action: true },
     distinct: ["target"],
   });
   const manualReviewIds = manualReviewRows
+    .filter((r) => r.action !== PAYOUT_MANUAL_REVIEW_RESOLVED_ACTION)
     .map((r) => r.target)
     .filter((id): id is string => typeof id === "string" && id.length > 0);
 
@@ -207,7 +210,7 @@ async function reconcilePayments(): Promise<{ checked: number; drift: number }> 
             { payoutRequestedAt: { gt: manualReviewCutoff } },
           ],
         },
-        { status: { in: PAYER_SIGNED_STATES }, externalPublicKey: { not: null } },
+        { status: { in: DEPOSIT_STATES } },
       ],
     },
     orderBy: { updatedAt: "asc" },
@@ -270,7 +273,7 @@ async function inspectPayment(p: {
     // Xendit is terminal but we're still PAYOUT_SUBMITTED → local is behind.
     return s.state === "PENDING" ? null : { railKind: "payout", railState: s.state };
   }
-  // STELLAR_CONFIRMED / REFUND_PENDING with no advance, or a payer-signed
-  // deposit nobody has looked for: stuck job.
+  // STELLAR_CONFIRMED / REFUND_PENDING with no advance, or a deposit
+  // nobody has sent or looked for: stuck job.
   return { railKind: "none", railState: "stuck" };
 }

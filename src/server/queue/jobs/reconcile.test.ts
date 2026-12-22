@@ -242,14 +242,14 @@ describe("processReconcileJob — payout leg (missed-webhook fallback)", () => {
     },
   );
 
-  it("leaves a custodial payment that early alone: it has sent nothing yet", async () => {
-    await makeInFlightPayment({ status: "AUTHORIZED", ageMs: 5 * 60_000 });
-
-    const res = await processReconcileJob();
-
-    expect(res.paymentsChecked).toBe(0);
-    expect(enqueueSettle).not.toHaveBeenCalled();
-  });
+  it.each(["AUTHORIZED", "STELLAR_SUBMITTED"] as const)(
+    "re-drives a HeyPay-wallet payment left %s: its payer can no longer cancel it",
+    async (status) => {
+      const payment = await makeInFlightPayment({ status, ageMs: 5 * 60_000 });
+      await processReconcileJob();
+      expect(enqueueSettle).toHaveBeenCalledWith(payment.id);
+    },
+  );
 
   it("re-drives a USDC payment stuck mid-refund, naming its asset", async () => {
     const payment = await makeInFlightPayment({

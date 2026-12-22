@@ -12,6 +12,16 @@ import {
 describe("escrowAppliesTo", () => {
   afterEach(() => {
     delete process.env.ESCROW_ENABLED;
+    vi.unstubAllEnvs();
+  });
+
+  it("cannot be turned off on mainnet", () => {
+    vi.stubEnv("STELLAR_NETWORK", "mainnet");
+    vi.stubEnv("STELLAR_NETWORK_PASSPHRASE", undefined);
+    process.env.ESCROW_ENABLED = "false";
+    expect(escrowAppliesTo("XLM")).toBe(true);
+    expect(escrowAppliesTo("USDC")).toBe(true);
+    expect(escrowAppliesTo("USDT")).toBe(false);
   });
 
   it("is off for every asset unless ESCROW_ENABLED is true", () => {

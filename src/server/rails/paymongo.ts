@@ -27,6 +27,7 @@ import {
   type PaymentRailProvider,
   type PayoutResult,
   type PayoutStatus,
+  PayoutNotFoundError,
   type QrPayoutRail,
   type Quote,
   type RailPayload,
@@ -398,6 +399,25 @@ function sameAccountNumber(listed: unknown, expected: string): boolean {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+/**
+ * Whether a transfer PayMongo just created says it is for another payment or
+ * pays another account. Only what the answer states plainly counts: a field it
+ * leaves out, or an account number it masks, is no contradiction.
+ */
+function isForAnotherPayout(
+  transfer: Record<string, unknown>,
+  ref: string,
+  expected: ExpectedTransfer,
+): boolean {
+  const meta = isRecord(transfer.metadata) ? transfer.metadata.heypay_reference : undefined;
+  if (typeof meta === "string" && meta !== ref) return true;
+  const to = isRecord(transfer.destination_account) ? transfer.destination_account : {};
+  if (typeof to.bic === "string" && to.bic !== expected.bic) return true;
+  if (typeof to.number !== "string") return false;
+  const number = compactAccount(to.number.trim());
+  return /^\d+$/.test(number) && number !== compactAccount(expected.accountNumber.trim());
+}
+
 /** `reference_number` as PayMongo stores it: anything but letters, digits and spaces becomes a space. */
 export const paymongoReferenceForm = (ref: string) => ref.replace(/[^A-Za-z0-9 ]/g, " ");
 
@@ -734,7 +754,13 @@ export function createPaymongoProvider(
 
   // PayMongo sends no payout receipt of its own, so `receiptEmail` has
   // nowhere to go on this rail; HeyPay's own receipt is the merchant's proof.
-  async function payOut({ ref, phpAmount, bank, isRetry }: PayoutInput): Promise<PayoutResult> {
+  async function payOut({
+    ref,
+    phpAmount,
+    bank,
+    isRetry,
+    onlyExisting,
+  }: PayoutInput): Promise<PayoutResult> {
     const bic = paymongoBicFor(bank.bankCode);
     if (!bic)
       throw new PaymongoPreSendError(`PayMongo cannot pay out to bank code ${bank.bankCode}`);
@@ -780,6 +806,7 @@ export function createPaymongoProvider(
       }
       if (existing) return existing;
     }
+    if (onlyExisting) throw new PayoutNotFoundError(ref);
 
     const body = {
       transfers: [
@@ -822,6 +849,11 @@ export function createPaymongoProvider(
         if (transfer.currency != null && transfer.currency.toUpperCase() !== "PHP") {
           throw new PaymongoResponseMismatchError(
             `PayMongo transfer for ${ref} returned a non-PHP currency`,
+          );
+        }
+        if (isForAnotherPayout(transfer, ref, expected)) {
+          throw new PaymongoResponseMismatchError(
+            `PayMongo answered the payout for ${ref} with another payout's transfer`,
           );
         }
         return { payoutRef: transfer.id, raw: transfer as RailPayload };

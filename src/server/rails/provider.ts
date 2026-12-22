@@ -31,6 +31,14 @@ export type PayoutStatus = {
   raw?: RailPayload;
 };
 
+/** The rail has no payout under this reference, and was asked not to create one. */
+export class PayoutNotFoundError extends Error {
+  constructor(ref: string) {
+    super(`The rail has no payout for ${ref}, and a new one may no longer be sent`);
+    this.name = "PayoutNotFoundError";
+  }
+}
+
 /**
  * Where settlement sends the payer's crypto. `memo` is an address tag the
  * receiver needs to credit the deposit; null means none is required and the
@@ -62,6 +70,12 @@ export interface PaymentRailProvider {
     receiptEmail: string | null;
     /** True when a prior worker already claimed this payout; run reference recovery before POSTing. */
     isRetry?: boolean;
+    /**
+     * Return a payout the rail already has for `ref`, and throw a
+     * PayoutNotFoundError rather than create one. PayMongo honours it; the test
+     * rails, which move no real money, do not.
+     */
+    onlyExisting?: boolean;
   }): Promise<PayoutResult>;
   getPayoutStatus(payoutRef: string): Promise<PayoutStatus>;
   /**

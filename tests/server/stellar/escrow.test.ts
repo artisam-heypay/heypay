@@ -322,6 +322,17 @@ describe("EscrowService timeout", () => {
   });
 });
 
+describe("EscrowService.getLatestLedgerClosedAt", () => {
+  it("reads the RPC's close time, which is in seconds", async () => {
+    const server = fakeServer({
+      getLatestLedger: vi.fn().mockResolvedValue({ sequence: 1, closeTime: "1797919937" }),
+    });
+    expect(await service(server).getLatestLedgerClosedAt()).toEqual(
+      new Date("2026-12-22T06:12:17.000Z"),
+    );
+  });
+});
+
 describe("EscrowService.getJob", () => {
   it("decodes a stored job", async () => {
     const job = xdr.ScVal.scvMap([

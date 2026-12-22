@@ -20,6 +20,7 @@ import {
 } from "@/server/stellar/escrow";
 import { dec, type Decimal } from "@/lib/money";
 import { isIssuedAsset, type PaymentAsset } from "@/lib/assets";
+import { badRequest, conflict } from "@/lib/errors";
 import { withRetry } from "@/lib/retry";
 import {
   isManualReviewFailureReason,
@@ -38,14 +39,20 @@ import {
   PaymongoResponseMismatchError,
 } from "@/server/rails/paymongo";
 import { XenditRequestError } from "@/server/rails/xendit";
-import type { PayoutResult, PayoutStatus } from "@/server/rails/provider";
+import { PayoutNotFoundError, type PayoutResult, type PayoutStatus } from "@/server/rails/provider";
 import * as queues from "@/server/queue/queues";
 import type {
   ManualReviewPersistPayload,
   PaymentLockHandle,
   SettleJobData,
 } from "@/server/queue/queues";
-import { creditAsset, debitAsset, releaseAsset } from "@/server/wallet/balances";
+import {
+  creditAsset,
+  debitAsset,
+  debitUnheld,
+  lockWallet,
+  releaseAsset,
+} from "@/server/wallet/balances";
 import {
   applyTransition,
   isStatusChanged,
@@ -78,6 +85,8 @@ const PAYOUT_RECHECK_MS = Number(process.env.PAYOUT_RECHECK_MS ?? 30_000);
 export const PAYOUT_AMBIGUOUS_RETRY_WINDOW_MS = 20 * 60 * 60_000;
 /** Audit action marking a payment whose payout requires manual operator reconciliation. */
 export const PAYOUT_MANUAL_REVIEW_ACTION = "payment.payout_manual_review_required";
+/** Audit action of the admin's answer that ends such a hold. */
+export const PAYOUT_MANUAL_REVIEW_RESOLVED_ACTION = "payment.payout_manual_review_resolved";
 export { MANUAL_REVIEW_FAILURE_PREFIX, isManualReviewFailureReason };
 /** Retry interval when a transient DB outage prevents persisting a manual-review hold. */
 const MANUAL_REVIEW_PERSIST_RETRY_MS = 5_000;
@@ -471,17 +480,14 @@ async function stepSubmitStellar(p: PaymentWithRels): Promise<void> {
     // The payment reference is the memo, so every treasury deposit traces back
     // to its payment.
     const memo = deposit.memo ?? p.reference;
-    const res = await withRetry(
-      () =>
-        walletService.sendAsset({
-          encryptedSecret: wallet.encryptedSecret,
-          destination: deposit.address,
-          asset,
-          amount: assetAmount,
-          memo,
-        }),
-      { label: "sendAsset" },
-    );
+    // No withRetry: a send that was only slow to answer would be made twice.
+    const res = await walletService.sendAsset({
+      encryptedSecret: wallet.encryptedSecret,
+      destination: deposit.address,
+      asset,
+      amount: assetAmount,
+      memo,
+    });
     txHash = res.txHash;
     await db.payment.update({ where: { id: p.id }, data: { stellarTxHash: txHash } });
     captureUserEvent(
@@ -512,16 +518,17 @@ async function stepDepositEscrow(p: PaymentWithRels): Promise<void> {
   const escrow = escrowFor(asset);
   const jobId = escrowJobId(p.id);
   let txHash = p.stellarTxHash;
-  if (!txHash) {
-    if (!p.escrowJobId) {
-      // Marks the payment as escrowed before anything is sent, so a rerun after a
-      // crash asks the contract instead of paying the treasury directly.
-      await db.payment.update({
-        where: { id: p.id },
-        data: { escrowJobId: jobId.toString("hex") },
-      });
-    }
+  // Marked with a job but no hash, an earlier run may have sent the deposit and
+  // stopped before saving it. It is not sent again: the confirm step asks the
+  // contract whether it landed.
+  if (!txHash && !p.escrowJobId) {
     await syncEscrowTimeout(escrow);
+    // The mark says a deposit may be out there. It goes in before anything is
+    // sent, and is taken back only when nothing can have moved.
+    await db.payment.update({
+      where: { id: p.id },
+      data: { escrowJobId: jobId.toString("hex") },
+    });
     // No withRetry: its timeout is shorter than the deposit's confirmation wait,
     // and a retry racing a deposit still in flight gains nothing.
     try {
@@ -535,18 +542,13 @@ async function stepDepositEscrow(p: PaymentWithRels): Promise<void> {
       if (err instanceof EscrowTxFailedError && err.status !== "FAILED" && err.txHash) {
         // Sent but not seen landing in time; the confirm step decides from the hash.
         txHash = err.txHash;
-      } else if (err instanceof EscrowContractError && err.code === "JobExists") {
-        // An earlier attempt deposited but crashed before saving its hash. The
-        // contract refuses a second deposit, so nothing moved twice.
-        const job = await escrow.getJob(jobId);
-        if (job?.from !== wallet.stellarPublicKey) throw err;
       } else {
+        // Refused before it was sent, or failed in a ledger: nothing moved.
+        await db.payment.update({ where: { id: p.id }, data: { escrowJobId: null } });
         throw err;
       }
     }
-    if (txHash) {
-      await db.payment.update({ where: { id: p.id }, data: { stellarTxHash: txHash } });
-    }
+    await db.payment.update({ where: { id: p.id }, data: { stellarTxHash: txHash } });
     captureUserEvent(
       "payment_crypto_sent",
       { id: p.payerId, role: "PAYER" },
@@ -560,7 +562,7 @@ async function stepDepositEscrow(p: PaymentWithRels): Promise<void> {
         payer_wallet_address: wallet.stellarPublicKey,
         destination_address: escrowContractId(asset) ?? undefined,
         escrow_job_id: jobId.toString("hex"),
-        stellar_tx_hash: txHash ?? undefined,
+        stellar_tx_hash: txHash,
       },
     );
   }
@@ -680,7 +682,7 @@ async function stepConfirmStellar(p: PaymentWithRels): Promise<void> {
       }
       if (escrowFee?.greaterThan(0)) {
         // Shares the deposit's tx hash like the fee entry above, so it carries none.
-        const xlmAfter = await debitAsset(tx, wallet.id, "XLM", escrowFee);
+        const xlmAfter = await debitUnheld(tx, wallet.id, "XLM", escrowFee);
         await tx.walletTransaction.create({
           data: {
             walletId: wallet.id,
@@ -707,8 +709,8 @@ async function stepConfirmStellar(p: PaymentWithRels): Promise<void> {
  * Whether the escrow took a deposit HeyPay sent. Horizon confirms it by its hash,
  * but it can be down or behind the network after the crypto has moved, and a
  * deposit whose hash was lost has none, so the contract has the last word. Null
- * while that is not known: the contract cannot be read, or the deposit was signed
- * so recently that the network could still take it.
+ * while that is not known: the contract cannot be read, or its ledger is not yet
+ * past the time the deposit was valid until.
  */
 async function custodialDepositLanded(p: PaymentWithRels, from: string): Promise<boolean | null> {
   try {
@@ -722,14 +724,27 @@ async function custodialDepositLanded(p: PaymentWithRels, from: string): Promise
     captureDepositError(p, err, "confirm_tx");
   }
   try {
-    const job = await escrowFor(p.asset).getJob(escrowJob(p));
+    // The payment moved to STELLAR_SUBMITTED after the deposit was signed.
+    const validUntil = p.updatedAt.getTime() + TX_TIMEOUT_SECONDS * 1000;
+    const { job, final } = await readDeposit(p, validUntil);
     if (job) return job.from === from;
+    return final ? false : null;
   } catch (err) {
     captureDepositError(p, err, "custodial_deposit");
     return null;
   }
-  // The payment moved to STELLAR_SUBMITTED after the deposit was signed.
-  return Date.now() < p.updatedAt.getTime() + TX_TIMEOUT_SECONDS * 1000 ? null : false;
+}
+
+/**
+ * The payment's job in the escrow. `final` says that a missing job will stay
+ * missing: the chain is past `validUntil`, so no ledger can still take the
+ * deposit. The ledger is read before the job, because an RPC server that is
+ * behind would answer that there is no job when there is.
+ */
+async function readDeposit(p: PaymentWithRels, validUntil: number) {
+  const escrow = escrowFor(p.asset);
+  const closedAt = await escrow.getLatestLedgerClosedAt();
+  return { job: await escrow.getJob(escrowJob(p)), final: closedAt.getTime() > validUntil };
 }
 
 function captureDepositError(p: PaymentWithRels, err: unknown, step: string): void {
@@ -754,6 +769,10 @@ async function stepConfirmPayerDeposit(p: PaymentWithRels): Promise<void> {
     await queues.enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
     return;
   }
+  if (held === "not_yet") {
+    await queues.enqueueSettle(p.id, { delayMs: PAYER_DEPOSIT_RECHECK_MS });
+    return;
+  }
   if (held) {
     await applyTransition(db, p, PaymentStatus.STELLAR_CONFIRMED, {
       asset: p.asset,
@@ -763,11 +782,6 @@ async function stepConfirmPayerDeposit(p: PaymentWithRels): Promise<void> {
     return;
   }
 
-  const mayStillLand = Date.now() < (p.quoteExpiresAt?.getTime() ?? 0) + PAYER_DEPOSIT_GRACE_MS;
-  if (mayStillLand) {
-    await queues.enqueueSettle(p.id, { delayMs: PAYER_DEPOSIT_RECHECK_MS });
-    return;
-  }
   // The deposit never landed and no longer can: the payment's crypto never left
   // the payer's wallet, so there is nothing to refund.
   await db.$transaction(async (tx) => {
@@ -782,13 +796,15 @@ async function stepConfirmPayerDeposit(p: PaymentWithRels): Promise<void> {
 /**
  * Whether the escrow has this payment's deposit: its job, from the payer's own
  * account, for the payment's amount. A job stays readable after it is released
- * or refunded, so a deposit that landed is still found. Null when the contract
- * cannot be read.
+ * or refunded, so a deposit that landed is still found. "not_yet" while it could
+ * still land, and null when the contract cannot be read.
  */
-async function payerDepositHeld(p: PaymentWithRels): Promise<boolean | null> {
+async function payerDepositHeld(p: PaymentWithRels): Promise<boolean | "not_yet" | null> {
   try {
-    const job = await escrowFor(p.asset).getJob(escrowJob(p));
-    return job !== null && job.from === p.externalPublicKey && job.amount.equals(heldAmount(p));
+    const validUntil = (p.quoteExpiresAt?.getTime() ?? 0) + PAYER_DEPOSIT_GRACE_MS;
+    const { job, final } = await readDeposit(p, validUntil);
+    if (job && job.from === p.externalPublicKey && job.amount.equals(heldAmount(p))) return true;
+    return final ? false : "not_yet";
   } catch (err) {
     captureException(err, {
       source: "settle",
@@ -872,6 +888,7 @@ class EscrowAlreadyRefundedOnChainError extends Error {
  */
 export function manualReviewReasonCode(err: unknown): string {
   if (err instanceof PaymongoResponseMismatchError) return "payout_response_mismatch";
+  if (err instanceof PayoutNotFoundError) return "payout_not_found_after_deadline";
   if (err instanceof PaymongoAmbiguousError) return "payout_lookup_inconclusive";
   return "payout_manual_review";
 }
@@ -900,7 +917,9 @@ async function safeEnqueueSettle(
 }
 
 function requiresImmediateManualReview(err: unknown): boolean {
-  if (err instanceof PaymongoResponseMismatchError) return true;
+  if (err instanceof PaymongoResponseMismatchError || err instanceof PayoutNotFoundError) {
+    return true;
+  }
   if (
     err instanceof PaymongoAmbiguousError &&
     /longer than|no cursor|inconclusive/i.test(err.message)
@@ -908,6 +927,22 @@ function requiresImmediateManualReview(err: unknown): boolean {
     return true;
   }
   return false;
+}
+
+/** Whether the audit log's last word on the payment is a hold, not an admin's answer to one. */
+async function hasOpenReview(
+  client: { auditLog: Pick<typeof db.auditLog, "findFirst"> },
+  paymentId: string,
+): Promise<boolean> {
+  const last = await client.auditLog.findFirst({
+    where: {
+      action: { in: [PAYOUT_MANUAL_REVIEW_ACTION, PAYOUT_MANUAL_REVIEW_RESOLVED_ACTION] },
+      target: paymentId,
+    },
+    orderBy: { createdAt: "desc" },
+    select: { action: true },
+  });
+  return last !== null && last.action !== PAYOUT_MANUAL_REVIEW_RESOLVED_ACTION;
 }
 
 async function isUnderManualReview(
@@ -918,11 +953,7 @@ async function isUnderManualReview(
   paymentId: string,
 ): Promise<boolean> {
   if ((await readPendingManualReviewHold(paymentId)) !== null) return true;
-  const row = await client.auditLog.findFirst({
-    where: { action: PAYOUT_MANUAL_REVIEW_ACTION, target: paymentId },
-    select: { id: true },
-  });
-  if (row !== null) return true;
+  if (await hasOpenReview(client, paymentId)) return true;
   if (typeof client.payment?.findUnique === "function") {
     const paymentRow = await client.payment.findUnique({
       where: { id: paymentId },
@@ -966,11 +997,7 @@ export async function escalatePayoutManualReview(
               data: { failureReason: holdReason },
             });
           }
-          const existing = await tx.auditLog.findFirst({
-            where: { action: PAYOUT_MANUAL_REVIEW_ACTION, target: p.id },
-            select: { id: true },
-          });
-          if (!existing) {
+          if (!(await hasOpenReview(tx, p.id))) {
             await tx.auditLog.create({
               data: {
                 actorId: null,
@@ -1058,11 +1085,80 @@ export async function escalatePayoutManualReview(
   });
 }
 
+/** What an admin found at the rail for a payment on hold. */
+export type HeldPaymentAnswer = { outcome: "paid"; payoutRef?: string } | { outcome: "not_paid" };
+
+/**
+ * Ends a manual-review hold with an admin's answer. "paid" names the transfer that
+ * paid the merchant, and settlement then finishes the payment. "not_paid" refunds
+ * the payer. The rail is asked first wherever a transfer is known, and an answer it
+ * contradicts is refused.
+ */
+export async function resolvePayoutManualReview(
+  paymentId: string,
+  answer: HeldPaymentAnswer,
+  actor: { id: string; ip?: string },
+): Promise<PaymentStatus> {
+  const locked = await tryWithPaymentLock(paymentId, async () => {
+    const p = await loadPayment(paymentId);
+    if (isTerminal(p.status) || !(await isUnderManualReview(db, p.id))) {
+      throw conflict("This payment is not on hold for a check.");
+    }
+    const payoutRef = (answer.outcome === "paid" && answer.payoutRef) || p.payoutRef;
+    if (payoutRef) {
+      const taken = await db.payment.findFirst({
+        where: { payoutRef, id: { not: p.id } },
+        select: { reference: true },
+      });
+      if (taken) throw conflict(`Transfer ${payoutRef} belongs to payment ${taken.reference}.`);
+      const status = await payoutRailFor(p).getPayoutStatus(payoutRef);
+      const paid = status.state === "SETTLED" && !!status.netPhp?.equals(p.amountPhp.toString());
+      if (answer.outcome === "paid" ? !paid : status.state !== "FAILED") {
+        const amount = status.netPhp ? ` for ₱${status.netPhp.toFixed(2)}` : "";
+        throw conflict(
+          `The payout provider says transfer ${payoutRef} is ${status.railStatus ?? status.state}${amount}, which does not match.`,
+        );
+      }
+    } else if (answer.outcome === "paid") {
+      throw badRequest("Enter the id of the transfer that paid the merchant.");
+    }
+
+    const to =
+      answer.outcome === "paid" ? PaymentStatus.PAYOUT_SUBMITTED : PaymentStatus.REFUND_PENDING;
+    const detail = { action: "admin.resolve", actorId: actor.id, ...answer };
+    await db.$transaction(async (tx) => {
+      if (p.status !== to) await applyTransition(tx, p, to, detail);
+      await tx.payment.update({
+        where: { id: p.id },
+        data:
+          answer.outcome === "paid"
+            ? { failureReason: null, payoutRef }
+            : { failureReason: "An admin checked that the merchant was not paid" },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorId: actor.id,
+          action: PAYOUT_MANUAL_REVIEW_RESOLVED_ACTION,
+          target: p.id,
+          metadata: { reference: p.reference, ...answer },
+          ip: actor.ip,
+        },
+      });
+    });
+    await clearPendingManualReviewHoldEverywhere(p.id);
+    return to;
+  });
+  if (!locked.acquired) throw conflict("This payment is being worked on. Try again in a moment.");
+  await queues.enqueueSettle(paymentId);
+  return locked.value;
+}
+
 // STELLAR_CONFIRMED → PAYOUT_SUBMITTED (decrypt bank acct in-memory)
 async function stepRequestPayout(p: PaymentWithRels): Promise<void> {
   let payoutRef = p.payoutRef;
   if (!payoutRef) {
     const isRetryAfterClaim = Boolean(p.payoutRequestedAt);
+    let onlyExisting = false;
     // A request an earlier run had already claimed is finished, not judged again:
     // since that claim no refund was possible, the rail may already hold the
     // payout, and asking again is safe while inside the rail's idempotency window.
@@ -1075,6 +1171,17 @@ async function stepRequestPayout(p: PaymentWithRels): Promise<void> {
           payoutRequestedAt: p.payoutRequestedAt.toISOString(),
         });
         return;
+      }
+      if (p.escrowJobId) {
+        // Past the deadline the payer may have taken the crypto back since the
+        // claim. A payout the rail already has is still followed to its end, but
+        // a new one is not sent.
+        const hold = await escrowHold(p);
+        if (hold === "unknown") {
+          await safeEnqueueSettle(p.id, PAYOUT_RECHECK_MS);
+          return;
+        }
+        onlyExisting = hold !== "held";
       }
     } else {
       if (p.escrowJobId) {
@@ -1105,7 +1212,7 @@ async function stepRequestPayout(p: PaymentWithRels): Promise<void> {
     // key, so a retried request never pays the merchant twice.
     let res: PayoutResult;
     try {
-      res = await submitPayout(p, { isRetry: isRetryAfterClaim });
+      res = await submitPayout(p, { isRetry: isRetryAfterClaim, onlyExisting });
     } catch (err) {
       // ONLY a definitive rejection on a fresh first claim (zero prior ambiguity)
       // may trigger an automatic crypto refund. Once a previous worker already
@@ -1190,7 +1297,10 @@ async function stepRequestPayout(p: PaymentWithRels): Promise<void> {
 }
 
 /** Pays the merchant's bank account, or the scanned code when no merchant owns it. */
-function submitPayout(p: PaymentWithRels, opts: { isRetry?: boolean } = {}): Promise<PayoutResult> {
+async function submitPayout(
+  p: PaymentWithRels,
+  opts: { isRetry?: boolean; onlyExisting?: boolean } = {},
+): Promise<PayoutResult> {
   const ref = p.reference;
   const phpAmount = dec(p.amountPhp.toString());
   if (p.merchant) {
@@ -1210,8 +1320,11 @@ function submitPayout(p: PaymentWithRels, opts: { isRetry?: boolean } = {}): Pro
       },
       receiptEmail: p.merchant.payoutEmail,
       isRetry: opts.isRetry,
+      onlyExisting: opts.onlyExisting,
     });
   }
+  // A QR payout cannot be looked up by its reference.
+  if (opts.onlyExisting) throw new PayoutNotFoundError(ref);
   if (!p.qrphRaw) {
     throw new PreSendPayoutError(`Payment ${ref} has no merchant and no QR code to pay`);
   }
@@ -1769,10 +1882,17 @@ async function stepRefundEscrow(p: PaymentWithRels): Promise<void> {
   let txHash = p.refundTxHash;
   // Cancelled at the escrow deadline: the crypto is the payer's to take back.
   if (!txHash && (await awaitsPayerRefund(p.id))) {
-    // A payer who paid from their own wallet holds its key, and can call the
-    // contract without HeyPay hearing of it. The contract says whether they
-    // have; if so the payment is closed, with no hash to show for it.
-    if (!p.externalPublicKey || (await escrowHold(p)) !== "refunded") return;
+    // Taking it back through HeyPay is still under way.
+    if (
+      p.refundSubmittedAt &&
+      Date.now() - p.refundSubmittedAt.getTime() < ESCROW_REFUND_RECLAIM_MS
+    ) {
+      return;
+    }
+    // It can also be back without HeyPay having heard: the answer was lost, or a
+    // payer who paid from their own wallet called the contract themselves. The
+    // contract says so; if it is, the payment is closed, with no hash to show for it.
+    if ((await escrowHold(p)) !== "refunded") return;
     await creditRefund(p, null);
     return;
   }
@@ -1887,6 +2007,8 @@ export async function creditRefundEntry(
 ): Promise<boolean> {
   const wallet = p.payer.wallet!;
   const { asset, assetAmount } = legs(p);
+  // Two jobs crediting one refund take turns, so the second finds the first's entry.
+  await lockWallet(tx, wallet.id);
   const existing = await tx.walletTransaction.findFirst({
     where: { paymentId: p.id, type: "REFUND_CREDIT" },
   });
@@ -1931,7 +2053,7 @@ export async function debitRefundFee(
   fee: Decimal,
 ): Promise<void> {
   const wallet = p.payer.wallet!;
-  const xlmAfter = await debitAsset(tx, wallet.id, "XLM", fee);
+  const xlmAfter = await debitUnheld(tx, wallet.id, "XLM", fee);
   await tx.walletTransaction.create({
     data: {
       walletId: wallet.id,
@@ -1997,6 +2119,11 @@ async function handleFailure(p: PaymentWithRels, err: unknown): Promise<void> {
   const reason = err instanceof Error ? err.message : String(err);
   const current = await db.payment.findUniqueOrThrow({ where: { id: p.id } });
   if (isTerminal(current.status)) return;
+  // Sent, or perhaps sent: the crypto may have moved even though this step failed.
+  const depositMayBeOut =
+    current.status === PaymentStatus.STELLAR_SUBMITTED ||
+    (current.status === PaymentStatus.AUTHORIZED &&
+      (current.escrowJobId !== null || current.stellarTxHash !== null));
 
   // Settlement failures are handled here (not rethrown), so report them explicitly.
   // A failure after the crypto moved routes to refund — flag it as money-at-risk.
@@ -2005,8 +2132,15 @@ async function handleFailure(p: PaymentWithRels, err: unknown): Promise<void> {
     paymentId: p.id,
     reference: p.reference,
     status: current.status,
-    moneyAtRisk: XLM_MOVED.has(current.status),
+    moneyAtRisk: depositMayBeOut || XLM_MOVED.has(current.status),
   });
+
+  if (depositMayBeOut) {
+    // An error here says nothing about the deposit. The payment and its hold stay
+    // as they are until the confirm step hears from the chain.
+    await safeEnqueueSettle(p.id, PAYOUT_RECHECK_MS);
+    return;
+  }
 
   if (current.status === PaymentStatus.REFUND_PENDING) {
     // The payer is still owed their crypto, so a failed refund stays pending
@@ -2067,11 +2201,7 @@ async function handleFailure(p: PaymentWithRels, err: unknown): Promise<void> {
   // Pre-move failure → FAILED; release any reservation still held.
   await db.$transaction(async (tx) => {
     // Nothing was held for a payer who signs with their own wallet.
-    if (
-      !p.externalPublicKey &&
-      (current.status === PaymentStatus.AUTHORIZED ||
-        current.status === PaymentStatus.STELLAR_SUBMITTED)
-    ) {
+    if (!p.externalPublicKey && current.status === PaymentStatus.AUTHORIZED) {
       await releaseReservations(tx, p.payer.wallet!.id, p);
     }
     await tx.payment.update({ where: { id: p.id }, data: { failureReason: reason } });
