@@ -219,6 +219,12 @@ type HorizonPaymentRecord = {
   paging_token: string;
 };
 
+const INCOMING_TYPES = new Set([
+  "payment",
+  "path_payment_strict_send",
+  "path_payment_strict_receive",
+]);
+
 const TX_TIMEOUT_SECONDS = 180;
 // A swap is quoted seconds before it is sent, so it is not left valid for long.
 // Shorter than the confirm window below: a swap not found by then never will be.
@@ -750,8 +756,11 @@ export function createWalletService(
           });
           continue;
         }
-        if (rec.type !== "payment") continue;
-        if (rec.to !== publicKey) continue;
+        // A sender whose wallet converts on the way (a path payment) delivers `asset`
+        // and `amount` here like any payment. HeyPay's own swaps are path payments
+        // from the wallet to itself, and are recorded by the swap.
+        if (!INCOMING_TYPES.has(rec.type)) continue;
+        if (rec.to !== publicKey || rec.from === publicKey) continue;
         // Assets we don't accept (including a same-code asset from a different,
         // untrusted issuer) are ignored rather than credited.
         const asset = matchPaymentAsset(rec, assets);

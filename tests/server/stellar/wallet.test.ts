@@ -277,6 +277,43 @@ describe("WalletService.listIncomingPayments", () => {
     expect(builder.cursor).toHaveBeenCalledWith("c0");
   });
 
+  it("reports a path payment by what arrived, and never the wallet's own swap", async () => {
+    const path = (id: string, type: string, from: string) => ({
+      id,
+      type,
+      from,
+      to: "GME",
+      asset_type: "native",
+      amount: "3.0",
+      source_asset_type: "credit_alphanum4",
+      source_amount: "1.0",
+      transaction_hash: `h${id}`,
+      created_at: "2026-12-22T00:00:00Z",
+      paging_token: `c${id}`,
+    });
+    const records = [
+      path("1", "path_payment_strict_send", "GX"),
+      path("2", "path_payment_strict_receive", "GX"),
+      path("3", "path_payment_strict_send", "GME"),
+    ];
+    const builder = {
+      order: vi.fn(),
+      limit: vi.fn(),
+      cursor: vi.fn(),
+      call: vi.fn().mockResolvedValue({ records }),
+    };
+    builder.order.mockReturnValue(builder);
+    builder.limit.mockReturnValue(builder);
+    const server = fakeServer({
+      payments: vi.fn().mockReturnValue({ forAccount: vi.fn().mockReturnValue(builder) }),
+    });
+    const { items } = await createWalletService(server, PASSPHRASE).listIncomingPayments("GME");
+    expect(items.map((i) => [i.id, i.asset, i.amount.toString()])).toEqual([
+      ["1", "XLM", "3"],
+      ["2", "XLM", "3"],
+    ]);
+  });
+
   it("does not report a sponsored account's empty creation as a deposit", async () => {
     const records = [
       {

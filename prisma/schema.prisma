@@ -184,6 +184,10 @@ model WalletTransaction {
   amount        Decimal      @map("amountXlm") @db.Decimal(20, 7)
   balanceAfter  Decimal      @db.Decimal(20, 7)  // of `asset`, after this entry
   stellarTxHash String?      @unique
+  // Horizon's id of the operation a deposit came from. One transaction can pay
+  // several wallets, or one wallet several times; only the first of those entries
+  // carries its hash.
+  stellarOpId   String?      @unique
   paymentId     String?
   memo          String?
   createdAt     DateTime     @default(now())
