@@ -15,13 +15,8 @@ const WINDOW_MS = 24 * 60 * 60 * 1000;
 // What mainnet falls back on, so a missing variable never means no limit there.
 const MAINNET_DEFAULTS = { PILOT_MAX_PAYMENT_PHP: "250", PILOT_MAX_USER_DAILY_PHP: "500" } as const;
 
-/** Payments that moved nothing: a quote nobody confirmed, a failure, a cancellation. */
-const NOT_SPENT: PaymentStatus[] = [
-  PaymentStatus.CREATED,
-  PaymentStatus.QUOTED,
-  PaymentStatus.FAILED,
-  PaymentStatus.CANCELLED,
-];
+/** Authorized payments that ended without moving anything. */
+const NOT_SPENT: PaymentStatus[] = [PaymentStatus.FAILED, PaymentStatus.CANCELLED];
 
 function limitFrom(name: keyof typeof MAINNET_DEFAULTS): Decimal | null {
   const raw = (process.env[name] ?? "").trim().replace(/^["']+|["']+$/g, "");
@@ -51,8 +46,8 @@ export function pilotLimitsNote(): string | null {
 }
 
 /**
- * Refuses a payment that is over the pilot limits. Payments already authorized
- * count towards the 24 hours, refunded ones included; quotes do not.
+ * Refuses a payment that is over the pilot limits. A payment counts for 24 hours
+ * from when it was authorized, even if it was refunded since; a quote does not.
  */
 export async function assertWithinPilotLimits(
   client: TxClient,
@@ -70,7 +65,12 @@ export async function assertWithinPilotLimits(
   const where: Prisma.PaymentWhereInput = {
     payerId: payment.payerId,
     status: { notIn: NOT_SPENT },
-    createdAt: { gte: new Date(Date.now() - WINDOW_MS) },
+    events: {
+      some: {
+        toStatus: PaymentStatus.AUTHORIZED,
+        createdAt: { gte: new Date(Date.now() - WINDOW_MS) },
+      },
+    },
   };
   const { _sum } = await client.payment.aggregate({ where, _sum: { amountPhp: true } });
   const left = Decimal.max(perDay.minus(dec(_sum.amountPhp?.toString() ?? "0")), 0);

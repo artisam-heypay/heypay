@@ -29,6 +29,7 @@ import {
 import { loginAction } from "@/app/(auth)/actions";
 import { POST as LOGIN } from "@/app/api/auth/login/route";
 import { POST as SIGNUP } from "@/app/api/auth/signup/route";
+import { POST as RESEND } from "@/app/api/auth/signup/resend/route";
 import { POST as VERIFY } from "@/app/api/auth/signup/verify/route";
 
 const ctx = { params: Promise.resolve({}) };
@@ -111,6 +112,10 @@ describe("email sign-up", () => {
     vi.stubEnv("PILOT_ALLOWED_EMAILS", "ben@example.com");
     expect((await VERIFY(mk("signup/verify", { code }), ctx)).status).toBe(403);
     expect(await db.user.count()).toBe(0);
+    // Nor is a new code sent, even once the wait between codes is over.
+    await db.pendingSignup.updateMany({ data: { lastSentAt: new Date(0) } });
+    expect((await RESEND(mk("signup/resend", {}), ctx)).status).toBe(403);
+    expect(sendEmail).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -130,6 +135,14 @@ describe("Google sign-in", () => {
       kind: "not_invited",
     });
     expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).googleSub).toBeNull();
+  });
+
+  it("refuses an account already linked to Google once it is off the list", async () => {
+    await resolveGoogleAccount(profile("ana@example.com"), "PAYER");
+    vi.stubEnv("PILOT_ALLOWED_EMAILS", "ben@example.com");
+    expect(await resolveGoogleAccount(profile("ana@example.com"), null)).toEqual({
+      kind: "not_invited",
+    });
   });
 
   it("signs up an invited person", async () => {

@@ -332,6 +332,19 @@ export function Scanner({
           onPayWith={(asset) => void quoteAndGo(refused.target, refused.amountPhp, asset)}
         />
       )}
+      {refused && !amountFromCode && (
+        // The amount was typed, so a smaller one needs no second scan.
+        <Button
+          type="button"
+          size="md"
+          variant="outline-pill"
+          className="self-start"
+          disabled={busy}
+          onClick={() => setRefused(null)}
+        >
+          Change amount
+        </Button>
+      )}
       {refused && faucetXlm && shortOfXlm(refused.failure) && (
         // Claim, then try the same payment again without scanning the code again.
         <>

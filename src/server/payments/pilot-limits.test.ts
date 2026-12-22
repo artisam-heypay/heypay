@@ -12,13 +12,15 @@ import { confirmPayment } from "./confirm";
 import { assertWithinPilotLimits, pilotLimits, pilotLimitsNote } from "./pilot-limits";
 import { createQuote, payableAssets } from "./quote";
 
-const HOUR = 60 * 60 * 1000;
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
 
+/** `authorizedAgoMs` is when the payer confirmed it; a payment never confirmed has none. */
 async function makePayment(
   payerId: string,
   amountPhp: string,
   status: PaymentStatus,
-  ageMs = 0,
+  authorizedAgoMs = 0,
 ): Promise<string> {
   const { id } = await db.payment.create({
     data: {
@@ -29,8 +31,18 @@ async function makePayment(
       amountAsset: dec(amountPhp).dividedBy(10).toFixed(7),
       networkFeeXlm: "0.0000100",
       status,
-      createdAt: new Date(Date.now() - ageMs),
+      // Quoted a minute before it was confirmed.
+      createdAt: new Date(Date.now() - authorizedAgoMs - MINUTE),
       quoteExpiresAt: new Date(Date.now() + 90_000),
+      ...(status !== "QUOTED" && {
+        events: {
+          create: {
+            fromStatus: "QUOTED",
+            toStatus: "AUTHORIZED",
+            createdAt: new Date(Date.now() - authorizedAgoMs),
+          },
+        },
+      }),
     },
   });
   return id;
@@ -91,10 +103,11 @@ describe("24 hours of payments", () => {
   it("counts what was authorized, refunded included, and nothing older or never sent", async () => {
     const { user } = await makePayer();
     const { user: other } = await makePayer();
-    await makePayment(user.id, "100.00", "SETTLED", 23 * HOUR);
+    // Quoted more than 24 hours ago, confirmed less than 24 hours ago.
+    await makePayment(user.id, "100.00", "SETTLED", 24 * HOUR - MINUTE / 2);
     await makePayment(user.id, "100.00", "REFUNDED");
     await makePayment(user.id, "100.00", "AUTHORIZED");
-    await makePayment(user.id, "200.00", "SETTLED", 25 * HOUR);
+    await makePayment(user.id, "200.00", "SETTLED", 24 * HOUR + MINUTE / 2);
     for (const status of ["QUOTED", "FAILED", "CANCELLED"] as const) {
       await makePayment(user.id, "200.00", status);
     }

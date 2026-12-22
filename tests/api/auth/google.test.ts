@@ -221,6 +221,17 @@ describe("Google sign-in", () => {
       expect(cookieJar.get(SESSION_COOKIE)).toBeUndefined();
     });
 
+    it("sends a person the pilot has not invited back, with no account or session", async () => {
+      vi.stubEnv("PILOT_INVITE_ONLY", "true");
+      vi.stubEnv("PILOT_ALLOWED_EMAILS", "ben@example.com");
+      startedFlow(null);
+      googleAnswers();
+      const res = await callback();
+      expect(res.headers.get("location")).toBe("/login?error=not_invited");
+      expect(cookieJar.get(SESSION_COOKIE)).toBeUndefined();
+      expect(await db.user.count()).toBe(0);
+    });
+
     it("reports a sign-in the person cancelled at Google", async () => {
       startedFlow(null);
       const res = await callback("error=access_denied&state=state-abc");

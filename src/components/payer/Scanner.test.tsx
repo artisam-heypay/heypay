@@ -235,6 +235,40 @@ describe("Scanner", () => {
     );
   });
 
+  it("lets a typed amount be changed after a refusal, without scanning again", async () => {
+    const fetchMock = mockApi({
+      "/api/qrph/decode": [{ status: 200, body: { merchant: { id: "m1" }, decoded: {} } }],
+      "/api/payments/quote": [
+        refused(400, "During the pilot, one payment can be up to ₱250.00.", {
+          reason: "pilot_payment_limit",
+        }),
+        { status: 200, body: { paymentId: "p5" } },
+      ],
+    });
+    render(<Scanner />);
+    await uploadQr();
+    await userEvent.type(await screen.findByLabelText(/Amount to pay/), "300");
+    await userEvent.click(screen.getByRole("button", { name: /Continue/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("up to ₱250.00");
+
+    await userEvent.click(screen.getByRole("button", { name: "Change amount" }));
+    await userEvent.type(await screen.findByLabelText(/Amount to pay/), "200");
+    await userEvent.click(screen.getByRole("button", { name: /Continue/ }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/payer/pay/p5/confirm"));
+    expect(quotes(fetchMock).map((q) => q.amountPhp)).toEqual(["300.00", "200.00"]);
+  });
+
+  it("offers no amount to change when the code carried it", async () => {
+    mockApi({
+      "/api/qrph/decode": [DECODED],
+      "/api/payments/quote": [refused(400, "Over the limit.")],
+    });
+    render(<Scanner />);
+    await uploadQr();
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("button", { name: "Change amount" })).not.toBeInTheDocument();
+  });
+
   it("falls back to a plain message when the server gives none", async () => {
     mockApi({
       "/api/qrph/decode": [DECODED],

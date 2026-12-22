@@ -187,6 +187,7 @@ export async function startSignup(input: SignupInput, meta: RequestMeta): Promis
 export async function resendSignupCode(meta: RequestMeta): Promise<void> {
   const pending = await currentPending();
   if (!pending) throw badRequest(SIGNUP_EXPIRED);
+  assertPilotAdmits({ email: pending.email });
 
   const waitMs = pending.lastSentAt.getTime() + RESEND_COOLDOWN_MS - Date.now();
   if (waitMs > 0) {

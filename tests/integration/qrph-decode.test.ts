@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { resetDb, makePayer, makeMerchant } from "../helpers/db";
 
@@ -46,6 +46,7 @@ describe("POST /api/qrph/decode", () => {
     sessionUser.current = null;
     await resetDb();
   });
+  afterEach(() => vi.unstubAllEnvs());
 
   it("decodes raw and returns the resolved merchant", async () => {
     const { user } = await makePayer();
@@ -82,6 +83,22 @@ describe("POST /api/qrph/decode", () => {
     const res = await decode(post({ raw: "X" }), noParams);
     const body = await res.json();
     expect(body.merchant).toBeNull();
+  });
+
+  it.each([
+    ["the pilot's cap when it is lower", "250", "250.00"],
+    ["its own cap when the pilot's is higher", "900", "300.00"],
+    ["its own cap when there is no pilot cap", "", "300.00"],
+  ])("offers an unregistered code up to %s", async (_which, pilotMax, maxPhp) => {
+    vi.stubEnv("QR_PAYOUT_RAIL", "mock");
+    vi.stubEnv("UNREGISTERED_QR_MAX_PHP", "300");
+    vi.stubEnv("PILOT_MAX_PAYMENT_PHP", pilotMax);
+    const { user } = await makePayer();
+    sessionUser.current = { id: user.id, username: user.username, role: "PAYER", isActive: true };
+    decodeQrph.mockReturnValue({ raw: "X", crcValid: true, merchantName: "Any Store" });
+    resolveMerchant.mockResolvedValue(null);
+    const body = await (await decode(post({ raw: "X" }), noParams)).json();
+    expect(body.recipient).toMatchObject({ name: "Any Store", maxPhp });
   });
 
   it("rejects a body with neither raw nor image (400)", async () => {

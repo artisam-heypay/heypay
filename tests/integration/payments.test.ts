@@ -54,6 +54,12 @@ vi.mock("@/server/queue/queues", () => ({
   enqueueSettle: (id: string) => enqueueSettle(id),
 }));
 
+const { captureUserEvent } = vi.hoisted(() => ({ captureUserEvent: vi.fn() }));
+vi.mock("@/server/observability/analytics", async (original) => ({
+  ...(await original<typeof import("@/server/observability/analytics")>()),
+  captureUserEvent,
+}));
+
 import { POST as quote } from "@/app/api/payments/quote/route";
 import { POST as confirm } from "@/app/api/payments/[id]/confirm/route";
 import { GET as getPayment } from "@/app/api/payments/[id]/route";
@@ -162,6 +168,31 @@ describe("payments API", () => {
       expect(body.paymentId).toBeTruthy();
     } finally {
       delete process.env.PAYMENT_ASSETS;
+    }
+  });
+
+  it("tracks a payment turned away by the pilot limit before any coin was chosen", async () => {
+    vi.stubEnv("PILOT_MAX_PAYMENT_PHP", "99");
+    try {
+      const { user } = await makePayer();
+      const { merchant } = await makeMerchant();
+      sessionUser.current = { id: user.id, username: user.username, role: "PAYER", isActive: true };
+      const res = await quote(
+        new NextRequest("http://localhost/api/payments/quote", {
+          method: "POST",
+          headers: sameOrigin,
+          body: JSON.stringify({ merchantId: merchant.id, amountPhp: "100", chooseAsset: true }),
+        }),
+        { params: Promise.resolve({}) },
+      );
+      expect(res.status).toBe(400);
+      expect(captureUserEvent).toHaveBeenCalledWith(
+        "payment_quote_failed",
+        expect.objectContaining({ id: user.id }),
+        expect.objectContaining({ amount_php: 100 }),
+      );
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 

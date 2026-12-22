@@ -3,10 +3,10 @@
 // PayMongo transfer and QR events.
 //
 // An event must carry PayMongo's signature (rails/paymongo-webhook.ts); any other
-// is refused with 401. Even then the event is only a nudge. It names a transfer; the settle job then asks
-// PayMongo for that transfer's status and acts on the answer. The body's own
-// status is never trusted. The settle job also polls, so a missed event only
-// delays a payment.
+// is refused with 401. Even then the event is only a nudge. It names a transfer;
+// the settle job then asks PayMongo for that transfer's status and acts on the
+// answer. The body's own status is never trusted. The settle job also polls, so
+// a missed event only delays a payment.
 import { z } from "zod";
 import { PaymentStatus } from "@/generated/prisma/client";
 import { route, json } from "@/lib/http";

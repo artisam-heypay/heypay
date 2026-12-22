@@ -48,23 +48,23 @@ export const POST = route(async (req) => {
   const { merchantId, qrRaw, amountPhp } = body;
   const unregistered_qr = Boolean(qrRaw);
   let asset = body.asset;
-  if (!asset && body.chooseAsset) {
-    const options = await payableAssets(user.id, amountPhp);
-    if (options.length > 1) {
-      return json({
-        choose: options.map((o) => ({
-          asset: o.asset,
-          amountAsset: o.amountAsset.toFixed(7),
-          available: o.available.toFixed(7),
-        })),
-      });
-    }
-    // None can pay: XLM, as before, and its refusal says what to do.
-    asset = options[0]?.asset;
-  }
 
   let q: Awaited<ReturnType<typeof createQuote>>;
   try {
+    if (!asset && body.chooseAsset) {
+      const options = await payableAssets(user.id, amountPhp);
+      if (options.length > 1) {
+        return json({
+          choose: options.map((o) => ({
+            asset: o.asset,
+            amountAsset: o.amountAsset.toFixed(7),
+            available: o.available.toFixed(7),
+          })),
+        });
+      }
+      // None can pay: XLM, as before, and its refusal says what to do.
+      asset = options[0]?.asset;
+    }
     q = await createQuote({
       payerId: user.id,
       amountPhp,
@@ -72,7 +72,7 @@ export const POST = route(async (req) => {
       ...(qrRaw ? { qrRaw } : { merchantId: merchantId! }),
     });
   } catch (err) {
-    // Refused quotes (low balance, disabled asset, rate unavailable) are the
+    // Refused quotes (low balance, pilot limit, disabled asset, rate unavailable) are the
     // first place a payer drops out, so they are tracked with the reason.
     captureUserEvent("payment_quote_failed", user, {
       merchant_id: merchantId,
