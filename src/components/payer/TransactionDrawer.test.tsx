@@ -5,7 +5,11 @@ import { TransactionDrawer } from "./TransactionDrawer";
 const STELLAR_TX = "a".repeat(64);
 
 /** What the payment API answers with for a payment in `status`. */
-function mockPayment(status: string, stellarTxHash: string | null = null) {
+function mockPayment(
+  status: string,
+  stellarTxHash: string | null = null,
+  payoutRef: string | null = null,
+) {
   vi.mocked(fetch).mockResolvedValue({
     ok: true,
     json: async () => ({
@@ -22,6 +26,7 @@ function mockPayment(status: string, stellarTxHash: string | null = null) {
         stellarTxUrl: stellarTxHash ? `https://stellar.expert/tx/${stellarTxHash}` : null,
         refundTxHash: null,
         refundTxUrl: null,
+        payoutRef,
         createdAt: "2026-10-06T07:15:26.000Z",
       },
       events: [
@@ -55,6 +60,17 @@ afterEach(() => {
 });
 
 describe("TransactionDrawer", () => {
+  it("shows the payout reference once there is one, and no empty row before", async () => {
+    mockPayment("STELLAR_CONFIRMED", STELLAR_TX);
+    await openDrawer();
+    expect(screen.queryByText("Payout reference")).not.toBeInTheDocument();
+
+    mockPayment("SETTLED", STELLAR_TX, "tr_abc123");
+    await nextPoll();
+    expect(screen.getByText("Payout reference")).toBeInTheDocument();
+    expect(screen.getByText("tr_abc123")).toBeInTheDocument();
+  });
+
   it("follows a payment that moves on while the drawer is open", async () => {
     mockPayment("QUOTED");
     await openDrawer();

@@ -69,6 +69,8 @@ export const GET = route(async (req, ctx) => {
         ? stellarTxUrl(payment.escrowReleaseTxHash)
         : null,
       escrowRefund,
+      // The payout provider's own id for the peso transfer to the merchant.
+      payoutRef: payment.payoutRef,
       failureReason:
         user.role !== "ADMIN" && isManualReviewFailureReason(payment.failureReason)
           ? null

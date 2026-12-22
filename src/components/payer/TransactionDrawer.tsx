@@ -37,6 +37,7 @@ type PaymentDetail = {
     escrowReleaseTxHash?: string | null;
     escrowReleaseTxUrl?: string | null;
     escrowRefund?: EscrowRefund | null;
+    payoutRef?: string | null;
     createdAt: string;
   };
   events: { fromStatus: string | null; toStatus: string; createdAt: string }[];
@@ -165,6 +166,9 @@ export function TransactionDrawer({
                   hash={data.payment.stellarTxHash}
                   href={data.payment.stellarTxUrl}
                 />
+              )}
+              {data.payment.payoutRef && (
+                <Row label="Payout reference" value={data.payment.payoutRef} />
               )}
               {data.payment.escrowReleaseTxHash && data.payment.escrowReleaseTxUrl && (
                 <TxLinkRow
