@@ -18,7 +18,6 @@ import {
   TX_TIMEOUT_SECONDS,
   type EscrowService,
 } from "@/server/stellar/escrow";
-import { conflict } from "@/lib/errors";
 import { dec, type Decimal } from "@/lib/money";
 import { isIssuedAsset, type PaymentAsset } from "@/lib/assets";
 import { withRetry } from "@/lib/retry";
@@ -516,18 +515,11 @@ async function stepDepositEscrow(p: PaymentWithRels): Promise<void> {
   if (!txHash) {
     if (!p.escrowJobId) {
       // Marks the payment as escrowed before anything is sent, so a rerun after a
-      // crash asks the contract instead of paying the treasury directly. A cancel
-      // is refused from here on, and one that came first stops the deposit.
-      const claimed = await db.payment.updateMany({
-        where: { id: p.id, status: p.status },
+      // crash asks the contract instead of paying the treasury directly.
+      await db.payment.update({
+        where: { id: p.id },
         data: { escrowJobId: jobId.toString("hex") },
       });
-      if (claimed.count === 0) {
-        throw conflict("This payment has already moved on, so nothing was deposited.", {
-          reason: "status_changed",
-          expected: p.status,
-        });
-      }
     }
     await syncEscrowTimeout(escrow);
     // No withRetry: its timeout is shorter than the deposit's confirmation wait,

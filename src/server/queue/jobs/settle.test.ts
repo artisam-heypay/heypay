@@ -970,24 +970,6 @@ describe("processSettleJob — escrow on (ESCROW_ENABLED)", () => {
     });
   });
 
-  it("sends nothing for a payment cancelled just before the deposit", async () => {
-    const { payment } = await makeAuthorized();
-    // The payer cancels after the job has read the payment.
-    const read = db.payment.updateMany.bind(db.payment);
-    const spy = vi
-      .spyOn(db.payment, "updateMany")
-      .mockImplementationOnce(((args: never) =>
-        db.payment
-          .update({ where: { id: payment.id }, data: { status: "CANCELLED" } })
-          .then(() => read(args))) as never);
-    await processSettleJob({ data: { paymentId: payment.id } });
-    spy.mockRestore();
-
-    expect(escrow.deposit).not.toHaveBeenCalled();
-    const after = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
-    expect(after).toMatchObject({ status: "CANCELLED", escrowJobId: null });
-  });
-
   it("does not deposit twice when a rerun finds the job already held", async () => {
     escrow.deposit.mockRejectedValue(new EscrowContractError("deposit", "JobExists"));
     escrow.release.mockResolvedValue({ txHash: "RELEASEHASH-R" });

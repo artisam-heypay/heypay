@@ -60,6 +60,7 @@ vi.mock("@/server/observability/analytics", async (original) => ({
   captureUserEvent,
 }));
 
+import { newPaymentReference } from "@/server/payments/reference";
 import { POST as quote } from "@/app/api/payments/quote/route";
 import { POST as confirm } from "@/app/api/payments/[id]/confirm/route";
 import { GET as getPayment } from "@/app/api/payments/[id]/route";
@@ -252,55 +253,31 @@ describe("payments API", () => {
     expect(res.status).toBe(403);
   });
 
-  it("cancel an AUTHORIZED payment releases its reservation and marks CANCELLED; cannot cancel after STELLAR_SUBMITTED", async () => {
-    const { user, wallet } = await makePayer({
-      cachedXlm: "100.0000000",
-      reservedXlm: "8.3333434",
-    });
-    const { merchant } = await makeMerchant();
+  it("cancels a quote, and nothing once it is confirmed", async () => {
+    const { user } = await makePayer();
     sessionUser.current = { id: user.id, username: user.username, role: "PAYER", isActive: true };
-    const authd = await db.payment.create({
-      data: {
-        reference: "TXN-CCCCCCCC",
-        payerId: user.id,
-        merchantId: merchant.id,
-        amountPhp: "100.00",
-        quotedRate: "12.00000000",
-        amountAsset: "8.3333334",
-        networkFeeXlm: "0.0000100",
-        status: "AUTHORIZED",
-      },
-    });
-    const cRes = await cancel(
-      new NextRequest(`http://localhost/api/payments/${authd.id}/cancel`, {
-        method: "POST",
-        headers: sameOrigin,
-      }),
-      { params: Promise.resolve({ id: authd.id }) },
-    );
-    expect((await cRes.json()).status).toBe("CANCELLED");
-    const w = await db.custodialWallet.findUniqueOrThrow({ where: { id: wallet.id } });
-    expect(w.reservedXlm.toFixed(7)).toBe("0.0000000"); // reservation released on cancel
-
-    const submitted = await db.payment.create({
-      data: {
-        reference: "TXN-DDDDDDDD",
-        payerId: user.id,
-        merchantId: merchant.id,
-        amountPhp: "100.00",
-        quotedRate: "12.00000000",
-        amountAsset: "8.3333334",
-        networkFeeXlm: "0.0000100",
-        status: "STELLAR_SUBMITTED",
-      },
-    });
-    const c2 = await cancel(
-      new NextRequest(`http://localhost/api/payments/${submitted.id}/cancel`, {
-        method: "POST",
-        headers: sameOrigin,
-      }),
-      { params: Promise.resolve({ id: submitted.id }) },
-    );
-    expect(c2.status).toBe(409);
+    const cancelled = async (status: "QUOTED" | "AUTHORIZED" | "STELLAR_SUBMITTED") => {
+      const { id } = await db.payment.create({
+        data: {
+          reference: newPaymentReference(),
+          payerId: user.id,
+          amountPhp: "100.00",
+          quotedRate: "12.00000000",
+          amountAsset: "8.3333334",
+          status,
+        },
+      });
+      const res = await cancel(
+        new NextRequest(`http://localhost/api/payments/${id}/cancel`, {
+          method: "POST",
+          headers: sameOrigin,
+        }),
+        { params: Promise.resolve({ id }) },
+      );
+      return [res.status, (await db.payment.findUniqueOrThrow({ where: { id } })).status];
+    };
+    expect(await cancelled("QUOTED")).toEqual([200, "CANCELLED"]);
+    expect(await cancelled("AUTHORIZED")).toEqual([409, "AUTHORIZED"]);
+    expect(await cancelled("STELLAR_SUBMITTED")).toEqual([409, "STELLAR_SUBMITTED"]);
   });
 });

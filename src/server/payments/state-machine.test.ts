@@ -52,7 +52,7 @@ describe("state machine (pure)", () => {
   it("lets the payer cancel only before any crypto is submitted", () => {
     expect(canTransition("CREATED", "CANCELLED")).toBe(true);
     expect(canTransition("QUOTED", "CANCELLED")).toBe(true);
-    expect(canTransition("AUTHORIZED", "CANCELLED")).toBe(true);
+    expect(canTransition("AUTHORIZED", "CANCELLED")).toBe(false);
     expect(canTransition("STELLAR_SUBMITTED", "CANCELLED")).toBe(false);
     expect(canTransition("STELLAR_CONFIRMED", "CANCELLED")).toBe(false);
     expect(TRANSITIONS.CANCELLED).toEqual([]);

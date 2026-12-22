@@ -10,10 +10,10 @@ export type TxClient = Prisma.TransactionClient;
 const S = PaymentStatus;
 
 export const TRANSITIONS: Record<PaymentStatus, PaymentStatus[]> = {
-  // Until the crypto is submitted the payer can still call the payment off.
+  // Until they confirm it, the payer can still call the payment off.
   [S.CREATED]: [S.QUOTED, S.FAILED, S.CANCELLED],
   [S.QUOTED]: [S.AUTHORIZED, S.FAILED, S.CANCELLED],
-  [S.AUTHORIZED]: [S.STELLAR_SUBMITTED, S.FAILED, S.CANCELLED],
+  [S.AUTHORIZED]: [S.STELLAR_SUBMITTED, S.FAILED],
   // submitted-but-unconfirmed: confirm step decides CONFIRMED vs FAILED (tx never landed)
   [S.STELLAR_SUBMITTED]: [S.STELLAR_CONFIRMED, S.FAILED],
   // from here on the crypto has left the wallet → failures branch to REFUND_PENDING
