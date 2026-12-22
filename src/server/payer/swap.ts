@@ -319,55 +319,55 @@ export async function executeSwap(input: {
   // transaction that would dip into it only after charging the fee.
   const locked = await walletService.lockedXlm(wallet.stellarPublicKey);
 
-  await db.$transaction(async (tx) => {
-    await lockWallet(tx, wallet.id);
-    const xlm = await getAssetBalance(tx, wallet.id, "XLM");
-    const spendableXlm = Decimal.max(xlm.available.minus(locked), 0);
-    if (from === "XLM") {
-      const max = Decimal.max(spendableXlm.minus(fee), 0);
-      if (amount.greaterThan(max)) {
-        throw refused(
-          "insufficient_balance",
-          `Not enough XLM. You can swap up to ${max.toFixed(7)} XLM; ` +
-            `${locked.toFixed(1)} XLM stays in your wallet as the network's minimum balance.`,
-          { asset: from, max: max.toFixed(7), lockedXlm: locked.toFixed(7) },
-        );
-      }
-    } else {
-      const source = await getAssetBalance(tx, wallet.id, from);
-      if (amount.greaterThan(source.available)) {
-        throw refused(
-          "insufficient_balance",
-          `Not enough ${from}. You can swap up to ${source.available.toFixed(7)} ${from}.`,
-          { asset: from, max: source.available.toFixed(7) },
-        );
-      }
-      if (spendableXlm.lessThan(fee)) {
-        throw refused(
-          "insufficient_fee",
-          `Not enough XLM for the network fee. Add about ${fee.toFixed(7)} XLM.`,
-          { requiredXlm: fee.toFixed(7) },
-        );
-      }
-    }
-    await reserveAsset(tx, wallet.id, from, amount);
-    await reserveAsset(tx, wallet.id, "XLM", fee);
-  });
-
   const held: SwapHolds = { walletId: wallet.id, from, to, amount, fee };
-  // Written before the swap is sent. Whatever happens from then on, a lost answer,
-  // a failed write or a restart, resolveUnconfirmedSwaps can finish it by its hash.
+  // The holds and the swap's hash are written together, just before it is sent.
+  // Whatever happens from then on, a lost answer, a failed write or a restart,
+  // resolveUnconfirmedSwaps can finish it by its hash.
   let sentHash: string | null = null;
   const beforeSend = async (txHash: string) => {
-    await db.unconfirmedSwap.create({
-      data: {
-        walletId: wallet.id,
-        txHash,
-        fromAsset: from,
-        toAsset: to,
-        heldAmount: amount.toFixed(7),
-        heldFeeXlm: fee.toFixed(7),
-      },
+    await db.$transaction(async (tx) => {
+      await lockWallet(tx, wallet.id);
+      const xlm = await getAssetBalance(tx, wallet.id, "XLM");
+      const spendableXlm = Decimal.max(xlm.available.minus(locked), 0);
+      if (from === "XLM") {
+        const max = Decimal.max(spendableXlm.minus(fee), 0);
+        if (amount.greaterThan(max)) {
+          throw refused(
+            "insufficient_balance",
+            `Not enough XLM. You can swap up to ${max.toFixed(7)} XLM; ` +
+              `${locked.toFixed(1)} XLM stays in your wallet as the network's minimum balance.`,
+            { asset: from, max: max.toFixed(7), lockedXlm: locked.toFixed(7) },
+          );
+        }
+      } else {
+        const source = await getAssetBalance(tx, wallet.id, from);
+        if (amount.greaterThan(source.available)) {
+          throw refused(
+            "insufficient_balance",
+            `Not enough ${from}. You can swap up to ${source.available.toFixed(7)} ${from}.`,
+            { asset: from, max: source.available.toFixed(7) },
+          );
+        }
+        if (spendableXlm.lessThan(fee)) {
+          throw refused(
+            "insufficient_fee",
+            `Not enough XLM for the network fee. Add about ${fee.toFixed(7)} XLM.`,
+            { requiredXlm: fee.toFixed(7) },
+          );
+        }
+      }
+      await reserveAsset(tx, wallet.id, from, amount);
+      await reserveAsset(tx, wallet.id, "XLM", fee);
+      await tx.unconfirmedSwap.create({
+        data: {
+          walletId: wallet.id,
+          txHash,
+          fromAsset: from,
+          toAsset: to,
+          heldAmount: amount.toFixed(7),
+          heldFeeXlm: fee.toFixed(7),
+        },
+      });
     });
     sentHash = txHash;
   };
@@ -396,7 +396,7 @@ export async function executeSwap(input: {
     if (err instanceof SwapOutcomeUnknownError) throw unconfirmed(err, err.txHash);
     // It never reached a ledger: nothing moved and no fee was charged.
     if (sentHash) await closeSwap(held, sentHash, null);
-    else await db.$transaction((tx) => releaseHolds(tx, held));
+    else if (err instanceof AppError) throw err; // refused by the balance check above
     console.error("[swap] not submitted", { walletId: wallet.id, error: (err as Error).message });
     throw refused(
       "failed",

@@ -25,10 +25,9 @@ vi.mock("@/server/stellar/wallet", async (importOriginal) => ({
     lockedXlm: (pk: string) => lockedXlm(pk),
     // As the real one does: the hash is handed over before anything is sent.
     swap: async ({ beforeSend, ...input }: { beforeSend: (hash: string) => Promise<void> }) => {
-      const sent = swap(input);
-      const { txHash } = await sent.catch(() => ({ txHash: HASH }));
-      await beforeSend(txHash);
-      return sent;
+      await beforeSwap();
+      await beforeSend(nextHash.value);
+      return swap(input);
     },
     swapOutcome: (txHash: string, sentBy: Date) => swapOutcome(txHash, sentBy),
   },
@@ -45,6 +44,9 @@ import {
 } from "./swap";
 
 const HASH = "a".repeat(64);
+/** The hash the next swap is signed with. */
+const nextHash = { value: HASH };
+const beforeSwap = vi.fn(async () => {});
 const FEE = "0.0000100";
 
 /** The swap error for a call that must be refused, with its `reason`. */
@@ -85,6 +87,7 @@ async function ledger(walletId: string) {
 
 beforeEach(async () => {
   await resetDb();
+  nextHash.value = HASH;
   vi.clearAllMocks();
   process.env.PAYMENT_ASSETS = "XLM,USDC";
   canReceive.mockResolvedValue(true);
@@ -415,6 +418,20 @@ describe("executeSwap", () => {
     expect(await ledger(wallet.id)).toEqual([]);
   });
 
+  it("holds nothing when the server stops before the swap is ready to send", async () => {
+    const { user, wallet } = await makePayer({ cachedXlm: "100.0000000" });
+    canReceive.mockResolvedValue(true);
+    let reached!: () => void;
+    const stopped = new Promise<void>((r) => (reached = r));
+    beforeSwap.mockImplementationOnce(() => {
+      reached();
+      return new Promise(() => {}); // the account is still being read when the server stops
+    });
+    void executeSwap({ userId: user.id, from: "XLM", amount: dec("90"), minReceived: dec("9") });
+    await stopped;
+    expect((await balancesOf(wallet.id)).xlmHeld).toBe("0.0000000");
+  });
+
   it("finishes a swap that went through but could not be written down", async () => {
     const { user, wallet } = await makePayer({ cachedXlm: "100.0000000" });
     const result = {
@@ -638,7 +655,7 @@ describe("getPayerSwaps", () => {
       ["c", "12"],
     ] as const) {
       swap.mockResolvedValue({
-        txHash: char.repeat(64),
+        txHash: (nextHash.value = char.repeat(64)),
         ok: true,
         sent: dec(sent),
         received: dec("9.4458598"),
@@ -681,7 +698,7 @@ describe("getPayerSwaps", () => {
       executeSwap({ userId: user.id, from: "XLM", amount: dec("10"), minReceived: dec("9") }),
     );
     swap.mockResolvedValue({
-      txHash: "b".repeat(64),
+      txHash: (nextHash.value = "b".repeat(64)),
       ok: true,
       sent: dec("10"),
       received: dec("9.4458598"),
