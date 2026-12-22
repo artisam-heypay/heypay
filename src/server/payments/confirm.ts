@@ -20,7 +20,9 @@ export type ConfirmPaymentInput = { paymentId: string; payerId: string; idemKey:
 export type ConfirmPaymentResult = { paymentId: string; status: PaymentStatus };
 
 export async function confirmPayment(input: ConfirmPaymentInput): Promise<ConfirmPaymentResult> {
-  return withIdempotencyKey(input.idemKey, "payment.confirm", async () => {
+  // Scoped to the payer and the payment, so a key used twice never answers for another.
+  const scope = `payment.confirm:${input.payerId}:${input.paymentId}`;
+  return withIdempotencyKey(input.idemKey, scope, async () => {
     const payment = await db.payment.findUnique({
       where: { id: input.paymentId },
       include: { payer: { include: { wallet: true } } },
@@ -29,7 +31,11 @@ export async function confirmPayment(input: ConfirmPaymentInput): Promise<Confir
     if (payment.payerId !== input.payerId) throw forbidden("not your payment");
 
     // Already authorised (e.g. a retried request with a fresh key) → return current state.
-    if (payment.status === "AUTHORIZED") return { paymentId: payment.id, status: payment.status };
+    // The first request may have stopped before queueing the job, so it is queued again.
+    if (payment.status === "AUTHORIZED") {
+      await enqueueSettle(payment.id);
+      return { paymentId: payment.id, status: payment.status };
+    }
     if (payment.status !== "QUOTED")
       throw conflict(`cannot confirm payment in status ${payment.status}`);
     // A payer who chose their own wallet signs the escrow deposit themselves
@@ -59,9 +65,7 @@ export async function confirmPayment(input: ConfirmPaymentInput): Promise<Confir
     // The network keeps a minimum XLM balance in every account and takes no fee
     // out of it. Read before the transaction, which must not wait on Horizon; if
     // the chain cannot be read, nothing counts as locked.
-    const lockedXlm = isIssuedAsset(asset)
-      ? await walletService.lockedXlm(wallet.stellarPublicKey).catch(() => dec("0"))
-      : dec("0");
+    const lockedXlm = await walletService.lockedXlm(wallet.stellarPublicKey).catch(() => dec("0"));
 
     const updated = await db.$transaction(async (tx) => {
       await claimWithinPilotLimits(tx, {
@@ -71,15 +75,18 @@ export async function confirmPayment(input: ConfirmPaymentInput): Promise<Confir
       await lockWallet(tx, wallet.id);
       const balance = await getAssetBalance(tx, wallet.id, asset);
       const needed = isIssuedAsset(asset) ? assetHold : assetHold.plus(escrowFee);
+      const available = isIssuedAsset(asset)
+        ? balance.available
+        : Decimal.max(balance.available.minus(lockedXlm), 0);
       // Refused inside the transaction, before anything is held: a throw here
       // leaves no reservation behind.
-      if (balance.available.lessThan(needed)) {
+      if (available.lessThan(needed)) {
         // A wallet that cannot hold the asset at all needs it turned on first.
         const reason =
           isIssuedAsset(asset) && !balance.canReceive
             ? "payer_no_trustline"
             : "insufficient_balance";
-        throw paymentRefused(reason, asset, { available: balance.available, required: needed });
+        throw paymentRefused(reason, asset, { available, required: needed });
       }
       await reserveAsset(tx, wallet.id, asset, assetHold);
 

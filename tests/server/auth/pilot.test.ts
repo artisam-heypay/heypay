@@ -10,6 +10,7 @@ vi.mock("@/server/redis", async () => {
 vi.mock("@/server/stellar/wallet", () => ({
   walletService: {
     generate: () => ({ publicKey: "GTEST", encryptedSecret: "v1:enc", secretKeyVersion: 1 }),
+    lockedXlm: async () => dec("0"),
   },
 }));
 vi.mock("@/server/queue/queues", () => ({ enqueueSettle: vi.fn(async () => {}) }));

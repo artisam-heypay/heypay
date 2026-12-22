@@ -312,12 +312,34 @@ describe("confirmPayment", () => {
     expect(res.status).toBe("AUTHORIZED");
   });
 
-  it("does not ask the chain what is locked for an XLM payment", async () => {
+  it("does not spend the XLM the network keeps locked in the account", async () => {
+    lockedXlm.mockResolvedValue(dec("1.5"));
+    const { user, payment } = await makeQuoted({ cachedXlm: "9" }); // needs 8.3333434
+    await expect(
+      confirmPayment({ paymentId: payment.id, payerId: user.id, idemKey: randomUUID() }),
+    ).rejects.toMatchObject({ status: 409, details: { reason: "insufficient_balance" } });
+  });
+
+  it("never answers for another payment that used the same key", async () => {
+    const idemKey = randomUUID();
+    const a = await makeQuoted();
+    const b = await makeQuoted();
+    for (const { user, payment } of [a, b]) {
+      expect(await confirmPayment({ paymentId: payment.id, payerId: user.id, idemKey })).toEqual({
+        paymentId: payment.id,
+        status: "AUTHORIZED",
+      });
+    }
+  });
+
+  it("can be tried again with the same key after a failure, and queues the job then", async () => {
     const { user, payment } = await makeQuoted();
-
-    await confirmPayment({ paymentId: payment.id, payerId: user.id, idemKey: randomUUID() });
-
-    expect(lockedXlm).not.toHaveBeenCalled();
+    const input = { paymentId: payment.id, payerId: user.id, idemKey: randomUUID() };
+    enqueueSettle.mockRejectedValueOnce(new Error("redis down"));
+    await expect(confirmPayment(input)).rejects.toThrow("redis down");
+    enqueueSettle.mockClear();
+    expect(await confirmPayment(input)).toMatchObject({ status: "AUTHORIZED" });
+    expect(enqueueSettle).toHaveBeenCalledWith(payment.id);
   });
 
   it("insufficient balance: refuses a USDC payment with a reason and a next step", async () => {

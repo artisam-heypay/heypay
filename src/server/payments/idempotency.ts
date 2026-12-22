@@ -29,7 +29,14 @@ export async function withIdempotencyKey<T>(
     throw err;
   }
 
-  const result = await fn();
+  let result: T;
+  try {
+    result = await fn();
+  } catch (err) {
+    // Nothing was answered, so the same key may be tried again.
+    await db.idempotencyKey.delete({ where: { key: storedKey } }).catch(() => {});
+    throw err;
+  }
   await db.idempotencyKey.update({
     where: { key: storedKey },
     data: { response: result as unknown as Prisma.InputJsonValue },
