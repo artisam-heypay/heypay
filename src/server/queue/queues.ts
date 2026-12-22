@@ -119,7 +119,12 @@ export async function enqueueSettle(
           return;
         }
         const state = await existing.getState();
-        if (state === "waiting" || state === "delayed") return; // retry already queued
+        if (state === "waiting" || state === "delayed") {
+          // A retry is queued already. It is replaced when this hold was decided later:
+          // an admin may have answered the older one.
+          const queued = (existing.data as SettleJobData).persistManualReview?.decidedAt ?? "";
+          if (queued >= (opts.persistManualReview!.decidedAt ?? "")) return;
+        }
         if (state === "active") continue; // currently running; schedule into the next indexed slot
         await existing.remove();
         await settleQueue.add(

@@ -102,7 +102,7 @@ describe("PaymentRow", () => {
       new Response(JSON.stringify({ status: "PAYOUT_SUBMITTED" }), { status: 200 }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Merchant was paid" }));
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: " tr_1 " } });
+    fireEvent.change(screen.getByLabelText(/transfer id/i), { target: { value: " tr_1 " } });
     fireEvent.click(screen.getByRole("button", { name: /confirm paid/i }));
     expect(await screen.findByText("PAYOUT SUBMITTED")).toBeInTheDocument();
     expect(fetch).toHaveBeenLastCalledWith(

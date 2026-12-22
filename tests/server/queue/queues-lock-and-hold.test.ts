@@ -189,6 +189,32 @@ describe("queues payment lock lease & manual-review hold fallback (#276)", () =>
   });
 });
 
+describe("a queued retry of a hold", () => {
+  it.each([
+    ["older", "2026-12-22T01:00:00.000Z", 1],
+    ["newer", "2026-12-22T03:00:00.000Z", 0],
+  ])(
+    "that is %s than the hold to queue (decided %s) is replaced %i times",
+    async (_age, decidedAt, added) => {
+      vi.clearAllMocks();
+      const queued = {
+        getState: async () => "delayed",
+        remove: vi.fn(async () => {}),
+        data: {
+          paymentId: "pay_2",
+          persistManualReview: { reference: "R", reason: "a", decidedAt },
+        },
+      };
+      mockQueueGetJob.mockResolvedValue(queued);
+      const hold = { reference: "R", reason: "b", decidedAt: "2026-12-22T02:00:00.000Z" };
+      const { enqueueSettle } = await import("@/server/queue/queues");
+      await enqueueSettle("pay_2", { delayMs: 5_000, persistManualReview: hold });
+      expect(queued.remove).toHaveBeenCalledTimes(added);
+      expect(mockQueueAdd).toHaveBeenCalledTimes(added);
+    },
+  );
+});
+
 describe("clearPendingManualReviewHold", () => {
   it("drops the queued retries too, and goes on past one that is running", async () => {
     vi.clearAllMocks();

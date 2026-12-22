@@ -1036,6 +1036,10 @@ export async function escalatePayoutManualReview(
       let persistedNewAudit = false;
       try {
         if (savedAt && (await answeredSince(p.id, savedAt))) {
+          // This worker's own copy may be the answered one, and hide a newer hold in Redis.
+          if (pendingManualReviewHolds.get(p.id)?.decidedAt === savedAt) {
+            pendingManualReviewHolds.delete(p.id);
+          }
           const newer = await readPendingManualReviewHold(p.id);
           if (newer?.decidedAt && !(await answeredSince(p.id, newer.decidedAt))) {
             return escalatePayoutManualReview(p, newer.reason, newer.metadata, newer.decidedAt);
@@ -1159,7 +1163,7 @@ async function payoutOnRecord(p: PaymentWithRels): Promise<string | null> {
     if (
       requiresImmediateManualReview(err) ||
       err instanceof PreSendPayoutError ||
-      err instanceof PaymongoPreSendError
+      (err instanceof PaymongoAmbiguousError && err.cause instanceof PaymongoPreSendError)
     ) {
       return null;
     }

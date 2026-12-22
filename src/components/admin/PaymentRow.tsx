@@ -6,8 +6,6 @@ import { StatBadge } from "@/components/admin/StatBadge";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { isManualReviewFailureReason, MANUAL_REVIEW_FAILURE_PREFIX } from "@/lib/payment-status";
 
-const AMOUNT_MISMATCH = `${MANUAL_REVIEW_FAILURE_PREFIX}payout_amount_mismatch`;
-
 type Action = "retry" | "refund" | "paid" | "not_paid";
 
 function Portal({ children }: { children: ReactNode }) {
@@ -217,18 +215,15 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
               className="mt-1 w-full rounded-lg border border-outline-variant bg-surface px-stack-md py-2 font-mono text-mono-data"
             />
           </label>
-          {row.failureReason === AMOUNT_MISMATCH ? (
-            <label className="mt-stack-md block text-body-md text-on-surface">
-              Pesos the merchant got. This payment was for ₱{row.amountPhp}. Fill this in to accept
-              the other amount.
-              <input
-                value={paidPhp}
-                onChange={(e) => setPaidPhp(e.target.value)}
-                inputMode="decimal"
-                className="mt-1 w-full rounded-lg border border-outline-variant bg-surface px-stack-md py-2 font-mono text-mono-data"
-              />
-            </label>
-          ) : null}
+          <label className="mt-stack-md block text-body-md text-on-surface">
+            Pesos the merchant got, only if it was not ₱{row.amountPhp}.
+            <input
+              value={paidPhp}
+              onChange={(e) => setPaidPhp(e.target.value)}
+              inputMode="decimal"
+              className="mt-1 w-full rounded-lg border border-outline-variant bg-surface px-stack-md py-2 font-mono text-mono-data"
+            />
+          </label>
         </ConfirmDialog>
       </Portal>
       <Portal>

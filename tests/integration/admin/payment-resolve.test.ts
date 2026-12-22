@@ -21,7 +21,11 @@ vi.mock("@/server/crypto/envelope", async (orig) => ({
   decryptSecret: () => "1234567890",
 }));
 
-import { PaymongoAmbiguousError, PaymongoResponseMismatchError } from "@/server/rails/paymongo";
+import {
+  PaymongoAmbiguousError,
+  PaymongoPreSendError,
+  PaymongoResponseMismatchError,
+} from "@/server/rails/paymongo";
 import { PayoutNotFoundError } from "@/server/rails/provider";
 
 import { POST } from "@/app/api/admin/payments/[id]/resolve/route";
@@ -154,6 +158,17 @@ describe("POST /api/admin/payments/[id]/resolve", () => {
     expect((await reload(id)).payoutRef).toBe("tr_old_account");
   });
 
+  it("not paid: refunds when the payout could never be sent as it stands", async () => {
+    await asAdmin();
+    const id = await heldPayment();
+    // How the PayMongo rail reports, on a retry, details it refuses to send at all.
+    createPayout.mockRejectedValue(
+      new PaymongoAmbiguousError("after an earlier attempt", new PaymongoPreSendError("bank code")),
+    );
+    expect((await call(id, { outcome: "not_paid" })).status).toBe(200);
+    expect((await reload(id)).status).toBe("REFUND_PENDING");
+  });
+
   it("not paid: waits while the provider cannot be asked", async () => {
     await asAdmin();
     const id = await heldPayment();
@@ -222,8 +237,11 @@ describe("POST /api/admin/payments/[id]/resolve", () => {
       decidedAt: new Date(Date.now() + ms).toISOString(),
     });
     expect((await call(id, { outcome: "not_paid" })).status).toBe(200);
-    vi.spyOn(queues, "getPendingManualReviewHold").mockResolvedValueOnce(hold("newer", 1_000));
     const persistManualReview = hold("older", -1_000);
+    // This worker still has the older one in memory, from a try while the database was down.
+    vi.spyOn(db.auditLog, "findFirst").mockRejectedValueOnce(new Error("down"));
+    await processSettleJob({ data: { paymentId: id, persistManualReview } });
+    vi.spyOn(queues, "getPendingManualReviewHold").mockResolvedValueOnce(hold("newer", 1_000));
     await processSettleJob({ data: { paymentId: id, persistManualReview } });
     expect((await reload(id)).failureReason).toBe("manual_review:newer");
   });
