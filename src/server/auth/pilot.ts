@@ -3,9 +3,13 @@
 // The mainnet pilot is open to invited people only. This says who is invited.
 // It is asked when an account is created, when someone signs in, and each time a
 // session is read, so taking an email off the list also ends that person's
-// access to an account they are already signed in to.
+// access to an account they are already signed in to. The exception is a payer
+// with a payment still under way: they keep access until it is settled or
+// refunded, because taking the crypto back from the escrow is theirs to do. They
+// cannot start another payment (payments/pilot-limits.ts).
 import "server-only";
-import type { Role } from "@/generated/prisma/client";
+import { PaymentStatus, type Role } from "@/generated/prisma/client";
+import { db } from "@/server/db";
 import { forbidden } from "@/lib/errors";
 import { isMainnet } from "@/server/stellar/horizon";
 import { PILOT_NOT_INVITED } from "@/lib/auth-notices";
@@ -32,8 +36,17 @@ function invitedEmails(): Set<string> {
   );
 }
 
+/** Confirmed, and not over yet: the payer's crypto is on its way or in the escrow. */
+const UNDER_WAY: PaymentStatus[] = [
+  PaymentStatus.AUTHORIZED,
+  PaymentStatus.STELLAR_SUBMITTED,
+  PaymentStatus.STELLAR_CONFIRMED,
+  PaymentStatus.PAYOUT_SUBMITTED,
+  PaymentStatus.REFUND_PENDING,
+];
+
 /**
- * Whether this person may use HeyPay. Admins always may: they are seeded, never
+ * Whether this person is invited. Admins always may: they are seeded, never
  * signed up. Anyone else needs an email on the list, so an account without one
  * is refused while the pilot is invite-only.
  */
@@ -44,4 +57,18 @@ export function pilotAdmits(person: { email: string | null; role?: Role }): bool
 
 export function assertPilotAdmits(person: { email: string | null; role?: Role }): void {
   if (!pilotAdmits(person)) throw forbidden(PILOT_NOT_INVITED);
+}
+
+/** Whether this account may sign in and stay signed in: invited, or with a payment under way. */
+export async function pilotLetsIn(user: {
+  id: string;
+  email: string | null;
+  role: Role;
+}): Promise<boolean> {
+  if (pilotAdmits(user)) return true;
+  const payment = await db.payment.findFirst({
+    where: { payerId: user.id, status: { in: UNDER_WAY } },
+    select: { id: true },
+  });
+  return payment !== null;
 }

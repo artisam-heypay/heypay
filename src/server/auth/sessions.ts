@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { db } from "@/server/db";
 import { unauthorized, forbidden } from "@/lib/errors";
 import { expireFirstPartyCookie, firstPartyCookieFlags } from "@/server/wallet/lantern-frame";
-import { pilotAdmits } from "./pilot";
+import { pilotLetsIn } from "./pilot";
 import type { Role } from "@/generated/prisma/client";
 
 export type SessionUser = { id: string; username: string; role: Role; isActive: boolean };
@@ -62,7 +62,7 @@ export async function lookupSession(token: string | undefined): Promise<SessionU
     include: { user: true },
   });
   if (!session || session.expiresAt.getTime() < Date.now()) return null;
-  if (!session.user.isActive || !pilotAdmits(session.user)) return null;
+  if (!session.user.isActive || !(await pilotLetsIn(session.user))) return null;
   return toSessionUser(session.user);
 }
 
@@ -76,7 +76,7 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     include: { user: true },
   });
   if (!session || session.expiresAt.getTime() < Date.now()) return null;
-  if (!session.user.isActive || !pilotAdmits(session.user)) return null;
+  if (!session.user.isActive || !(await pilotLetsIn(session.user))) return null;
 
   // Sliding renewal: when less than half the TTL remains, extend it.
   if (session.expiresAt.getTime() - Date.now() < TTL_MS / 2) {

@@ -12,6 +12,7 @@ vi.mock("@/server/stellar/wallet", () => ({
     generate: () => ({ publicKey: "GTEST", encryptedSecret: "v1:enc", secretKeyVersion: 1 }),
   },
 }));
+vi.mock("@/server/queue/queues", () => ({ enqueueSettle: vi.fn(async () => {}) }));
 vi.mock("@/server/email/send", () => ({ sendEmail: vi.fn(async () => undefined) }));
 
 import { redis } from "@/server/redis";
@@ -26,6 +27,9 @@ import {
   lookupSession,
   SESSION_COOKIE,
 } from "@/server/auth/sessions";
+import { dec } from "@/lib/money";
+import { confirmPayment } from "@/server/payments/confirm";
+import { createQuote, payableAssets } from "@/server/payments/quote";
 import { loginAction } from "@/app/(auth)/actions";
 import { POST as LOGIN } from "@/app/api/auth/login/route";
 import { POST as SIGNUP } from "@/app/api/auth/signup/route";
@@ -195,4 +199,67 @@ it("ends a session already open when its email comes off the list", async () => 
   vi.stubEnv("PILOT_ALLOWED_EMAILS", "ben@example.com");
   expect(await getSessionUser()).toBeNull();
   expect(await lookupSession(token)).toBeNull();
+});
+
+describe("a payer taken off the list", () => {
+  const payment = (payerId: string, status: "REFUND_PENDING" | "REFUNDED" | "QUOTED") =>
+    db.payment.create({
+      data: {
+        reference: `TXN-${status}`,
+        payerId,
+        amountPhp: "100.00",
+        quotedRate: "10.00000000",
+        amountAsset: "10.0000000",
+        status,
+        quoteExpiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+  const signIn = async (email: string) => {
+    const api = await LOGIN(mk("login", { username: email, password: PASSWORD }), ctx);
+    const google = await resolveGoogleAccount({ sub: "sub-1", email, emailVerified: true }, null);
+    return [api.status, google.kind];
+  };
+
+  it("keeps access while a refund is waiting for them, and loses it once that is over", async () => {
+    const user = await makeUser("stranger@example.com");
+    const { id } = await payment(user.id, "REFUND_PENDING");
+    expect(await signIn("stranger@example.com")).toEqual([200, "signed_in"]);
+    expect(await getSessionUser()).toMatchObject({ id: user.id });
+
+    await db.payment.update({ where: { id }, data: { status: "REFUNDED" } });
+    expect(await getSessionUser()).toBeNull();
+    expect(await signIn("stranger@example.com")).toEqual([403, "not_invited"]);
+  });
+
+  it("gets no access from a quote, or from someone else's payment", async () => {
+    const user = await makeUser("stranger@example.com");
+    const other = await makeUser("ana@example.com");
+    await payment(user.id, "QUOTED");
+    await payment(other.id, "REFUND_PENDING");
+    expect(await signIn("stranger@example.com")).toEqual([403, "not_invited"]);
+  });
+
+  it("cannot pay again, neither with a new quote nor with one made before", async () => {
+    const user = await makeUser("stranger@example.com");
+    await payment(user.id, "REFUND_PENDING");
+    const quoted = await payment(user.id, "QUOTED");
+    await expect(payableAssets(user.id, dec("50"))).rejects.toMatchObject({ status: 403 });
+    await expect(
+      createQuote({ payerId: user.id, merchantId: "any", amountPhp: dec("50") }),
+    ).rejects.toMatchObject({ status: 403 });
+    await db.custodialWallet.create({
+      data: {
+        userId: user.id,
+        stellarPublicKey: "GSTRANGER",
+        encryptedSecret: "v1:enc",
+        cachedXlmBalance: "100",
+      },
+    });
+    await expect(
+      confirmPayment({ paymentId: quoted.id, payerId: user.id, idemKey: "k1" }),
+    ).rejects.toMatchObject({ status: 403 });
+    expect((await db.payment.findUniqueOrThrow({ where: { id: quoted.id } })).status).toBe(
+      "QUOTED",
+    );
+  });
 });

@@ -1,12 +1,14 @@
 // src/server/payments/pilot-limits.ts
 //
 // How much one payment, and one payer in 24 hours, may move during the mainnet
-// pilot. Checked when a payment is quoted, so the payer hears it early, and
-// again when it is authorized, which is the check that holds.
+// pilot, and that the payer is still invited to it. Checked when a payment is
+// quoted, so the payer hears it early, and again when it is authorized, which is
+// the check that holds.
 import "server-only";
 import { PaymentStatus, type Prisma } from "@/generated/prisma/client";
 import { badRequest, conflict } from "@/lib/errors";
 import { dec, Decimal, displayPhp } from "@/lib/money";
+import { assertPilotAdmits } from "@/server/auth/pilot";
 import { isMainnet } from "@/server/stellar/horizon";
 import type { TxClient } from "./state-machine";
 
@@ -46,13 +48,21 @@ export function pilotLimitsNote(): string | null {
 }
 
 /**
- * Refuses a payment that is over the pilot limits. A payment counts for 24 hours
+ * Refuses a payment that is over the pilot limits, or whose payer is not invited
+ * (any more). A payment counts for 24 hours
  * from when it was authorized, even if it was refunded since; a quote does not.
  */
 export async function assertWithinPilotLimits(
   client: TxClient,
   payment: { payerId: string; amountPhp: Decimal },
 ): Promise<void> {
+  // Someone off the list may still be signed in to finish an earlier payment.
+  assertPilotAdmits(
+    await client.user.findUniqueOrThrow({
+      where: { id: payment.payerId },
+      select: { email: true, role: true },
+    }),
+  );
   const { perPayment, perDay } = pilotLimits();
   if (perPayment && payment.amountPhp.greaterThan(perPayment)) {
     throw badRequest(`During the pilot, one payment can be up to ${displayPhp(perPayment)}.`, {

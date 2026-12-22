@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { route, json, parseBody } from "@/lib/http";
-import { unauthorized, tooManyRequests } from "@/lib/errors";
+import { forbidden, unauthorized, tooManyRequests } from "@/lib/errors";
 import { redis } from "@/server/redis";
+import { PILOT_NOT_INVITED } from "@/lib/auth-notices";
 import { clientIp } from "@/lib/net";
 import { verifyPassword, DUMMY_PASSWORD_HASH } from "@/server/auth/password";
 import { findUserByLogin, normalizeEmail } from "@/server/auth/accounts";
-import { assertPilotAdmits } from "@/server/auth/pilot";
+import { pilotLetsIn } from "@/server/auth/pilot";
 import { createSession } from "@/server/auth/sessions";
 import { assertSameOrigin } from "@/server/auth/csrf";
 import { rateLimit } from "@/server/auth/rate-limit";
@@ -62,7 +63,7 @@ export const POST = route(async (req) => {
 
   await redis.del(`fails:${username}`);
   // Only once the password is right, so this never tells a stranger who has an account.
-  assertPilotAdmits(user);
+  if (!(await pilotLetsIn(user))) throw forbidden(PILOT_NOT_INVITED);
   await createSession(user.id, { ip, userAgent: req.headers.get("user-agent") ?? undefined });
   await audit({ actorId: user.id, action: "auth.login", target: user.id, ip });
   captureUserEvent("user_logged_in", user);
