@@ -1,0 +1,71 @@
+// src/server/auth/login.ts
+//
+// Password sign-in. The login form and the login API both go through here, so
+// neither can be used to get round the other's limits.
+import "server-only";
+import type { User } from "@/generated/prisma/client";
+import { PILOT_NOT_INVITED } from "@/lib/auth-notices";
+import { forbidden, tooManyRequests, unauthorized } from "@/lib/errors";
+import { redis } from "@/server/redis";
+import { captureUserEvent } from "@/server/observability/analytics";
+import { findUserByLogin, normalizeEmail } from "./accounts";
+import { audit } from "./audit";
+import { DUMMY_PASSWORD_HASH, verifyPassword } from "./password";
+import { pilotLetsIn } from "./pilot";
+import { rateLimit } from "./rate-limit";
+import { createSession } from "./sessions";
+
+const MAX_FAILS = 5;
+const LOCK_SEC = 900; // 15 min backoff
+
+/** Every password attempt counts here, before anything else about it is looked at. */
+export function limitLoginAttempts(ip: string): Promise<void> {
+  return rateLimit(`login:ip:${ip}`, { limit: 20, windowSec: 900 });
+}
+
+/** Checks the password and opens a session. Throws an AppError whose message is for the person. */
+export async function signInWithPassword(
+  input: { username: string; password: string },
+  meta: { ip: string; userAgent?: string },
+): Promise<User> {
+  const { password } = input;
+  const { ip } = meta;
+  // One spelling per account, so the lockout cannot be dodged by changing case.
+  const username = input.username.includes("@") ? normalizeEmail(input.username) : input.username;
+
+  const lockKey = `lockout:${username}`;
+  if (await redis.get(lockKey)) {
+    throw tooManyRequests("Account temporarily locked. Try again later.");
+  }
+
+  const user = await findUserByLogin(username);
+  // Always run a verify (against a dummy hash for unknown users, and for
+  // Google-only accounts, which have no password) to equalize timing.
+  const ok =
+    !!user?.passwordHash && user.isActive && (await verifyPassword(user.passwordHash, password));
+  if (!user?.passwordHash) await verifyPassword(DUMMY_PASSWORD_HASH, password);
+
+  if (!ok) {
+    const failKey = `fails:${username}`;
+    const fails = await redis.incr(failKey);
+    await redis.expire(failKey, LOCK_SEC);
+    if (fails >= MAX_FAILS) {
+      await redis.set(lockKey, "1", "EX", LOCK_SEC);
+    }
+    await audit({ actorId: user?.id ?? null, action: "auth.login.failed", target: username, ip });
+    if (user)
+      captureUserEvent("user_login_failed", user, {
+        active: user.isActive,
+        locked: fails >= MAX_FAILS,
+      });
+    throw unauthorized("Invalid email, username or password");
+  }
+
+  await redis.del(`fails:${username}`);
+  // Only once the password is right, so this never tells a stranger who has an account.
+  if (!(await pilotLetsIn(user))) throw forbidden(PILOT_NOT_INVITED);
+  await createSession(user.id, meta);
+  await audit({ actorId: user.id, action: "auth.login", target: user.id, ip });
+  captureUserEvent("user_logged_in", user);
+  return user;
+}

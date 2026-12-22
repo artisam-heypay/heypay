@@ -12,6 +12,7 @@ import { redis } from "@/server/redis";
 import { db } from "@/server/db";
 import { hashPassword } from "@/server/auth/password";
 import { SESSION_COOKIE } from "@/server/auth/sessions";
+import { loginAction } from "@/app/(auth)/actions";
 import { POST } from "@/app/api/auth/login/route";
 
 const fake = redis as unknown as { _reset: () => void };
@@ -84,5 +85,18 @@ describe("POST /api/auth/login", () => {
     }
     const sixth = await POST(mk({ username: "alice", password: "supersecret1" }), ctx);
     expect(sixth.status).toBe(429); // locked even though the password is now correct
+  });
+
+  it("counts wrong passwords on the sign-in form towards the same lock", async () => {
+    const form = async (password: string) => {
+      const data = new FormData();
+      data.set("username", "alice");
+      data.set("password", password);
+      return (await loginAction({}, data)).error;
+    };
+    for (let i = 0; i < 5; i++) expect(await form("wrongpw")).toMatch(/Invalid/);
+    expect(await form("supersecret1")).toMatch(/temporarily locked/);
+    expect((await POST(mk({ username: "alice", password: "supersecret1" }), ctx)).status).toBe(429);
+    expect(cookieJar.get(SESSION_COOKIE)).toBeUndefined();
   });
 });
