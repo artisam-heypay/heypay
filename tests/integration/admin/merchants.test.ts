@@ -58,6 +58,17 @@ describe("admin merchants", () => {
     expect((await approve(now.updatedAt)).status).toBe(200);
   });
 
+  it("suspends a merchant whatever they saved since the page was loaded", async () => {
+    await asAdmin();
+    const m = await seedMerchant({ status: "ACTIVE" });
+    const seenAt = new Date(m.updatedAt.getTime() - 1000);
+    const res = await PATCH(
+      makeRequest("PATCH", `/api/admin/merchants/${m.id}`, { status: "SUSPENDED", seenAt }),
+      { params: Promise.resolve({ id: m.id }) },
+    );
+    expect(res.status).toBe(200);
+  });
+
   it("rejects an invalid status value", async () => {
     await asAdmin();
     const m = await seedMerchant({ status: "PENDING_REVIEW" });

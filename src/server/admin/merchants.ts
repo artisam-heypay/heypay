@@ -92,7 +92,12 @@ export async function setMerchantStatus(input: {
   if (!existing) throw notFound("Merchant not found");
   const merchant = await unlessChanged(
     prisma.merchant.update({
-      where: { id: input.id, updatedAt: input.seenAt },
+      where: {
+        id: input.id,
+        // Any other change, a suspension above all, must land however often the
+        // merchant saves something in the meantime.
+        updatedAt: input.status === "ACTIVE" ? input.seenAt : undefined,
+      },
       data: { status: input.status },
       include: INCLUDE,
     }),
