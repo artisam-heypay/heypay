@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 export function ConfirmDialog({
   open,
@@ -10,6 +10,7 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
   pending,
+  children,
 }: {
   open: boolean;
   title: string;
@@ -19,6 +20,8 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
   pending?: boolean;
+  /** Anything to fill in before confirming, under the text. */
+  children?: ReactNode;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -35,6 +38,7 @@ export function ConfirmDialog({
       <div className="w-full max-w-sm rounded-lg bg-surface-container-lowest p-stack-lg shadow-lg">
         <h2 className="font-display text-headline-md text-on-surface">{title}</h2>
         <p className="mt-stack-sm text-body-md text-on-surface-variant">{body}</p>
+        {children}
         <div className="mt-stack-lg flex justify-end gap-stack-sm">
           <button
             type="button"

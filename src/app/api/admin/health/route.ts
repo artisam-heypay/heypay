@@ -1,10 +1,10 @@
 import { route, json } from "@/lib/http";
-import { requireRole } from "@/server/auth/sessions";
+import { requireAdmin } from "@/server/admin/gate";
 import { checkHealth } from "@/server/admin/health";
 import { captureUserEvent } from "@/server/observability/analytics";
 
 export const GET = route(async () => {
-  const admin = await requireRole("ADMIN");
+  const admin = await requireAdmin();
   const health = await checkHealth();
   captureUserEvent("admin_health_checked", admin, {
     status: health.status,

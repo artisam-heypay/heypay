@@ -1,0 +1,143 @@
+import { asAdmin, asPayer, makeRequest, seedPayment, resetDb } from "./helpers";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dec } from "@/lib/money";
+import { db } from "@/server/db";
+import * as queues from "@/server/queue/queues";
+
+const { getPayoutStatus } = vi.hoisted(() => ({ getPayoutStatus: vi.fn() }));
+vi.mock("@/server/rails/qr", async (orig) => ({
+  ...(await orig<typeof import("@/server/rails/qr")>()),
+  payoutRailFor: () => ({ getPayoutStatus }),
+}));
+
+import { POST } from "@/app/api/admin/payments/[id]/resolve/route";
+import { POST as RETRY } from "@/app/api/admin/payments/[id]/retry/route";
+import {
+  escalatePayoutManualReview,
+  isPaymentUnderManualReview,
+  resolvePayoutManualReview,
+} from "@/server/queue/jobs/settle";
+
+/** A payment on hold because nobody can tell whether its merchant was paid. */
+async function heldPayment(payoutRef?: string) {
+  const p = await seedPayment({ status: "STELLAR_CONFIRMED", amountPhp: dec("100.00") });
+  await db.payment.update({
+    where: { id: p.id },
+    data: { payoutRequestedAt: new Date(), payoutRef },
+  });
+  await escalatePayoutManualReview(p, "payout_lookup_inconclusive");
+  expect(await isPaymentUnderManualReview(p.id)).toBe(true);
+  return p.id;
+}
+
+const call = (id: string, body: unknown, post = POST) =>
+  post(makeRequest("POST", `/api/admin/payments/${id}/resolve`, body), {
+    params: Promise.resolve({ id }),
+  });
+const reload = (id: string) => db.payment.findUniqueOrThrow({ where: { id } });
+
+describe("POST /api/admin/payments/[id]/resolve", () => {
+  let enqueue: ReturnType<typeof vi.spyOn>;
+  beforeEach(async () => {
+    await resetDb();
+    getPayoutStatus.mockReset();
+    enqueue = vi.spyOn(queues, "enqueueSettle").mockResolvedValue();
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("paid: follows the transfer the admin found, once the provider confirms it", async () => {
+    const admin = await asAdmin();
+    const id = await heldPayment();
+    getPayoutStatus.mockResolvedValue({ state: "SETTLED", netPhp: dec("100.00") });
+    const res = await call(id, { outcome: "paid", payoutRef: "tr_found" });
+    expect(res.status).toBe(200);
+    expect(await reload(id)).toMatchObject({
+      status: "PAYOUT_SUBMITTED",
+      payoutRef: "tr_found",
+      failureReason: null,
+    });
+    expect(await isPaymentUnderManualReview(id)).toBe(false);
+    expect(enqueue).toHaveBeenCalledWith(id);
+    const log = await db.auditLog.findFirst({
+      where: { action: "payment.payout_manual_review_resolved", target: id },
+    });
+    expect(log?.actorId).toBe(admin.id);
+  });
+
+  it("not paid: refunds the payer", async () => {
+    await asAdmin();
+    const id = await heldPayment();
+    expect((await call(id, { outcome: "not_paid" })).status).toBe(200);
+    expect((await reload(id)).status).toBe("REFUND_PENDING");
+    expect(await isPaymentUnderManualReview(id)).toBe(false);
+  });
+
+  it.each([
+    ["not_paid", { state: "SETTLED", netPhp: dec("100.00") }],
+    ["not_paid", { state: "PENDING" }],
+    ["paid", { state: "FAILED" }],
+    ["paid", { state: "SETTLED", netPhp: dec("50.00") }],
+  ])("refuses %s when the provider says %o", async (outcome, status) => {
+    await asAdmin();
+    const id = await heldPayment("tr_known");
+    getPayoutStatus.mockResolvedValue(status);
+    expect((await call(id, { outcome })).status).toBe(409);
+    expect((await reload(id)).status).toBe("STELLAR_CONFIRMED");
+    expect(await isPaymentUnderManualReview(id)).toBe(true);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it("refuses a transfer that paid another payment, and one it is not told", async () => {
+    await asAdmin();
+    await db.payment.update({
+      where: { id: (await seedPayment()).id },
+      data: { payoutRef: "tr_taken" },
+    });
+    const id = await heldPayment();
+    expect((await call(id, { outcome: "paid", payoutRef: "tr_taken" })).status).toBe(409);
+    expect((await call(id, { outcome: "paid" })).status).toBe(400);
+    expect(await isPaymentUnderManualReview(id)).toBe(true);
+  });
+
+  it("answers a hold once, and nothing that is not on hold", async () => {
+    await asAdmin();
+    const id = await heldPayment();
+    const both = await Promise.all([
+      call(id, { outcome: "not_paid" }),
+      call(id, { outcome: "not_paid" }),
+    ]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+    const open = await seedPayment({ status: "STELLAR_CONFIRMED" });
+    expect((await call(open.id, { outcome: "not_paid" })).status).toBe(409);
+  });
+
+  it("can be put on hold again after an answer", async () => {
+    const admin = await asAdmin();
+    const id = await heldPayment();
+    getPayoutStatus.mockResolvedValue({ state: "SETTLED", netPhp: dec("100.00") });
+    await resolvePayoutManualReview(id, { outcome: "paid", payoutRef: "tr_x" }, admin);
+    await escalatePayoutManualReview(await reload(id), "payout_response_mismatch");
+    expect(await isPaymentUnderManualReview(id)).toBe(true);
+  });
+
+  it("does not let a retry around the hold", async () => {
+    await asAdmin();
+    const id = await heldPayment();
+    expect((await call(id, {}, RETRY)).status).toBe(409);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it("is for admins, and in production only once they changed their password", async () => {
+    const id = await heldPayment();
+    await asPayer();
+    expect((await call(id, { outcome: "not_paid" })).status).toBe(403);
+    const admin = await asAdmin();
+    vi.stubEnv("NODE_ENV", "production");
+    expect((await call(id, { outcome: "not_paid" })).status).toBe(403);
+    await db.auditLog.create({ data: { actorId: admin.id, action: "auth.password.change" } });
+    expect((await call(id, { outcome: "not_paid" })).status).toBe(200);
+  });
+});

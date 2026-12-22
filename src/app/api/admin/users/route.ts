@@ -1,10 +1,10 @@
 import { route, json, parseQuery } from "@/lib/http";
-import { requireRole } from "@/server/auth/sessions";
+import { requireAdmin } from "@/server/admin/gate";
 import { listQuerySchema } from "@/server/admin/pagination";
 import { listUsers } from "@/server/admin/users";
 
 export const GET = route(async (req) => {
-  await requireRole("ADMIN");
+  await requireAdmin();
   const q = parseQuery(req, listQuerySchema);
   const page = await listUsers({ cursor: q.cursor, limit: q.limit, q: q.q });
   return json({
