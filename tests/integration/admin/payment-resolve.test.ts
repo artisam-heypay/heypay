@@ -142,6 +142,18 @@ describe("POST /api/admin/payments/[id]/resolve", () => {
     expect((await reload(id)).payoutRef).toBe("tr_lost");
   });
 
+  it("not paid: refused when the transfer found went to the account the merchant had then", async () => {
+    await asAdmin();
+    const id = await heldPayment();
+    createPayout.mockRejectedValue(
+      new PaymongoResponseMismatchError("differs in destination account", "tr_old_account"),
+    );
+    getPayoutStatus.mockResolvedValue({ state: "SETTLED", netPhp: dec("100.00") });
+    expect((await call(id, { outcome: "not_paid" })).status).toBe(409);
+    expect((await call(id, { outcome: "paid" })).status).toBe(200);
+    expect((await reload(id)).payoutRef).toBe("tr_old_account");
+  });
+
   it("not paid: waits while the provider cannot be asked", async () => {
     await asAdmin();
     const id = await heldPayment();
@@ -198,6 +210,22 @@ describe("POST /api/admin/payments/[id]/resolve", () => {
     const later = { ...saved, decidedAt: new Date(Date.now() + 1_000).toISOString() };
     await processSettleJob({ data: { paymentId: id, persistManualReview: later } });
     expect(await isPaymentUnderManualReview(id)).toBe(true);
+  });
+
+  it("keeps a newer hold when an older, answered one runs again", async () => {
+    await asAdmin();
+    const id = await heldPayment();
+    const { reference } = await reload(id);
+    const hold = (reason: string, ms: number) => ({
+      reference,
+      reason,
+      decidedAt: new Date(Date.now() + ms).toISOString(),
+    });
+    expect((await call(id, { outcome: "not_paid" })).status).toBe(200);
+    vi.spyOn(queues, "getPendingManualReviewHold").mockResolvedValueOnce(hold("newer", 1_000));
+    const persistManualReview = hold("older", -1_000);
+    await processSettleJob({ data: { paymentId: id, persistManualReview } });
+    expect((await reload(id)).failureReason).toBe("manual_review:newer");
   });
 
   it("paid: a transfer for another amount counts only when the admin names that amount", async () => {

@@ -521,6 +521,7 @@ async function stepDepositEscrow(p: PaymentWithRels): Promise<void> {
   // Each escrow instance holds one token, so the asset picks the contract.
   const escrow = escrowFor(asset);
   const jobId = escrowJobId(p.id);
+  const mark = jobId.toString("hex");
   let txHash = p.stellarTxHash;
   // Marked with a job but no hash, an earlier run may have sent the deposit and
   // stopped before saving it. It is not sent again: the confirm step asks the
@@ -531,7 +532,6 @@ async function stepDepositEscrow(p: PaymentWithRels): Promise<void> {
     // sent, only one run can put it in, and that run alone takes it back, when
     // nothing can have moved.
     const unsent = { id: p.id, status: PaymentStatus.AUTHORIZED, stellarTxHash: null };
-    const mark = jobId.toString("hex");
     const claimed = await db.payment.updateMany({
       where: { ...unsent, escrowJobId: null },
       data: { escrowJobId: mark },
@@ -587,10 +587,15 @@ async function stepDepositEscrow(p: PaymentWithRels): Promise<void> {
       },
     );
   }
-  await applyTransition(db, p, PaymentStatus.STELLAR_SUBMITTED, {
-    stellarTxHash: txHash,
-    escrowJobId: jobId.toString("hex"),
-  });
+  // Without a hash the mark has to be there still: the run that made it may have
+  // just taken it back, and then there is no deposit to confirm.
+  await applyTransition(
+    db,
+    p,
+    PaymentStatus.STELLAR_SUBMITTED,
+    { stellarTxHash: txHash, escrowJobId: mark },
+    txHash ? {} : { extraWhere: { escrowJobId: mark } },
+  );
 }
 
 // AUTHORIZED → STELLAR_SUBMITTED for a deposit the payer signed themselves. It
@@ -1030,6 +1035,10 @@ export async function escalatePayoutManualReview(
       let persistedNewAudit = false;
       try {
         if (savedAt && (await answeredSince(p.id, savedAt))) {
+          const newer = await readPendingManualReviewHold(p.id);
+          if (newer?.decidedAt && !(await answeredSince(p.id, newer.decidedAt))) {
+            return escalatePayoutManualReview(p, newer.reason, newer.metadata, newer.decidedAt);
+          }
           await clearPendingManualReviewHoldEverywhere(p.id);
           await safeEnqueueSettle(p.id, ANSWERED_HOLD_RESUME_MS);
           return true;
@@ -1143,6 +1152,8 @@ async function payoutOnRecord(p: PaymentWithRels): Promise<string | null> {
   try {
     return (await submitPayout(p, { isRetry: true, onlyExisting: true })).payoutRef;
   } catch (err) {
+    // The merchant may have changed their account since: it is still this payment's transfer.
+    if (err instanceof PaymongoResponseMismatchError && err.payoutRef) return err.payoutRef;
     // The rail has none, cannot tell, or was never sent one: the admin decides.
     if (
       requiresImmediateManualReview(err) ||
@@ -1278,6 +1289,8 @@ async function stepRequestPayout(p: PaymentWithRels): Promise<void> {
         }
         onlyExisting = hold !== "held";
       }
+      // Nor is a new one sent to a bank account or QR code that is not approved.
+      if (p.merchant && p.merchant.status !== MerchantStatus.ACTIVE) onlyExisting = true;
     } else {
       if (p.escrowJobId) {
         // A payout is only requested against crypto the escrow still holds, with

@@ -1240,6 +1240,7 @@ describe("PayMongo round 3 hardening", () => {
       const err = await lookup(fetchImpl)("TXN-ABCD1234", expected).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(PaymongoResponseMismatchError);
       expect((err as Error).message).toContain("destination account");
+      expect((err as PaymongoResponseMismatchError).payoutRef).toMatch(/^tr_/);
     });
 
     it("refuses a transfer with no destination account at all, sending nothing", async () => {

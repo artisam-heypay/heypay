@@ -154,7 +154,11 @@ export class PaymongoAmbiguousError extends Error {
  * moved, so this is neither retried nor refunded: a person has to look.
  */
 export class PaymongoResponseMismatchError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** The transfer that did not match, when there is exactly one. */
+    readonly payoutRef?: string,
+  ) {
     super(message);
     this.name = "PaymongoResponseMismatchError";
   }
@@ -646,6 +650,7 @@ function createPaymongoClient(opts: ClientOpts) {
       if (problems.length > 0) {
         throw new PaymongoResponseMismatchError(
           `PayMongo transfer for ${ref} differs from the payout in ${problems.join(", ")}`,
+          id,
         );
       }
       return { payoutRef: id, raw: t as RailPayload };

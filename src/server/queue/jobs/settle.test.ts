@@ -1142,6 +1142,50 @@ describe("processSettleJob — escrow on (ESCROW_ENABLED)", () => {
     expect(createPayout).not.toHaveBeenCalled();
   });
 
+  it("sends no new payout on a retry while the merchant's account is not approved", async () => {
+    const { wallet, merchant, payment } = await makeAuthorized();
+    await db.payment.update({
+      where: { id: payment.id },
+      data: {
+        status: "STELLAR_CONFIRMED",
+        escrowJobId: escrowJobId(payment.id).toString("hex"),
+        payoutRequestedAt: new Date(),
+      },
+    });
+    await db.merchant.update({ where: { id: merchant.id }, data: { status: "PENDING_REVIEW" } });
+    escrow.getJob.mockResolvedValue(held(wallet.stellarPublicKey));
+    createPayout.mockRejectedValue(new PayoutNotFoundError(payment.reference));
+    await processSettleJob({ data: { paymentId: payment.id } });
+    expect(createPayout).toHaveBeenCalledWith(expect.objectContaining({ onlyExisting: true }));
+  });
+
+  it("does not move a payment on without the mark another run took back", async () => {
+    const { payment } = await makeAuthorized();
+    const marked = await db.payment.update({
+      where: { id: payment.id },
+      data: { escrowJobId: escrowJobId(payment.id).toString("hex") },
+    });
+    // The run reads the payment with its mark, and the mark is gone right after.
+    const updateMany = db.payment.updateMany.bind(db.payment);
+    const spy = vi.spyOn(db.payment, "updateMany").mockImplementationOnce((async (args: never) => {
+      await db.payment.update({ where: { id: marked.id }, data: { escrowJobId: null } });
+      return updateMany(args);
+    }) as never);
+    await processSettleJob({ data: { paymentId: payment.id } });
+    spy.mockRestore();
+    const after = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect([after.status, after.escrowJobId]).toEqual(["AUTHORIZED", null]);
+  });
+
+  it("moves a payment on by its hash alone, from before the escrow was switched on", async () => {
+    const { payment } = await makeAuthorized();
+    await db.payment.update({ where: { id: payment.id }, data: { stellarTxHash: "DIRECTHASH" } });
+    await processSettleJob({ data: { paymentId: payment.id } });
+    expect((await db.payment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe(
+      "STELLAR_SUBMITTED",
+    );
+  });
+
   it("sends no new payout on a retry once the payer has the crypto back", async () => {
     const { wallet, payment } = await makeAuthorized();
     await db.payment.update({
