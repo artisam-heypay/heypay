@@ -5,6 +5,7 @@ import { getRecentPayments } from "@/server/payer/data";
 import { getHoldings, getOwnWalletHoldings, holdingsSnapshot } from "@/server/payer/holdings";
 import { getFaucetStatus } from "@/server/payer/faucet";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
+import { isMainnet } from "@/server/stellar/horizon";
 import { HeroBalanceCard } from "@/components/payer/HeroBalanceCard";
 import { ScanQrphCard } from "@/components/payer/ScanQrphCard";
 import { RecentPaymentsList } from "@/components/payer/RecentPaymentsList";
@@ -44,7 +45,7 @@ export default async function PayerDashboardPage() {
         <h1 className="min-w-0 font-display text-headline-lg-mobile lg:text-headline-lg">
           Dashboard
         </h1>
-        <NetworkStatus />
+        <NetworkStatus mainnet={isMainnet()} />
       </div>
 
       {fundsHeyPay && faucet.enabled && !faucet.claimed && (

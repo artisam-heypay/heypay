@@ -92,7 +92,14 @@ async function linkQrph(field: "qrph" | "qrphText", body: { raw: string; imageKe
   }
 }
 
-export function OnboardingWizard({ initial }: { initial: MerchantDto | null }) {
+export function OnboardingWizard({
+  initial,
+  testMode,
+}: {
+  initial: MerchantDto | null;
+  /** Off mainnet, where payouts move no real pesos and any account number will do. */
+  testMode: boolean;
+}) {
   const router = useRouter();
   const [step, setStep] = useState(1);
   const [busy, setBusy] = useState(false);
@@ -241,24 +248,26 @@ export function OnboardingWizard({ initial }: { initial: MerchantDto | null }) {
               <p className="text-body-sm text-on-surface-variant">
                 PHP from each payment lands here.
               </p>
-              <div className="rounded-lg border border-primary/30 bg-primary-container/20 p-stack-md">
-                <p className="mb-stack-sm text-label-md uppercase text-primary">
-                  Test settlement account
-                </p>
-                <p className="text-body-sm text-on-surface-variant">
-                  In Xendit test mode no real money moves, so any account works, e.g.:
-                </p>
-                <dl className="mt-stack-sm flex flex-col gap-stack-sm font-mono text-mono-data">
-                  <div className="flex items-center justify-between gap-stack-md">
-                    <dt className="text-on-surface-variant">Wallet</dt>
-                    <dd className="text-on-surface">GCash</dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-stack-md">
-                    <dt className="text-on-surface-variant">Number</dt>
-                    <dd className="text-on-surface">09171234567</dd>
-                  </div>
-                </dl>
-              </div>
+              {testMode && (
+                <div className="rounded-lg border border-primary/30 bg-primary-container/20 p-stack-md">
+                  <p className="mb-stack-sm text-label-md uppercase text-primary">
+                    Test settlement account
+                  </p>
+                  <p className="text-body-sm text-on-surface-variant">
+                    In Xendit test mode no real money moves, so any account works, e.g.:
+                  </p>
+                  <dl className="mt-stack-sm flex flex-col gap-stack-sm font-mono text-mono-data">
+                    <div className="flex items-center justify-between gap-stack-md">
+                      <dt className="text-on-surface-variant">Wallet</dt>
+                      <dd className="text-on-surface">GCash</dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-stack-md">
+                      <dt className="text-on-surface-variant">Number</dt>
+                      <dd className="text-on-surface">09171234567</dd>
+                    </div>
+                  </dl>
+                </div>
+              )}
               <fieldset aria-describedby={fieldErrors.bankCode ? "bankCode-error" : undefined}>
                 <legend className="mb-stack-sm text-label-md uppercase text-on-surface-variant">
                   Bank or e-wallet
@@ -322,9 +331,11 @@ export function OnboardingWizard({ initial }: { initial: MerchantDto | null }) {
                 autoComplete="email"
                 error={fieldErrors.payoutEmail}
               />
-              <p className="text-body-sm text-on-surface-variant">
-                Xendit emails a receipt here each time a payment is paid out to you.
-              </p>
+              {testMode && (
+                <p className="text-body-sm text-on-surface-variant">
+                  Xendit emails a receipt here each time a payment is paid out to you.
+                </p>
+              )}
             </>
           )}
 
