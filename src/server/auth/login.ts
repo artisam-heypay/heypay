@@ -30,15 +30,16 @@ export async function signInWithPassword(
 ): Promise<User> {
   const { password } = input;
   const { ip } = meta;
-  // One spelling per account, so the lockout cannot be dodged by changing case.
   const username = input.username.includes("@") ? normalizeEmail(input.username) : input.username;
+  const user = await findUserByLogin(username);
+  // Counted per account, which has both a username and an email to sign in with.
+  const account = user?.id ?? username;
 
-  const lockKey = `lockout:${username}`;
+  const lockKey = `lockout:${account}`;
   if (await redis.get(lockKey)) {
     throw tooManyRequests("Account temporarily locked. Try again later.");
   }
 
-  const user = await findUserByLogin(username);
   // Always run a verify (against a dummy hash for unknown users, and for
   // Google-only accounts, which have no password) to equalize timing.
   const ok =
@@ -46,7 +47,7 @@ export async function signInWithPassword(
   if (!user?.passwordHash) await verifyPassword(DUMMY_PASSWORD_HASH, password);
 
   if (!ok) {
-    const failKey = `fails:${username}`;
+    const failKey = `fails:${account}`;
     const fails = await redis.incr(failKey);
     await redis.expire(failKey, LOCK_SEC);
     if (fails >= MAX_FAILS) {
@@ -61,7 +62,7 @@ export async function signInWithPassword(
     throw unauthorized("Invalid email, username or password");
   }
 
-  await redis.del(`fails:${username}`);
+  await redis.del(`fails:${account}`);
   // Only once the password is right, so this never tells a stranger who has an account.
   if (!(await pilotLetsIn(user))) throw forbidden(PILOT_NOT_INVITED);
   await createSession(user.id, meta);

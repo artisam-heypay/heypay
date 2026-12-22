@@ -26,6 +26,12 @@ describe("assertSameOrigin", () => {
     }
   });
 
+  it("judges a request from another subdomain by its Origin", () => {
+    const from = (origin: string) => mk("POST", { "sec-fetch-site": "same-site", origin });
+    expect(() => assertSameOrigin(from("http://other.localhost:3000"))).toThrow();
+    expect(() => assertSameOrigin(from("http://localhost:3000"))).not.toThrow();
+  });
+
   it("falls back to Origin when Sec-Fetch-Site is absent and rejects a foreign Origin", () => {
     expect(() => assertSameOrigin(mk("POST", { origin: "https://evil.example" }))).toThrow();
     expect(() => assertSameOrigin(mk("POST", { origin: "http://localhost:3000" }))).not.toThrow();
