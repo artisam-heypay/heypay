@@ -87,6 +87,26 @@ describe("syncWalletDeposits", () => {
     expect(await balance(wallet.id)).toBe(25);
   });
 
+  it("matches a deposit recorded by its hash alone to the payment of the same amount", async () => {
+    // From before operations were told apart: the second of two payments in one transaction.
+    const { wallet } = await makePayer({ cachedXlm: "25" });
+    await db.walletTransaction.create({
+      data: {
+        walletId: wallet.id,
+        type: "PREFUND_DEPOSIT",
+        amount: "25",
+        balanceAfter: "25",
+        stellarTxHash: "BATCH",
+      },
+    });
+    listIncomingPayments.mockResolvedValue({
+      items: [deposit("1", "BATCH", "5"), deposit("2", "BATCH", "25")],
+    });
+    await syncWalletDeposits(wallet.id);
+    await syncWalletDeposits(wallet.id);
+    expect(await balance(wallet.id)).toBe(30);
+  });
+
   it("credits a new deposit exactly once (idempotent by stellarTxHash)", async () => {
     const { wallet } = await makePayer({ cachedXlm: "0.0000000" });
     listIncomingPayments.mockResolvedValue({

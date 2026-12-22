@@ -80,9 +80,16 @@ async function creditDeposit(walletId: string, item: IncomingPayment): Promise<b
     await lockWallet(tx, walletId);
     if (await tx.walletTransaction.findUnique({ where: { stellarOpId: item.id } })) return false;
     const sameTx = await tx.walletTransaction.findUnique({ where: { stellarTxHash: item.txHash } });
-    if (sameTx && sameTx.walletId === walletId && sameTx.stellarOpId === null) {
+    if (
+      sameTx &&
+      sameTx.walletId === walletId &&
+      sameTx.stellarOpId === null &&
+      sameTx.asset === item.asset &&
+      amount.equals(sameTx.amount.toString())
+    ) {
       // Already recorded by its hash alone: a refund HeyPay sent, or a deposit from
-      // before operations were told apart.
+      // before operations were told apart. Its transaction may have paid this wallet
+      // several times, and the one recorded is the one for the same amount.
       await tx.walletTransaction.update({
         where: { id: sameTx.id },
         data: { stellarOpId: item.id },
