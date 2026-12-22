@@ -918,6 +918,76 @@ describe("processSettleJob — escrow on (ESCROW_ENABLED)", () => {
     expect(confirmTx).toHaveBeenCalledWith("SLOWHASH");
   });
 
+  describe("a deposit nobody saw land", () => {
+    // As the deposit left it: sent, its hash saved, and never confirmed.
+    async function submitted(ageMs: number) {
+      const made = await makeAuthorized();
+      await db.payment.update({
+        where: { id: made.payment.id },
+        data: {
+          status: "STELLAR_SUBMITTED",
+          stellarTxHash: "SLOWHASH",
+          escrowJobId: escrowJobId(made.payment.id).toString("hex"),
+          updatedAt: new Date(Date.now() - ageMs),
+        },
+      });
+      const settle = async () => {
+        await processSettleJob({ data: { paymentId: made.payment.id } });
+        const { status } = await db.payment.findUniqueOrThrow({ where: { id: made.payment.id } });
+        const w = await db.custodialWallet.findUniqueOrThrow({ where: { id: made.wallet.id } });
+        return { status, reserved: w.reservedXlm.toFixed(7) };
+      };
+      return { ...made, settle };
+    }
+    const LONG_AGO = 10 * 60_000;
+
+    it.each([
+      ["has not caught up", () => confirmTx.mockResolvedValue(false)],
+      ["is down", () => confirmTx.mockRejectedValue(new Error("Horizon 504"))],
+    ])("is confirmed by the contract when Horizon %s", async (_why, horizon) => {
+      horizon();
+      const { wallet, settle } = await submitted(LONG_AGO);
+      escrow.getJob.mockResolvedValue(held(wallet.stellarPublicKey));
+      expect(await settle()).toEqual({ status: "STELLAR_CONFIRMED", reserved: "0.0000000" });
+    });
+
+    it.each([
+      ["the contract cannot be read", LONG_AGO, () => Promise.reject(new Error("rpc down"))],
+      ["the network could still take it", 0, () => Promise.resolve(null)],
+    ])("keeps the hold and checks again while %s", async (_why, ageMs, getJob) => {
+      confirmTx.mockResolvedValue(false);
+      escrow.getJob.mockImplementation(getJob);
+      const { payment, settle } = await submitted(ageMs);
+      expect(await settle()).toEqual({ status: "STELLAR_SUBMITTED", reserved: "8.3333434" });
+      expect(enqueueSettle).toHaveBeenCalledWith(payment.id, { delayMs: expect.any(Number) });
+    });
+
+    it("fails, and releases the hold, once it can no longer land", async () => {
+      confirmTx.mockResolvedValue(false);
+      escrow.getJob.mockResolvedValue(null);
+      const { settle } = await submitted(LONG_AGO);
+      expect(await settle()).toEqual({ status: "FAILED", reserved: "0.0000000" });
+    });
+  });
+
+  it("sends nothing for a payment cancelled just before the deposit", async () => {
+    const { payment } = await makeAuthorized();
+    // The payer cancels after the job has read the payment.
+    const read = db.payment.updateMany.bind(db.payment);
+    const spy = vi
+      .spyOn(db.payment, "updateMany")
+      .mockImplementationOnce(((args: never) =>
+        db.payment
+          .update({ where: { id: payment.id }, data: { status: "CANCELLED" } })
+          .then(() => read(args))) as never);
+    await processSettleJob({ data: { paymentId: payment.id } });
+    spy.mockRestore();
+
+    expect(escrow.deposit).not.toHaveBeenCalled();
+    const after = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect(after).toMatchObject({ status: "CANCELLED", escrowJobId: null });
+  });
+
   it("does not deposit twice when a rerun finds the job already held", async () => {
     escrow.deposit.mockRejectedValue(new EscrowContractError("deposit", "JobExists"));
     escrow.release.mockResolvedValue({ txHash: "RELEASEHASH-R" });

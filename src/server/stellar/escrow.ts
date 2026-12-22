@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { Keypair, rpc, type Transaction } from "@stellar/stellar-sdk";
 import {
   basicNodeSigner,
+  SentTransaction,
   type AssembledTransaction,
   type Result,
 } from "@stellar/stellar-sdk/contract";
@@ -40,7 +41,7 @@ export class EscrowContractError extends Error {
   }
 }
 
-/** The transaction was sent but did not succeed on-chain. */
+/** The transaction was signed and did not succeed, or (`UNKNOWN`) was not seen to. */
 export class EscrowTxFailedError extends Error {
   constructor(
     readonly method: string,
@@ -101,7 +102,7 @@ export interface EscrowService {
 
 // Matches the wallet's transaction lifetime; also bounds how long we poll
 // getTransaction after sending.
-const TX_TIMEOUT_SECONDS = 180;
+export const TX_TIMEOUT_SECONDS = 180;
 const STROOPS_PER_UNIT = new Decimal(10_000_000);
 
 /** A payment's escrow job id: `sha256(payment.id)`, the contract's `BytesN<32>`. */
@@ -272,7 +273,13 @@ export function createEscrowService(
     }
     // force: every escrow write is a state change; never let the client skip
     // sending because it misjudged the call as read-only.
-    const sent = await tx.signAndSend({ force: true });
+    const sent = await tx.signAndSend({ force: true }).catch((err: unknown) => {
+      // Never signed, or turned away by the RPC: it cannot land. Any other error (no
+      // answer to the send, or none while waiting) leaves a transaction that still
+      // may, so the caller gets its hash to look it up by.
+      if (!tx.signed || err instanceof SentTransaction.Errors.SendFailed) throw err;
+      throw new EscrowTxFailedError(method, tx.signed.hash().toString("hex"), "UNKNOWN");
+    });
     const txHash = sent.sendTransactionResponse?.hash ?? "";
     const status = sent.getTransactionResponse?.status ?? "UNKNOWN";
     if (status !== rpc.Api.GetTransactionStatus.SUCCESS) {

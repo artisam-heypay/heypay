@@ -238,6 +238,21 @@ describe("EscrowService.release / refund", () => {
     await expect(service(server).release(jobId)).rejects.toThrow(/Sending the transaction/);
     expect(server.getTransaction).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["sending it", { sendTransaction: vi.fn().mockRejectedValue(new Error("socket hang up")) }],
+    ["waiting for it", { getTransaction: vi.fn().mockRejectedValue(new Error("socket hang up")) }],
+  ])("gives the hash of a transaction it lost sight of while %s", async (_when, overrides) => {
+    const server = fakeServer(overrides);
+    const err = await service(server)
+      .deposit({ jobId, encryptedSecret: payerSecretEnc, amount: new Decimal(1) })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(EscrowTxFailedError);
+    expect(err).toMatchObject({
+      status: "UNKNOWN",
+      txHash: sentCall(server).tx.hash().toString("hex"),
+    });
+  });
 });
 
 describe("EscrowService.refundAfterTimeout", () => {

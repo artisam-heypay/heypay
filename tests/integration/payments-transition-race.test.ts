@@ -139,6 +139,26 @@ describe("a cancel racing another request on the same payment", () => {
     expect(w.reservedXlm.toFixed(7)).toBe("8.3333434");
   });
 
+  it("is refused once the settle job has started a HeyPay wallet's deposit", async () => {
+    const { wallet, payment } = await makePayment("AUTHORIZED", { reservedXlm: "8.3333434" });
+    await locker.query("BEGIN");
+    await locker.query(`select id from "Payment" where id = $1 for update`, [payment.id]);
+
+    const pending = postCancel(payment.id);
+    await untilBlocked();
+    // The settle job records the escrow job, then sends; the status moves only after.
+    await locker.query(`update "Payment" set "escrowJobId" = 'ef56' where id = $1`, [payment.id]);
+    await locker.query("COMMIT");
+    expect((await pending).status).toBe(409);
+    // And the same for a cancel that comes while the deposit is on its way.
+    expect((await postCancel(payment.id)).status).toBe(409);
+
+    const after = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect(after.status).toBe("AUTHORIZED");
+    const w = await db.custodialWallet.findUniqueOrThrow({ where: { id: wallet.id } });
+    expect(w.reservedXlm.toFixed(7)).toBe("8.3333434");
+  });
+
   it("still cancels a payment nobody else is moving", async () => {
     const { payment } = await makePayment("QUOTED");
     const res = await postCancel(payment.id);

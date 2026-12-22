@@ -15,8 +15,10 @@ import {
   escrowJobId,
   EscrowContractError,
   EscrowTxFailedError,
+  TX_TIMEOUT_SECONDS,
   type EscrowService,
 } from "@/server/stellar/escrow";
+import { conflict } from "@/lib/errors";
 import { dec, type Decimal } from "@/lib/money";
 import { isIssuedAsset, type PaymentAsset } from "@/lib/assets";
 import { withRetry } from "@/lib/retry";
@@ -514,11 +516,18 @@ async function stepDepositEscrow(p: PaymentWithRels): Promise<void> {
   if (!txHash) {
     if (!p.escrowJobId) {
       // Marks the payment as escrowed before anything is sent, so a rerun after a
-      // crash asks the contract instead of paying the treasury directly.
-      await db.payment.update({
-        where: { id: p.id },
+      // crash asks the contract instead of paying the treasury directly. A cancel
+      // is refused from here on, and one that came first stops the deposit.
+      const claimed = await db.payment.updateMany({
+        where: { id: p.id, status: p.status },
         data: { escrowJobId: jobId.toString("hex") },
       });
+      if (claimed.count === 0) {
+        throw conflict("This payment has already moved on, so nothing was deposited.", {
+          reason: "status_changed",
+          expected: p.status,
+        });
+      }
     }
     await syncEscrowTimeout(escrow);
     // No withRetry: its timeout is shorter than the deposit's confirmation wait,
@@ -606,11 +615,14 @@ async function stepConfirmStellar(p: PaymentWithRels): Promise<void> {
   if (p.externalPublicKey) return stepConfirmPayerDeposit(p);
   const wallet = p.payer.wallet!;
   const { asset, assetAmount, xlmFee } = legs(p);
-  // A Soroban deposit is confirmed by its hash like any payment. Only an escrow
-  // deposit whose hash was lost has none; the contract holding the job proves it.
-  const ok = p.stellarTxHash
-    ? await withRetry(() => walletService.confirmTx(p.stellarTxHash!), { label: "confirmTx" })
-    : (await escrowFor(asset).getJob(escrowJob(p))) !== null;
+  const ok = p.escrowJobId
+    ? await custodialDepositLanded(p, wallet.stellarPublicKey)
+    : await withRetry(() => walletService.confirmTx(p.stellarTxHash!), { label: "confirmTx" });
+  if (ok === null) {
+    // Not knowing never fails a payment.
+    await queues.enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
+    return;
+  }
   // A contract call pays a Soroban resource fee that `networkFeeXlm` (the classic
   // base fee) does not cover. Read what the deposit really charged, so the
   // payer's balance matches the chain. Skipped on a rerun that already debited.
@@ -697,6 +709,39 @@ async function stepConfirmStellar(p: PaymentWithRels): Promise<void> {
       debitedEscrowFeeXlm: escrowFee?.toFixed(7),
     });
   });
+}
+
+/**
+ * Whether the escrow took a deposit HeyPay sent. Horizon confirms it by its hash,
+ * but it can be down or behind the network after the crypto has moved, and a
+ * deposit whose hash was lost has none, so the contract has the last word. Null
+ * while that is not known: the contract cannot be read, or the deposit was signed
+ * so recently that the network could still take it.
+ */
+async function custodialDepositLanded(p: PaymentWithRels, from: string): Promise<boolean | null> {
+  try {
+    if (
+      p.stellarTxHash &&
+      (await withRetry(() => walletService.confirmTx(p.stellarTxHash!), { label: "confirmTx" }))
+    ) {
+      return true;
+    }
+  } catch (err) {
+    captureDepositError(p, err, "confirm_tx");
+  }
+  try {
+    const job = await escrowFor(p.asset).getJob(escrowJob(p));
+    if (job) return job.from === from;
+  } catch (err) {
+    captureDepositError(p, err, "custodial_deposit");
+    return null;
+  }
+  // The payment moved to STELLAR_SUBMITTED after the deposit was signed.
+  return Date.now() < p.updatedAt.getTime() + TX_TIMEOUT_SECONDS * 1000 ? null : false;
+}
+
+function captureDepositError(p: PaymentWithRels, err: unknown, step: string): void {
+  captureException(err, { source: "settle", paymentId: p.id, reference: p.reference, step });
 }
 
 // STELLAR_SUBMITTED → STELLAR_CONFIRMED | FAILED for a deposit the payer signed
