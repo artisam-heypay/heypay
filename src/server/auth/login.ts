@@ -15,8 +15,14 @@ import { pilotLetsIn } from "./pilot";
 import { rateLimit } from "./rate-limit";
 import { createSession } from "./sessions";
 
-const MAX_FAILS = 5;
 const LOCK_SEC = 900; // 15 min backoff
+/** Wrong passwords for one account before it is locked for the address they came from. */
+const MAX_FAILS = 5;
+/**
+ * And before it is locked for everyone. Far higher, since anyone who knows a
+ * username can cause it: it only has to stop guesses spread over many addresses.
+ */
+const MAX_FAILS_ANYWHERE = 100;
 
 /** Every password attempt counts here, before anything else about it is looked at. */
 export function limitLoginAttempts(ip: string): Promise<void> {
@@ -35,8 +41,11 @@ export async function signInWithPassword(
   // Counted per account, which has both a username and an email to sign in with.
   const account = user?.id ?? username;
 
-  const lockKey = `lockout:${account}`;
-  if (await redis.get(lockKey)) {
+  const counters = [
+    { key: `${account}:${ip}`, max: MAX_FAILS },
+    { key: account, max: MAX_FAILS_ANYWHERE },
+  ];
+  if ((await Promise.all(counters.map((c) => redis.get(`lockout:${c.key}`)))).some(Boolean)) {
     throw tooManyRequests("Account temporarily locked. Try again later.");
   }
 
@@ -47,22 +56,24 @@ export async function signInWithPassword(
   if (!user?.passwordHash) await verifyPassword(DUMMY_PASSWORD_HASH, password);
 
   if (!ok) {
-    const failKey = `fails:${account}`;
-    const fails = await redis.incr(failKey);
-    await redis.expire(failKey, LOCK_SEC);
-    if (fails >= MAX_FAILS) {
-      await redis.set(lockKey, "1", "EX", LOCK_SEC);
+    let locked = false;
+    for (const { key, max } of counters) {
+      const fails = await redis.incr(`fails:${key}`);
+      await redis.expire(`fails:${key}`, LOCK_SEC);
+      if (fails < max) continue;
+      await redis.set(`lockout:${key}`, "1", "EX", LOCK_SEC);
+      locked = true;
     }
     await audit({ actorId: user?.id ?? null, action: "auth.login.failed", target: username, ip });
     if (user)
       captureUserEvent("user_login_failed", user, {
         active: user.isActive,
-        locked: fails >= MAX_FAILS,
+        locked,
       });
     throw unauthorized("Invalid email, username or password");
   }
 
-  await redis.del(`fails:${account}`);
+  for (const { key } of counters) await redis.del(`fails:${key}`);
   // Only once the password is right, so this never tells a stranger who has an account.
   if (!(await pilotLetsIn(user))) throw forbidden(PILOT_NOT_INVITED);
   await createSession(user.id, meta);

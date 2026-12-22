@@ -14,6 +14,7 @@ import { hashPassword } from "@/server/auth/password";
 import { SESSION_COOKIE } from "@/server/auth/sessions";
 import { loginAction } from "@/app/(auth)/actions";
 import { POST } from "@/app/api/auth/login/route";
+import { signInWithPassword } from "@/server/auth/login";
 
 const fake = redis as unknown as { _reset: () => void };
 
@@ -85,6 +86,28 @@ describe("POST /api/auth/login", () => {
     }
     const sixth = await POST(mk({ username: "alice", password: "supersecret1" }), ctx);
     expect(sixth.status).toBe(429); // locked even though the password is now correct
+  });
+
+  it("locks out the address guessing, not the owner of the account", async () => {
+    const from = (ip: string, password: string) =>
+      signInWithPassword({ username: "alice", password }, { ip }).then(
+        () => "in",
+        (e: { status: number }) => e.status,
+      );
+    for (let i = 0; i < 5; i++) expect(await from("203.0.113.9", "wrongpw")).toBe(401);
+    expect(await from("203.0.113.9", "supersecret1")).toBe(429);
+    expect(await from("198.51.100.7", "supersecret1")).toBe("in");
+  });
+
+  it("still locks an account that is guessed at from many addresses", async () => {
+    const alice = await db.user.findUniqueOrThrow({ where: { username: "alice" } });
+    await redis.set(`fails:${alice.id}`, "99");
+    const from = (ip: string, password: string) =>
+      signInWithPassword({ username: "alice", password }, { ip }).catch(
+        (e: { status: number }) => e.status,
+      );
+    expect(await from("203.0.113.100", "wrongpw")).toBe(401);
+    expect(await from("198.51.100.7", "supersecret1")).toBe(429);
   });
 
   it("limits how many accounts one address can try through the sign-in form", async () => {
