@@ -110,10 +110,19 @@ describe("POST /api/payments/[id]/prepare", () => {
     await resetDb();
   });
   afterEach(() => {
+    vi.unstubAllEnvs();
     delete process.env.NONCUSTODIAL_ENABLED;
     delete process.env.ESCROW_ENABLED;
     delete process.env.ESCROW_CONTRACT_ID;
     delete process.env.SOROBAN_RPC_URL;
+  });
+
+  it("asks for no signature on a payment over the pilot's limits", async () => {
+    const { payment } = await makeQuoted();
+    vi.stubEnv("PILOT_MAX_PAYMENT_PHP", "99.99");
+    const res = await post(payment.id);
+    expect(res.status).toBe(400);
+    expect(await refusal(res)).toMatch(/one payment can be up to ₱99\.99/);
   });
 
   it("says what the deposit for this payment must be, and builds nothing itself", async () => {

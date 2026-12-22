@@ -4,11 +4,13 @@ import { getFaucetStatus } from "@/server/payer/faucet";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
 import { Scanner } from "@/components/payer/Scanner";
 import { TestShopQrCard } from "@/components/payer/TestShopQrCard";
+import { pilotLimitsNote } from "@/server/payments/pilot-limits";
 import { isMainnet } from "@/server/stellar/horizon";
 
 export default async function PayerScanPage() {
   const user = await requireRole(Role.PAYER);
   // The test shop only exists for testers; never offer it against real money.
+  const pilotNote = pilotLimitsNote();
   const showTestShop = !isMainnet();
   // A payer short of XLM is offered the free test XLM here, as on the Dashboard.
   // It funds the HeyPay wallet, so not while their own wallet pays.
@@ -34,6 +36,9 @@ export default async function PayerScanPage() {
             Point your camera at a QRPH code or upload a photo of it. We&apos;ll resolve the
             merchant and lock an exchange rate before you confirm.
           </p>
+          {pilotNote && (
+            <p className="mt-stack-sm text-body-sm text-on-surface-variant">{pilotNote}</p>
+          )}
         </div>
         <Scanner faucetXlm={faucetXlm} />
       </div>

@@ -5,6 +5,7 @@ import { db } from "@/server/db";
 import { dec } from "@/lib/money";
 import { enabledAssets } from "@/lib/assets";
 import { getWalletSummary } from "@/server/payer/data";
+import { pilotLimitsNote } from "@/server/payments/pilot-limits";
 import { getAssetRate } from "@/server/payments/rate";
 import { rail } from "@/server/rails";
 import { isAssetConfigured } from "@/server/stellar/assets";
@@ -65,6 +66,7 @@ export default async function ConfirmPaymentPage({
 
   const name = payeeName(payment);
   const city = payeeCity(payment);
+  const pilotNote = pilotLimitsNote();
 
   return (
     <div className="mx-auto flex max-w-lg flex-col gap-stack-lg">
@@ -74,6 +76,9 @@ export default async function ConfirmPaymentPage({
         </h1>
         <p className="mt-stack-sm font-display text-headline-md">{name}</p>
         {city && <p className="text-body-sm text-on-surface-variant">{city}</p>}
+        {pilotNote && (
+          <p className="mt-stack-sm text-body-sm text-on-surface-variant">{pilotNote}</p>
+        )}
         {!payment.merchant && <UnverifiedPayeeNotice />}
       </div>
 

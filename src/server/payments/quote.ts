@@ -16,6 +16,7 @@ import { assertAssetEnabled, enabledAssets, isIssuedAsset, type PaymentAsset } f
 import { getAssetBalance } from "@/server/wallet/balances";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
 import { assertOwnWalletFunds, ownWalletRouteRefused } from "./own-wallet";
+import { assertWithinPilotLimits } from "./pilot-limits";
 import { newPaymentReference } from "./reference";
 import { paymentRefused } from "./refusal";
 import { resolveSettlementRoute, type RouteRefusal } from "./settlement-route";
@@ -77,6 +78,7 @@ async function heldAmount(
  * no price is locked, and the quote for the asset chosen checks everything again.
  */
 export async function payableAssets(payerId: string, amountPhp: Decimal): Promise<PayOption[]> {
+  await assertWithinPilotLimits(db, { payerId, amountPhp });
   const paying = await payingWallet(payerId);
   const { wallet, own } = paying;
   const options: PayOption[] = [];
@@ -149,6 +151,7 @@ export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteR
   }
   const asset: PaymentAsset = input.asset ?? "XLM";
   assertAssetEnabled(asset); // gated behind PAYMENT_ASSETS
+  await assertWithinPilotLimits(db, input);
 
   const payee = await resolvePayee(input);
 

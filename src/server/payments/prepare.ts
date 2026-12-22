@@ -17,6 +17,7 @@ import { getNetworkPassphrase } from "@/server/stellar/horizon";
 import { walletService } from "@/server/stellar/wallet";
 import { ownWalletAccount } from "@/server/wallet/external";
 import { ownWalletCannotHold } from "./own-wallet";
+import { assertWithinPilotLimits } from "./pilot-limits";
 
 // Long enough to read and approve the payment in the wallet, and no longer: a
 // deposit left valid is one the payer could still send much later.
@@ -53,6 +54,11 @@ export async function prepareEscrowDeposit(input: {
   }
   const quoteExpiresAt = payment.quoteExpiresAt?.getTime() ?? 0;
   if (quoteExpiresAt < Date.now()) throw conflict("quote expired; please re-quote");
+  // Before the payer is asked to sign: a signed deposit is one they could send themselves.
+  await assertWithinPilotLimits(db, {
+    payerId: payment.payerId,
+    amountPhp: dec(payment.amountPhp.toString()),
+  });
 
   const asset = payment.asset;
   const contractId = escrowContractId(asset);

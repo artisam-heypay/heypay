@@ -28,6 +28,7 @@ import {
   type SendOutcome,
 } from "@/server/stellar/escrow";
 import { ownWalletAccount } from "@/server/wallet/external";
+import { claimWithinPilotLimits } from "./pilot-limits";
 import { DEPOSIT_VALID_SECONDS, heypayWalletPays } from "./prepare";
 import {
   CLOCK_SLACK_SECONDS,
@@ -182,6 +183,10 @@ export async function acceptSignedDeposit(input: {
   // payment, and only while it is still a quote nobody has confirmed.
   const jobIdHex = jobId.toString("hex");
   const authorized = await db.$transaction(async (client) => {
+    await claimWithinPilotLimits(client, {
+      payerId: payment.payerId,
+      amountPhp: dec(payment.amountPhp.toString()),
+    });
     const claimed = await client.payment.updateMany({
       where: { id: payment.id, status: "QUOTED", stellarTxHash: null },
       data: { stellarTxHash: txHash, escrowJobId: jobIdHex, externalPublicKey: from },

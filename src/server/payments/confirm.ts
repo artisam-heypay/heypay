@@ -11,6 +11,7 @@ import { escrowAppliesTo, escrowFeeEstimateXlm } from "@/server/stellar/escrow-c
 import { walletService } from "@/server/stellar/wallet";
 import { ownWalletAccount } from "@/server/wallet/external";
 import { withIdempotencyKey } from "./idempotency";
+import { claimWithinPilotLimits } from "./pilot-limits";
 import { paymentRefused } from "./refusal";
 import { applyTransition } from "./state-machine";
 import { enqueueSettle } from "@/server/queue/queues";
@@ -63,6 +64,10 @@ export async function confirmPayment(input: ConfirmPaymentInput): Promise<Confir
       : dec("0");
 
     const updated = await db.$transaction(async (tx) => {
+      await claimWithinPilotLimits(tx, {
+        payerId: payment.payerId,
+        amountPhp: dec(payment.amountPhp.toString()),
+      });
       const balance = await getAssetBalance(tx, wallet.id, asset);
       const needed = isIssuedAsset(asset) ? assetHold : assetHold.plus(escrowFee);
       // Refused inside the transaction, before anything is held: a throw here

@@ -190,6 +190,7 @@ describe("POST /api/payments/[id]/signed", () => {
     await resetDb();
   });
   afterEach(() => {
+    vi.unstubAllEnvs();
     delete process.env.NONCUSTODIAL_ENABLED;
     delete process.env.ESCROW_ENABLED;
     delete process.env.ESCROW_CONTRACT_ID;
@@ -216,6 +217,17 @@ describe("POST /api/payments/[id]/signed", () => {
     expect(sendSigned).toHaveBeenCalledTimes(1);
     expect((sendSigned.mock.calls[0]![0] as Transaction).toXDR()).toBe(deposit.xdr);
     expect(enqueueSettle).toHaveBeenCalledWith(payment.id);
+  });
+
+  it("refuses a deposit over the pilot's limits, and sends nothing", async () => {
+    const { own, payment } = await makeQuoted();
+    vi.stubEnv("PILOT_MAX_USER_DAILY_PHP", "99.99");
+
+    const res = await post(payment.id, { xdr: signedDeposit(payment, own).xdr });
+
+    expect(res.status).toBe(409);
+    expect(await reason(res)).toBe("pilot_daily_limit");
+    await expectUntouched(payment.id);
   });
 
   it("holds nothing in the payer's HeyPay wallet for it", async () => {
