@@ -92,6 +92,7 @@ async function finish(
   const result = await resolveGoogleAccount(profile, flow.role);
   if (result.kind === "no_account") return seeOther("/signup?error=google_no_account");
   if (result.kind === "inactive") return seeOther("/login?error=account_inactive");
+  if (result.kind === "not_invited") return seeOther(`${back}?error=not_invited`);
 
   const { user, created } = result;
   await createSession(user.id, { ip, userAgent: req.headers.get("user-agent") ?? undefined });

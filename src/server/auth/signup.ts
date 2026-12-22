@@ -21,6 +21,7 @@ import { expireFirstPartyCookie, firstPartyCookieFlags } from "@/server/wallet/l
 import { createVerifiedAccount, type SignupRole } from "./accounts";
 import { audit } from "./audit";
 import { hashPassword } from "./password";
+import { assertPilotAdmits } from "./pilot";
 import { rateLimit } from "./rate-limit";
 import { createSession } from "./sessions";
 
@@ -125,6 +126,7 @@ export async function pendingSignupEmail(): Promise<string | null> {
 export async function startSignup(input: SignupInput, meta: RequestMeta): Promise<void> {
   const signupLimit = Number(process.env.SIGNUP_RATE_LIMIT ?? "5");
   await rateLimit(`signup:ip:${meta.ip}`, { limit: signupLimit, windowSec: 3600 });
+  assertPilotAdmits({ email: input.email });
 
   const taken = await db.user.findUnique({ where: { email: input.email }, select: { id: true } });
   if (taken) throw conflict(EMAIL_TAKEN);
@@ -219,6 +221,8 @@ export async function verifySignup(code: string, meta: RequestMeta): Promise<Use
 
   const pending = await currentPending();
   if (!pending) throw badRequest(SIGNUP_EXPIRED);
+  // Asked again: the list may have changed while the code was on its way.
+  assertPilotAdmits({ email: pending.email });
   if (pending.expiresAt.getTime() < Date.now()) {
     throw badRequest("That code has expired. Ask for a new one.");
   }

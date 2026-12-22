@@ -16,6 +16,7 @@ import { db } from "@/server/db";
 import type { User } from "@/generated/prisma/client";
 import { requestWalletActivation } from "@/server/wallet/activation";
 import { createVerifiedAccount, normalizeEmail, type SignupRole } from "./accounts";
+import { pilotAdmits } from "./pilot";
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -160,7 +161,9 @@ export type GoogleSignIn =
   | { kind: "signed_in"; user: User; created: boolean }
   /** No HeyPay account yet and no role to create one with: send them to sign-up. */
   | { kind: "no_account" }
-  | { kind: "inactive" };
+  | { kind: "inactive" }
+  /** The mainnet pilot does not have this person on its list. */
+  | { kind: "not_invited" };
 
 /**
  * Finds or creates the HeyPay account for a Google account whose email Google
@@ -173,6 +176,7 @@ export async function resolveGoogleAccount(
 ): Promise<GoogleSignIn> {
   const linked = await db.user.findUnique({ where: { googleSub: profile.sub } });
   if (linked) {
+    if (!pilotAdmits(linked)) return { kind: "not_invited" };
     return linked.isActive
       ? { kind: "signed_in", user: linked, created: false }
       : { kind: "inactive" };
@@ -180,6 +184,7 @@ export async function resolveGoogleAccount(
 
   const byEmail = await db.user.findUnique({ where: { email: profile.email } });
   if (byEmail) {
+    if (!pilotAdmits(byEmail)) return { kind: "not_invited" };
     if (!byEmail.isActive) return { kind: "inactive" };
     // Same person on both sides: HeyPay confirmed this address with a code
     // before the account existed, and Google vouches for it now. From here on
@@ -191,6 +196,7 @@ export async function resolveGoogleAccount(
     return { kind: "signed_in", user, created: false };
   }
 
+  if (!pilotAdmits({ email: profile.email })) return { kind: "not_invited" };
   if (!role) return { kind: "no_account" };
   const user = await db.$transaction((tx) =>
     createVerifiedAccount(tx, { email: profile.email, role, googleSub: profile.sub }),

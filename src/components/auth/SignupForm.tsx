@@ -2,6 +2,7 @@
 import { useActionState, useState } from "react";
 import { signupAction, type AuthState } from "@/app/(auth)/actions";
 import { FloatingInput } from "@/components/auth/FloatingInput";
+import { PilotNotice } from "@/components/auth/PilotNotice";
 import { GoogleButton, OrDivider } from "@/components/auth/GoogleButton";
 
 type Role = "PAYER" | "MERCHANT";
@@ -12,13 +13,15 @@ const ROLES: { value: Role; label: string }[] = [
 
 type Props = {
   googleEnabled: boolean;
+  /** True while only invited people can use HeyPay. */
+  inviteOnly?: boolean;
   /** False when no sign-up code could be emailed; the email fields are then left out. */
   emailEnabled: boolean;
   /** Why a Google sign-in sent the person back here, if it did. */
   notice: string | null;
 };
 
-export function SignupForm({ googleEnabled, emailEnabled, notice }: Props) {
+export function SignupForm({ googleEnabled, inviteOnly, emailEnabled, notice }: Props) {
   const [state, formAction, pending] = useActionState<AuthState, FormData>(signupAction, {});
   // Held in state because the Google link needs it too, and so the choice
   // survives the form reset that follows a refused sign-up.
@@ -27,6 +30,7 @@ export function SignupForm({ googleEnabled, emailEnabled, notice }: Props) {
   return (
     <main className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center gap-stack-lg p-margin-mobile">
       <h1 className="text-headline-lg font-display text-primary">Create your HeyPay account</h1>
+      {inviteOnly ? <PilotNotice /> : null}
       <form action={formAction} className="flex flex-col gap-gutter">
         <fieldset className="grid grid-cols-2 gap-stack-sm">
           <legend className="mb-stack-sm text-label-md uppercase text-on-surface-variant">

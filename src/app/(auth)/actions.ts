@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { AppError } from "@/lib/errors";
 import { verifyPassword, DUMMY_PASSWORD_HASH } from "@/server/auth/password";
 import { findUserByLogin } from "@/server/auth/accounts";
+import { pilotAdmits } from "@/server/auth/pilot";
 import { createSession, destroySession, getSessionUser } from "@/server/auth/sessions";
 import { rateLimit } from "@/server/auth/rate-limit";
 import { audit } from "@/server/auth/audit";
@@ -16,6 +17,7 @@ import {
   verifySignup,
 } from "@/server/auth/signup";
 import { captureUserEvent } from "@/server/observability/analytics";
+import { PILOT_NOT_INVITED } from "@/lib/auth-notices";
 import { dashboardPath } from "@/lib/auth-redirect";
 
 export type AuthState = { error?: string; notice?: string };
@@ -73,6 +75,8 @@ export async function loginAction(_prev: AuthState, formData: FormData): Promise
     return { error: "Invalid email, username or password." };
   }
 
+  // Only once the password is right, so this never tells a stranger who has an account.
+  if (!pilotAdmits(user)) return { error: PILOT_NOT_INVITED };
   await createSession(user.id, { ip, userAgent });
   await audit({ actorId: user.id, action: "auth.login", target: user.id, ip });
   captureUserEvent("user_logged_in", user);

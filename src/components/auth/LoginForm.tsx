@@ -2,20 +2,24 @@
 import { useActionState } from "react";
 import { loginAction, type AuthState } from "@/app/(auth)/actions";
 import { FloatingInput } from "@/components/auth/FloatingInput";
+import { PilotNotice } from "@/components/auth/PilotNotice";
 import { GoogleButton, OrDivider } from "@/components/auth/GoogleButton";
 
 type Props = {
   googleEnabled: boolean;
+  /** True while only invited people can use HeyPay. */
+  inviteOnly?: boolean;
   /** Why a Google sign-in sent the person back here, if it did. */
   notice: string | null;
 };
 
-export function LoginForm({ googleEnabled, notice }: Props) {
+export function LoginForm({ googleEnabled, inviteOnly, notice }: Props) {
   const [state, formAction, pending] = useActionState<AuthState, FormData>(loginAction, {});
   const error = state.error ?? notice;
   return (
     <main className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center gap-stack-lg p-margin-mobile">
       <h1 className="text-headline-lg font-display text-primary">HeyPay</h1>
+      {inviteOnly ? <PilotNotice /> : null}
       {googleEnabled ? (
         <>
           <GoogleButton />
