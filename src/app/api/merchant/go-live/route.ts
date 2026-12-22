@@ -3,9 +3,10 @@ import { assertSameOrigin } from "@/server/auth/csrf";
 import { requireRole } from "@/server/auth/sessions";
 import { audit } from "@/server/auth/audit";
 import { captureUserEvent } from "@/server/observability/analytics";
-import { badRequest } from "@/lib/errors";
+import { badRequest, forbidden } from "@/lib/errors";
 import { prisma } from "@/server/db";
 import { decodeQrph } from "@/server/qrph/decode";
+import { merchantReviewGate } from "@/server/merchant/review";
 import {
   serializeMerchant,
   merchantSetupState,
@@ -16,6 +17,9 @@ export const POST = route(async (req) => {
   assertSameOrigin(req);
   const user = await requireRole("MERCHANT");
   const existing = await getMerchantForUser(user.id);
+
+  // Only an admin takes a suspension back.
+  if (existing.status === "SUSPENDED") throw forbidden("This merchant account is suspended");
 
   const setup = merchantSetupState(existing);
   if (!setup.hasBusiness) throw badRequest("Business name is required");
@@ -33,10 +37,9 @@ export const POST = route(async (req) => {
   }
   if (!crcValid) throw badRequest("Stored QRPH failed CRC validation — please re-link it");
 
-  const reviewGate = Boolean(process.env.MERCHANT_REVIEW_GATE);
   const merchant = await prisma.merchant.update({
-    where: { id: existing.id },
-    data: { status: reviewGate ? "PENDING_REVIEW" : "ACTIVE" },
+    where: { id: existing.id, status: { not: "SUSPENDED" } },
+    data: { status: merchantReviewGate() ? "PENDING_REVIEW" : "ACTIVE" },
   });
   await audit({
     actorId: user.id,

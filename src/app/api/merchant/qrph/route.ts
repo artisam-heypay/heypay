@@ -8,6 +8,7 @@ import { prisma } from "@/server/db";
 import { decodeQrph } from "@/server/qrph/decode";
 import { verifyUploadedObject } from "@/server/storage/s3";
 import { qrphSchema } from "@/lib/schemas/merchant";
+import { reviewAgain } from "@/server/merchant/review";
 import { serializeMerchant, getMerchantForUser } from "@/server/merchant/service";
 
 export const POST = route(async (req) => {
@@ -48,6 +49,7 @@ export const POST = route(async (req) => {
       qrphCountry: decoded.country ?? "PH",
       qrphCurrency: decoded.currency ?? "608",
       ...(imageKey ? { qrphImageKey: imageKey } : {}),
+      ...(raw !== existing.qrphRaw ? reviewAgain(existing.status) : {}),
     },
   });
   await audit({ actorId: user.id, action: "merchant.qrph.set", target: merchant.id });

@@ -58,7 +58,7 @@ Everything below is implemented and running:
 - Settlement account setup against the Xendit-supported list — banks (BPI, BDO, UnionBank, Metrobank, Landbank, PNB, Security Bank, CTBC, RCBC) and e-wallets (GCash, Maya) — with the account number envelope-encrypted at rest and only a masked last-4 exposed (`src/server/merchant/banks.ts`, `src/server/rails/xendit-channels.ts`, `src/app/api/merchant/settlement`).
 - **Payout receipt email**: collected during settlement setup and required to go live; Xendit sends its payout receipt there on every successful payout (`src/lib/schemas/merchant.ts`, `src/server/merchant/service.ts`).
 - QRPH upload/link with CRC validation and cross-merchant uniqueness enforcement — both on the exact code and on the QR's embedded merchant id (`src/app/api/merchant/qrph`).
-- Go-live completeness gate (`ACTIVE` or `PENDING_REVIEW` behind a `MERCHANT_REVIEW_GATE` flag) (`src/app/api/merchant/go-live`).
+- Go-live completeness gate (`ACTIVE` or `PENDING_REVIEW` behind `MERCHANT_REVIEW_GATE`, on by default for mainnet) (`src/app/api/merchant/go-live`).
 - Dashboard with 1D / 1W / 1M / All range presets: total settled PHP for the range with change against the previous period, pending payouts (PHP still on its way to the merchant), a settled-payouts line chart (Philippine time, with a table view), and a business transactions table whose rows open the payment on stellar.expert (`src/app/(merchant)/merchant/dashboard`, `src/components/merchant/{EarningsCards,EarningsChart,RangeFilter}.tsx`).
 - Business QR page (SVG + shareable payment link), a filterable/paginated transactions page, and a settings page (business/logo/bank/payout email/QRPH/password edit) (`src/app/(merchant)/merchant/{qr,transactions,settings}`).
 
