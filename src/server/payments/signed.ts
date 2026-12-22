@@ -27,6 +27,7 @@ import {
   toStroops,
   type SendOutcome,
 } from "@/server/stellar/escrow";
+import { assertTakesPayments } from "@/server/merchant/review";
 import { ownWalletAccount } from "@/server/wallet/external";
 import { claimWithinPilotLimits } from "./pilot-limits";
 import { DEPOSIT_VALID_SECONDS, heypayWalletPays } from "./prepare";
@@ -137,7 +138,10 @@ export async function acceptSignedDeposit(input: {
 }): Promise<SignedDepositResult> {
   const payment = await db.payment.findUnique({
     where: { id: input.paymentId },
-    include: { payer: { select: { walletMode: true, externalPublicKey: true } } },
+    include: {
+      merchant: { select: { status: true } },
+      payer: { select: { walletMode: true, externalPublicKey: true } },
+    },
   });
   if (!payment) throw notFound("payment not found");
   if (payment.payerId !== input.payerId) throw forbidden("not your payment");
@@ -157,6 +161,7 @@ export async function acceptSignedDeposit(input: {
   }
   const quoteExpiresAt = payment.quoteExpiresAt?.getTime() ?? 0;
   if (quoteExpiresAt < Date.now()) throw conflict("quote expired; please re-quote");
+  assertTakesPayments(payment.merchant);
 
   const asset = payment.asset;
   const contractId = escrowContractId(asset);

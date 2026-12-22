@@ -4,7 +4,8 @@
 // tell by itself that a printed QR code belongs to the merchant who links it, so
 // without a review anyone could link another shop's code to their own bank account.
 import "server-only";
-import { MerchantStatus } from "@/generated/prisma/client";
+import { MerchantStatus, Prisma } from "@/generated/prisma/client";
+import { conflict } from "@/lib/errors";
 import { isMainnet } from "@/server/stellar/horizon";
 
 /** Unset, it is on for Stellar mainnet and off elsewhere. "false" or "0" turns it off. */
@@ -21,4 +22,25 @@ export function reviewAgain(current: MerchantStatus): { status?: MerchantStatus 
   return merchantReviewGate() && current === MerchantStatus.ACTIVE
     ? { status: MerchantStatus.PENDING_REVIEW }
     : {};
+}
+
+/** Refuses a payment to a merchant who was suspended, or sent to review, since it was quoted. */
+export function assertTakesPayments(merchant: { status: MerchantStatus } | null): void {
+  if (merchant && merchant.status !== MerchantStatus.ACTIVE) {
+    throw conflict("This merchant cannot take payments right now. Nothing was sent.");
+  }
+}
+
+/**
+ * Runs an update made for the merchant as it was read (`where: { id, updatedAt }`),
+ * and refuses it when somebody changed the merchant since: an approval must not land
+ * on a QR code or account the admin never saw, nor an edit undo a suspension.
+ */
+export async function unlessChanged<T>(update: Promise<T>): Promise<T> {
+  return update.catch((err: unknown) => {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2025") {
+      throw conflict("This merchant was just changed. Reload the page and check it again.");
+    }
+    throw err;
+  });
 }

@@ -15,6 +15,7 @@ import { escrowAppliesTo, escrowContractId } from "@/server/stellar/escrow-confi
 import { escrowHoldsAsset, escrowJobId, toStroops } from "@/server/stellar/escrow";
 import { getNetworkPassphrase } from "@/server/stellar/horizon";
 import { walletService } from "@/server/stellar/wallet";
+import { assertTakesPayments } from "@/server/merchant/review";
 import { ownWalletAccount } from "@/server/wallet/external";
 import { ownWalletCannotHold } from "./own-wallet";
 import { assertWithinPilotLimits } from "./pilot-limits";
@@ -40,7 +41,10 @@ export async function prepareEscrowDeposit(input: {
 }): Promise<EscrowDepositInstructions> {
   const payment = await db.payment.findUnique({
     where: { id: input.paymentId },
-    include: { payer: { select: { walletMode: true, externalPublicKey: true } } },
+    include: {
+      merchant: { select: { status: true } },
+      payer: { select: { walletMode: true, externalPublicKey: true } },
+    },
   });
   if (!payment) throw notFound("payment not found");
   if (payment.payerId !== input.payerId) throw forbidden("not your payment");
@@ -54,6 +58,7 @@ export async function prepareEscrowDeposit(input: {
   }
   const quoteExpiresAt = payment.quoteExpiresAt?.getTime() ?? 0;
   if (quoteExpiresAt < Date.now()) throw conflict("quote expired; please re-quote");
+  assertTakesPayments(payment.merchant);
   // Before the payer is asked to sign: a signed deposit is one they could send themselves.
   await assertWithinPilotLimits(db, {
     payerId: payment.payerId,

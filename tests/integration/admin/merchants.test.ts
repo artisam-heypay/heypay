@@ -41,6 +41,23 @@ describe("admin merchants", () => {
     expect((log?.metadata as { status: string }).status).toBe("ACTIVE");
   });
 
+  it("does not approve what the merchant changed after the admin loaded the page", async () => {
+    await asAdmin();
+    const m = await seedMerchant({ status: "PENDING_REVIEW" });
+    await prisma.merchant.update({
+      where: { id: m.id },
+      data: { qrphRaw: "NOT SEEN", updatedAt: new Date(m.updatedAt.getTime() + 1000) },
+    });
+    const approve = async (seenAt: Date) =>
+      PATCH(makeRequest("PATCH", `/api/admin/merchants/${m.id}`, { status: "ACTIVE", seenAt }), {
+        params: Promise.resolve({ id: m.id }),
+      });
+    expect((await approve(m.updatedAt)).status).toBe(409);
+    const now = await prisma.merchant.findUniqueOrThrow({ where: { id: m.id } });
+    expect(now.status).toBe("PENDING_REVIEW");
+    expect((await approve(now.updatedAt)).status).toBe(200);
+  });
+
   it("rejects an invalid status value", async () => {
     await asAdmin();
     const m = await seedMerchant({ status: "PENDING_REVIEW" });

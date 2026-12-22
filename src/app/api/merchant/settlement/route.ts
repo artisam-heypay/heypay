@@ -8,7 +8,7 @@ import { prisma } from "@/server/db";
 import { decryptSecret, encryptSecret } from "@/server/crypto/envelope";
 import { settlementSchema } from "@/lib/schemas/merchant";
 import { getBankName } from "@/server/merchant/banks";
-import { reviewAgain } from "@/server/merchant/review";
+import { reviewAgain, unlessChanged } from "@/server/merchant/review";
 import { serializeMerchant, getMerchantForUser } from "@/server/merchant/service";
 
 export const POST = route(async (req) => {
@@ -29,18 +29,20 @@ export const POST = route(async (req) => {
     existing.accountNumber !== "" &&
     decryptSecret(existing.accountNumber) === accountNumber;
 
-  const merchant = await prisma.merchant.update({
-    where: { id: existing.id },
-    data: {
-      settlementBankCode: bankCode,
-      settlementBankName: bankName,
-      accountName,
-      accountNumber: encryptSecret(accountNumber),
-      accountNumberLast4: accountNumber.slice(-4),
-      payoutEmail,
-      ...(sameAccount ? {} : reviewAgain(existing.status)),
-    },
-  });
+  const merchant = await unlessChanged(
+    prisma.merchant.update({
+      where: { id: existing.id, updatedAt: existing.updatedAt },
+      data: {
+        settlementBankCode: bankCode,
+        settlementBankName: bankName,
+        accountName,
+        accountNumber: encryptSecret(accountNumber),
+        accountNumberLast4: accountNumber.slice(-4),
+        payoutEmail,
+        ...(sameAccount ? {} : reviewAgain(existing.status)),
+      },
+    }),
+  );
   await audit({ actorId: user.id, action: "merchant.settlement.set", target: merchant.id });
   // Bank code only: never the account name, number or payout email.
   captureUserEvent("merchant_settlement_saved", user, {

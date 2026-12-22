@@ -312,6 +312,16 @@ describe("confirmPayment", () => {
     expect(res.status).toBe("AUTHORIZED");
   });
 
+  it("refuses a merchant suspended since the quote, and holds nothing", async () => {
+    const { user, wallet, payment } = await makeQuoted();
+    await db.merchant.update({ where: { id: payment.merchantId! }, data: { status: "SUSPENDED" } });
+    await expect(
+      confirmPayment({ paymentId: payment.id, payerId: user.id, idemKey: randomUUID() }),
+    ).rejects.toMatchObject({ status: 409 });
+    const w = await db.custodialWallet.findUniqueOrThrow({ where: { id: wallet.id } });
+    expect(w.reservedXlm.toFixed(7)).toBe("0.0000000");
+  });
+
   it("does not spend the XLM the network keeps locked in the account", async () => {
     lockedXlm.mockResolvedValue(dec("1.5"));
     const { user, payment } = await makeQuoted({ cachedXlm: "9" }); // needs 8.3333434

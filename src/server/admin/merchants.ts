@@ -3,6 +3,7 @@ import { prisma } from "@/server/db";
 import { MerchantStatus } from "@/generated/prisma/client";
 import { audit } from "@/server/auth/audit";
 import { notFound } from "@/lib/errors";
+import { unlessChanged } from "@/server/merchant/review";
 import { encodeCursor, decodeCursor, type Page } from "./pagination";
 
 export type AdminMerchantRow = {
@@ -12,7 +13,12 @@ export type AdminMerchantRow = {
   username: string;
   accountNumberLast4: string;
   settlementBankName: string;
+  accountName: string;
+  /** Who the linked QR Ph code says it pays. */
+  qrphMerchantName: string | null;
+  qrphMerchantCity: string | null;
   createdAt: Date;
+  updatedAt: Date;
 };
 
 function toRow(m: {
@@ -21,7 +27,11 @@ function toRow(m: {
   status: MerchantStatus;
   accountNumberLast4: string;
   settlementBankName: string;
+  accountName: string;
+  qrphMerchantName: string | null;
+  qrphMerchantCity: string | null;
   createdAt: Date;
+  updatedAt: Date;
   user: { username: string };
 }): AdminMerchantRow {
   return {
@@ -31,7 +41,11 @@ function toRow(m: {
     username: m.user.username,
     accountNumberLast4: m.accountNumberLast4,
     settlementBankName: m.settlementBankName,
+    accountName: m.accountName,
+    qrphMerchantName: m.qrphMerchantName,
+    qrphMerchantCity: m.qrphMerchantCity,
     createdAt: m.createdAt,
+    updatedAt: m.updatedAt,
   };
 }
 
@@ -67,6 +81,8 @@ export async function setMerchantStatus(input: {
   id: string;
   status: MerchantStatus;
   actorId: string;
+  /** `updatedAt` of the merchant the admin was looking at, so an approval covers only that. */
+  seenAt?: Date;
   ip?: string;
 }): Promise<AdminMerchantRow> {
   const existing = await prisma.merchant.findUnique({
@@ -74,11 +90,13 @@ export async function setMerchantStatus(input: {
     select: { id: true },
   });
   if (!existing) throw notFound("Merchant not found");
-  const merchant = await prisma.merchant.update({
-    where: { id: input.id },
-    data: { status: input.status },
-    include: INCLUDE,
-  });
+  const merchant = await unlessChanged(
+    prisma.merchant.update({
+      where: { id: input.id, updatedAt: input.seenAt },
+      data: { status: input.status },
+      include: INCLUDE,
+    }),
+  );
   await audit({
     actorId: input.actorId,
     action: "admin.merchant.status",

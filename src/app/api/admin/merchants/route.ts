@@ -9,8 +9,5 @@ export const GET = route(async (req) => {
   const q = parseQuery(req, listQuerySchema);
   const status = q.status && q.status in MerchantStatus ? (q.status as MerchantStatus) : undefined;
   const page = await listAdminMerchants({ cursor: q.cursor, limit: q.limit, q: q.q, status });
-  return json({
-    items: page.items.map((m) => ({ ...m, createdAt: m.createdAt.toISOString() })),
-    nextCursor: page.nextCursor,
-  });
+  return json(page);
 });

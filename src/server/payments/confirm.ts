@@ -6,6 +6,7 @@ import { dec, Decimal } from "@/lib/money";
 import { isIssuedAsset } from "@/lib/assets";
 import { conflict, forbidden, notFound } from "@/lib/errors";
 import type { PayingWalletChange } from "@/lib/payment-refusal";
+import { assertTakesPayments } from "@/server/merchant/review";
 import { getAssetBalance, lockWallet, reserveAsset } from "@/server/wallet/balances";
 import { escrowAppliesTo, escrowFeeEstimateXlm } from "@/server/stellar/escrow-config";
 import { walletService } from "@/server/stellar/wallet";
@@ -25,7 +26,7 @@ export async function confirmPayment(input: ConfirmPaymentInput): Promise<Confir
   return withIdempotencyKey(input.idemKey, scope, async () => {
     const payment = await db.payment.findUnique({
       where: { id: input.paymentId },
-      include: { payer: { include: { wallet: true } } },
+      include: { merchant: { select: { status: true } }, payer: { include: { wallet: true } } },
     });
     if (!payment) throw notFound("payment not found");
     if (payment.payerId !== input.payerId) throw forbidden("not your payment");
@@ -48,6 +49,8 @@ export async function confirmPayment(input: ConfirmPaymentInput): Promise<Confir
     if (!payment.quoteExpiresAt || payment.quoteExpiresAt.getTime() < Date.now()) {
       throw conflict("quote expired; please re-quote");
     }
+
+    assertTakesPayments(payment.merchant);
 
     const wallet = payment.payer.wallet;
     if (!wallet) throw conflict("payer wallet not found");

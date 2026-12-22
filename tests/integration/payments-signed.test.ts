@@ -196,6 +196,13 @@ describe("POST /api/payments/[id]/signed", () => {
     delete process.env.ESCROW_CONTRACT_ID;
   });
 
+  it("refuses a merchant suspended since the quote, and sends nothing", async () => {
+    const { own, payment } = await makeQuoted();
+    await db.merchant.update({ where: { id: payment.merchantId! }, data: { status: "SUSPENDED" } });
+    expect((await post(payment.id, { xdr: signedDeposit(payment, own).xdr })).status).toBe(409);
+    await expectUntouched(payment.id);
+  });
+
   it("takes the deposit the payer signed, records it, and hands it to the network as it came", async () => {
     const { own, payment } = await makeQuoted();
     const deposit = signedDeposit(payment, own);

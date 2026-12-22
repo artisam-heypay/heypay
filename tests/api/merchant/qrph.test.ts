@@ -88,6 +88,19 @@ it.each([
   vi.unstubAllEnvs();
 });
 
+it("does not write over a suspension made while the image was being checked", async () => {
+  const { verifyUploadedObject } = await import("@/server/storage/s3");
+  const { merchant, user } = await seedMerchantUser({ qrphRaw: "OLD", status: "ACTIVE" });
+  USER.id = user.id;
+  vi.mocked(verifyUploadedObject).mockImplementationOnce(async () => {
+    await prisma.merchant.update({ where: { id: merchant.id }, data: { status: "SUSPENDED" } });
+  });
+  const { POST } = await import("@/app/api/merchant/qrph/route");
+  expect((await POST(req({ raw: RAW, imageKey: "qrph/abc.png" }), ctx)).status).toBe(409);
+  const row = await prisma.merchant.findUniqueOrThrow({ where: { id: merchant.id } });
+  expect([row.status, row.qrphRaw]).toEqual(["SUSPENDED", "OLD"]);
+});
+
 it("rejects a CRC-invalid string (400)", async () => {
   const { user } = await seedMerchantUser({ qrphRaw: "" });
   USER.id = user.id;
