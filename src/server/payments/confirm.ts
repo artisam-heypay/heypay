@@ -6,7 +6,7 @@ import { dec, Decimal } from "@/lib/money";
 import { isIssuedAsset } from "@/lib/assets";
 import { conflict, forbidden, notFound } from "@/lib/errors";
 import type { PayingWalletChange } from "@/lib/payment-refusal";
-import { assertTakesPayments } from "@/server/merchant/review";
+import { assertTakesPayments, MERCHANT_TAKES_PAYMENTS } from "@/server/merchant/review";
 import { getAssetBalance, lockWallet, reserveAsset } from "@/server/wallet/balances";
 import { escrowAppliesTo, escrowFeeEstimateXlm } from "@/server/stellar/escrow-config";
 import { walletService } from "@/server/stellar/wallet";
@@ -106,11 +106,17 @@ export async function confirmPayment(input: ConfirmPaymentInput): Promise<Confir
         await reserveAsset(tx, wallet.id, "XLM", networkFeeXlm);
       }
 
-      return applyTransition(tx, payment, "AUTHORIZED", {
-        asset,
-        reservedAsset: assetHold.toFixed(7),
-        reservedXlmFee: isIssuedAsset(asset) ? networkFeeXlm.toFixed(7) : undefined,
-      });
+      return applyTransition(
+        tx,
+        payment,
+        "AUTHORIZED",
+        {
+          asset,
+          reservedAsset: assetHold.toFixed(7),
+          reservedXlmFee: isIssuedAsset(asset) ? networkFeeXlm.toFixed(7) : undefined,
+        },
+        { extraWhere: MERCHANT_TAKES_PAYMENTS },
+      );
     });
 
     await enqueueSettle(payment.id);

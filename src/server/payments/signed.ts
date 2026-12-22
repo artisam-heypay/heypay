@@ -27,7 +27,7 @@ import {
   toStroops,
   type SendOutcome,
 } from "@/server/stellar/escrow";
-import { assertTakesPayments } from "@/server/merchant/review";
+import { assertTakesPayments, MERCHANT_TAKES_PAYMENTS } from "@/server/merchant/review";
 import { ownWalletAccount } from "@/server/wallet/external";
 import { claimWithinPilotLimits } from "./pilot-limits";
 import { DEPOSIT_VALID_SECONDS, heypayWalletPays } from "./prepare";
@@ -197,12 +197,13 @@ export async function acceptSignedDeposit(input: {
       data: { stellarTxHash: txHash, escrowJobId: jobIdHex, externalPublicKey: from },
     });
     if (claimed.count === 0) throw conflict("This payment has already been confirmed.");
-    return applyTransition(client, payment, "AUTHORIZED", {
-      asset,
-      externalPublicKey: from,
-      stellarTxHash: txHash,
-      escrowJobId: jobIdHex,
-    });
+    return applyTransition(
+      client,
+      payment,
+      "AUTHORIZED",
+      { asset, externalPublicKey: from, stellarTxHash: txHash, escrowJobId: jobIdHex },
+      { extraWhere: MERCHANT_TAKES_PAYMENTS },
+    );
   });
 
   let outcome: SendOutcome | null;

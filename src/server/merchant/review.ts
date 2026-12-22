@@ -38,6 +38,11 @@ export function assertTakesPayments(merchant: { status: MerchantStatus } | null)
   }
 }
 
+/** The same rule for a payment's own update, since the merchant may change after it was read. */
+export const MERCHANT_TAKES_PAYMENTS = {
+  OR: [{ merchantId: null }, { merchant: { status: MerchantStatus.ACTIVE } }],
+} satisfies Prisma.PaymentWhereInput;
+
 /**
  * Runs an update made for the merchant as it was read (`where: { id, updatedAt }`),
  * and refuses it when somebody changed the merchant since: an approval must not land

@@ -1142,6 +1142,43 @@ describe("processSettleJob — escrow on (ESCROW_ENABLED)", () => {
     expect(createPayout).not.toHaveBeenCalled();
   });
 
+  it("sends no payout to a merchant suspended while the escrow was being read", async () => {
+    const { wallet, merchant, payment } = await makeAuthorized();
+    await db.payment.update({
+      where: { id: payment.id },
+      data: { status: "STELLAR_CONFIRMED", escrowJobId: escrowJobId(payment.id).toString("hex") },
+    });
+    escrow.refund.mockResolvedValue({ txHash: "REFUND-MIDWAY" });
+    escrow.getJob
+      .mockResolvedValue(held(wallet.stellarPublicKey))
+      .mockImplementationOnce(async () => {
+        await db.merchant.update({ where: { id: merchant.id }, data: { status: "SUSPENDED" } });
+        return held(wallet.stellarPublicKey);
+      });
+    await processSettleJob({ data: { paymentId: payment.id } });
+    expect((await drive(payment.id)).status).toBe("REFUNDED");
+    expect(createPayout).not.toHaveBeenCalled();
+  });
+
+  it("holds a payment whose transfer turns out to be another payment's", async () => {
+    const { payment } = await makeAuthorized();
+    await db.payment.update({
+      where: { id: payment.id },
+      data: { status: "PAYOUT_SUBMITTED", payoutRef: "tr_x", payoutRequestedAt: new Date() },
+    });
+    getPayoutStatus.mockResolvedValue({
+      state: "SETTLED",
+      netPhp: dec("100.00"),
+      madeFor: "TXN-OTHERPAY",
+    });
+    await processSettleJob({ data: { paymentId: payment.id } });
+    const after = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect([after.status, after.failureReason]).toEqual([
+      "PAYOUT_SUBMITTED",
+      "manual_review:payout_response_mismatch",
+    ]);
+  });
+
   it("sends no new payout on a retry while the merchant's account is not approved", async () => {
     const { wallet, merchant, payment } = await makeAuthorized();
     await db.payment.update({

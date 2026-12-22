@@ -203,6 +203,19 @@ describe("POST /api/payments/[id]/signed", () => {
     await expectUntouched(payment.id);
   });
 
+  it("refuses a merchant suspended while the deposit is checked, and sends nothing", async () => {
+    const { own, payment } = await makeQuoted();
+    holdsAsset.mockImplementationOnce(async () => {
+      await db.merchant.update({
+        where: { id: payment.merchantId! },
+        data: { status: "SUSPENDED" },
+      });
+      return true;
+    });
+    expect((await post(payment.id, { xdr: signedDeposit(payment, own).xdr })).status).toBe(409);
+    await expectUntouched(payment.id);
+  });
+
   it("takes the deposit the payer signed, records it, and hands it to the network as it came", async () => {
     const { own, payment } = await makeQuoted();
     const deposit = signedDeposit(payment, own);

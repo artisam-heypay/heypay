@@ -3,6 +3,7 @@ import "server-only";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { MerchantStatus, PaymentStatus } from "@/generated/prisma/client";
 import { db } from "@/server/db";
+import { MERCHANT_TAKES_PAYMENTS } from "@/server/merchant/review";
 import { fastSettleEnabled, rail } from "@/server/rails";
 import { walletService } from "@/server/stellar/wallet";
 import {
@@ -1468,6 +1469,7 @@ async function claimPayoutRequest(p: PaymentWithRels): Promise<boolean> {
       // anything (the escrow job is still held, or this point is never reached).
       AND: [
         NOT_MANUAL_REVIEW_FILTER,
+        MERCHANT_TAKES_PAYMENTS,
         {
           OR: [
             { refundSubmittedAt: null },
@@ -1481,11 +1483,21 @@ async function claimPayoutRequest(p: PaymentWithRels): Promise<boolean> {
   return claimed.count === 1;
 }
 
+/** How a transfer ended, refused when the rail says it was made for another payment. */
+function ownTransfer(p: PaymentWithRels, status: PayoutStatus): PayoutStatus {
+  if (status.madeFor && status.madeFor !== p.reference) {
+    throw new PaymongoResponseMismatchError(
+      `Transfer ${p.payoutRef} was made for payment ${status.madeFor}, not ${p.reference}`,
+    );
+  }
+  return status;
+}
+
 // PAYOUT_SUBMITTED → SETTLED | (FAILED payout throws → refund) | unchanged while pending
 async function stepCheckPayout(p: PaymentWithRels): Promise<void> {
   let status: PayoutStatus;
   try {
-    status = await payoutRailFor(p).getPayoutStatus(p.payoutRef!);
+    status = ownTransfer(p, await payoutRailFor(p).getPayoutStatus(p.payoutRef!));
   } catch (err) {
     if (requiresImmediateManualReview(err)) {
       await escalatePayoutManualReview(p, manualReviewReasonCode(err), {
