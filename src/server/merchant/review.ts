@@ -5,7 +5,7 @@
 // without a review anyone could link another shop's code to their own bank account.
 import "server-only";
 import { MerchantStatus, Prisma } from "@/generated/prisma/client";
-import { conflict } from "@/lib/errors";
+import { conflict, forbidden } from "@/lib/errors";
 import { isMainnet } from "@/server/stellar/horizon";
 
 /** Unset, it is on for Stellar mainnet and off elsewhere. "false" or "0" turns it off. */
@@ -22,6 +22,13 @@ export function reviewAgain(current: MerchantStatus): { status?: MerchantStatus 
   return merchantReviewGate() && current === MerchantStatus.ACTIVE
     ? { status: MerchantStatus.PENDING_REVIEW }
     : {};
+}
+
+/** Refuses a suspended merchant's own changes to where payers' money goes. */
+export function assertNotSuspended(merchant: { status: MerchantStatus }): void {
+  if (merchant.status === MerchantStatus.SUSPENDED) {
+    throw forbidden("This merchant account is suspended");
+  }
 }
 
 /** Refuses a payment to a merchant who was suspended, or sent to review, since it was quoted. */

@@ -8,13 +8,14 @@ import { prisma } from "@/server/db";
 import { decodeQrph } from "@/server/qrph/decode";
 import { verifyUploadedObject } from "@/server/storage/s3";
 import { qrphSchema } from "@/lib/schemas/merchant";
-import { reviewAgain, unlessChanged } from "@/server/merchant/review";
+import { assertNotSuspended, reviewAgain, unlessChanged } from "@/server/merchant/review";
 import { serializeMerchant, getMerchantForUser } from "@/server/merchant/service";
 
 export const POST = route(async (req) => {
   assertSameOrigin(req);
   const user = await requireRole("MERCHANT");
   const existing = await getMerchantForUser(user.id);
+  assertNotSuspended(existing);
   const { raw, imageKey } = await parseBody(req, qrphSchema);
 
   const decoded = decodeQrph(raw); // throws badRequest on malformed TLV

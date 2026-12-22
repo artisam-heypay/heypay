@@ -88,6 +88,15 @@ it.each([
   vi.unstubAllEnvs();
 });
 
+it("refuses a suspended merchant, and keeps the code it had", async () => {
+  const { merchant, user } = await seedMerchantUser({ qrphRaw: "OLD", status: "SUSPENDED" });
+  USER.id = user.id;
+  const { POST } = await import("@/app/api/merchant/qrph/route");
+  expect((await POST(req({ raw: RAW }), ctx)).status).toBe(403);
+  const row = await prisma.merchant.findUniqueOrThrow({ where: { id: merchant.id } });
+  expect(row.qrphRaw).toBe("OLD");
+});
+
 it("does not write over a suspension made while the image was being checked", async () => {
   const { verifyUploadedObject } = await import("@/server/storage/s3");
   const { merchant, user } = await seedMerchantUser({ qrphRaw: "OLD", status: "ACTIVE" });

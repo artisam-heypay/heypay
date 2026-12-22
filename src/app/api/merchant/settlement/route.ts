@@ -8,13 +8,14 @@ import { prisma } from "@/server/db";
 import { decryptSecret, encryptSecret } from "@/server/crypto/envelope";
 import { settlementSchema } from "@/lib/schemas/merchant";
 import { getBankName } from "@/server/merchant/banks";
-import { reviewAgain, unlessChanged } from "@/server/merchant/review";
+import { assertNotSuspended, reviewAgain, unlessChanged } from "@/server/merchant/review";
 import { serializeMerchant, getMerchantForUser } from "@/server/merchant/service";
 
 export const POST = route(async (req) => {
   assertSameOrigin(req);
   const user = await requireRole("MERCHANT");
   const existing = await getMerchantForUser(user.id);
+  assertNotSuspended(existing);
   const { bankCode, accountName, accountNumber, payoutEmail } = await parseBody(
     req,
     settlementSchema,

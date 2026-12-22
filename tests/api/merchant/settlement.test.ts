@@ -64,6 +64,17 @@ it("sends a live merchant back to review for a new account, not for the same one
   vi.unstubAllEnvs();
 });
 
+it("refuses a suspended merchant, and keeps the account it had", async () => {
+  const { merchant, user } = await seedMerchantUser({ status: "SUSPENDED" });
+  USER.id = user.id;
+  const { POST } = await import("@/app/api/merchant/settlement/route");
+  const account = { bankCode: "BDO", accountName: "Maria Cruz", accountNumber: "5555666677" };
+  const res = await POST(req({ ...account, payoutEmail: "new@example.com" }), ctx);
+  expect(res.status).toBe(403);
+  const row = await prisma.merchant.findUniqueOrThrow({ where: { id: merchant.id } });
+  expect(row.settlementBankCode).toBe(merchant.settlementBankCode);
+});
+
 it("rejects an unsupported bank code with 400", async () => {
   const { user } = await seedMerchantUser({});
   USER.id = user.id;

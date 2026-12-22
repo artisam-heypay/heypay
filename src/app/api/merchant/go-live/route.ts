@@ -3,7 +3,8 @@ import { assertSameOrigin } from "@/server/auth/csrf";
 import { requireRole } from "@/server/auth/sessions";
 import { audit } from "@/server/auth/audit";
 import { captureUserEvent } from "@/server/observability/analytics";
-import { badRequest, forbidden } from "@/lib/errors";
+import { badRequest } from "@/lib/errors";
+import { assertNotSuspended } from "@/server/merchant/review";
 import { prisma } from "@/server/db";
 import { decodeQrph } from "@/server/qrph/decode";
 import { merchantReviewGate } from "@/server/merchant/review";
@@ -18,8 +19,7 @@ export const POST = route(async (req) => {
   const user = await requireRole("MERCHANT");
   const existing = await getMerchantForUser(user.id);
 
-  // Only an admin takes a suspension back.
-  if (existing.status === "SUSPENDED") throw forbidden("This merchant account is suspended");
+  assertNotSuspended(existing); // only an admin takes a suspension back
 
   const setup = merchantSetupState(existing);
   if (!setup.hasBusiness) throw badRequest("Business name is required");
