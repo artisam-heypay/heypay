@@ -6,10 +6,15 @@ import { MerchantStatus } from "@/generated/prisma/client";
 import { setMerchantStatus } from "@/server/admin/merchants";
 import { captureUserEvent } from "@/server/observability/analytics";
 
-const bodySchema = z.object({
-  status: z.nativeEnum(MerchantStatus),
-  seenAt: z.coerce.date().optional(),
-});
+const bodySchema = z
+  .object({
+    status: z.nativeEnum(MerchantStatus),
+    seenAt: z.coerce.date().optional(),
+  })
+  .refine((b) => b.status !== "ACTIVE" || b.seenAt, {
+    path: ["seenAt"],
+    message: "Reload the page and check the merchant again",
+  });
 
 export const PATCH = route(async (req, ctx) => {
   assertSameOrigin(req);

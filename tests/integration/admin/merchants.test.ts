@@ -29,7 +29,10 @@ describe("admin merchants", () => {
     const admin = await asAdmin();
     const m = await seedMerchant({ status: "PENDING_REVIEW" });
     const res = await PATCH(
-      makeRequest("PATCH", `/api/admin/merchants/${m.id}`, { status: "ACTIVE" }),
+      makeRequest("PATCH", `/api/admin/merchants/${m.id}`, {
+        status: "ACTIVE",
+        seenAt: m.updatedAt,
+      }),
       { params: Promise.resolve({ id: m.id }) },
     );
     expect(res.status).toBe(200);
@@ -48,11 +51,12 @@ describe("admin merchants", () => {
       where: { id: m.id },
       data: { qrphRaw: "NOT SEEN", updatedAt: new Date(m.updatedAt.getTime() + 1000) },
     });
-    const approve = async (seenAt: Date) =>
+    const approve = async (seenAt?: Date) =>
       PATCH(makeRequest("PATCH", `/api/admin/merchants/${m.id}`, { status: "ACTIVE", seenAt }), {
         params: Promise.resolve({ id: m.id }),
       });
     expect((await approve(m.updatedAt)).status).toBe(409);
+    expect((await approve()).status).toBe(400);
     const now = await prisma.merchant.findUniqueOrThrow({ where: { id: m.id } });
     expect(now.status).toBe("PENDING_REVIEW");
     expect((await approve(now.updatedAt)).status).toBe(200);
