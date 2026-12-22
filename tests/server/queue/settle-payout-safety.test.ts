@@ -91,6 +91,7 @@ vi.mock("@/server/crypto/envelope", () => ({
   decryptSecret: () => "09171234567",
 }));
 const mockEscrowService = {
+  deposit: vi.fn(),
   getJob: vi.fn(),
   getLatestLedger: vi.fn(),
   release: vi.fn(),
@@ -964,6 +965,26 @@ describe("settle worker payout safety fault injection (#276)", () => {
     await processSettleJob({ data: { paymentId: p.id } });
     expect(mockEscrowService.release).not.toHaveBeenCalled();
     expect(mockApplyTransition).not.toHaveBeenCalled();
+  });
+
+  it("sends no deposit, and takes its mark back, when the lock was lost while getting ready", async () => {
+    vi.stubEnv("ESCROW_ENABLED", "true");
+    const p = makePayment({
+      id: "pay_deposit_lease",
+      status: PaymentStatus.AUTHORIZED,
+      stellarTxHash: null,
+      payer: { id: "payer_1", wallet: { id: "wal_1", encryptedSecret: "enc" } },
+    });
+    mockDb.payment.findUniqueOrThrow.mockResolvedValue(p);
+    mockLockAssertHeld.mockResolvedValue(false);
+    const { processSettleJob } = await import("@/server/queue/jobs/settle");
+    await processSettleJob({ data: { paymentId: p.id } });
+    vi.unstubAllEnvs();
+    expect(mockEscrowService.deposit).not.toHaveBeenCalled();
+    expect(mockApplyTransition).not.toHaveBeenCalled();
+    const marks = mockDb.payment.updateMany.mock.calls.map(([q]) => q.data.escrowJobId);
+    expect(marks).toEqual([expect.any(String), null]);
+    expect(mockEnqueueSettle).toHaveBeenCalledWith(p.id, { delayMs: expect.any(Number) });
   });
 
   it("retains the distributed Redis lock (does not release early) when Postgres fails AND Redis rejects pending-hold write", async () => {

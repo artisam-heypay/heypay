@@ -30,7 +30,7 @@ const { escrow, escrowFor } = vi.hoisted(() => {
     setTimeout: vi.fn(),
     getLatestLedger: vi.fn(),
     // The chain is up to date unless a test says otherwise.
-    getLatestLedgerClosedAt: vi.fn(async () => new Date()),
+    getLastClosedLedger: vi.fn(async () => ({ sequence: 1, closedAt: new Date() })),
   };
   return { escrow, escrowFor: vi.fn((_asset: string) => escrow) };
 });
@@ -908,6 +908,33 @@ describe("processSettleJob — escrow on (ESCROW_ENABLED)", () => {
     expect(createPayout).not.toHaveBeenCalled();
   });
 
+  it("leaves the deposit to the run that marked it first", async () => {
+    const { payment } = await makeAuthorized();
+    const jobId = escrowJobId(payment.id).toString("hex");
+    // Another worker takes the payment over while this one is still getting ready.
+    escrow.getTimeout.mockImplementationOnce(async () => {
+      await db.payment.update({ where: { id: payment.id }, data: { escrowJobId: jobId } });
+      return 120;
+    });
+    vi.stubEnv("ESCROW_TIMEOUT_LEDGERS", "120");
+    await processSettleJob({ data: { paymentId: payment.id } });
+    vi.unstubAllEnvs();
+    expect(escrow.deposit).not.toHaveBeenCalled();
+    expect(await db.payment.findUniqueOrThrow({ where: { id: payment.id } })).toMatchObject({
+      status: "AUTHORIZED",
+      escrowJobId: jobId,
+    });
+  });
+
+  it("does not fail a payment whose deposit the escrow says it already has", async () => {
+    escrow.deposit.mockRejectedValue(new EscrowContractError("deposit", "JobExists"));
+    escrow.release.mockResolvedValue({ txHash: "RELEASEHASH-J" });
+    mockHappyRail();
+    const { wallet, payment } = await makeAuthorized();
+    escrow.getJob.mockResolvedValue(held(wallet.stellarPublicKey));
+    expect((await drive(payment.id)).status).toBe("SETTLED");
+  });
+
   it("lets the confirm step decide a deposit that was sent but not seen landing", async () => {
     escrow.deposit.mockRejectedValue(new EscrowTxFailedError("deposit", "SLOWHASH", "NOT_FOUND"));
     escrow.release.mockResolvedValue({ txHash: "RELEASEHASH-S" });
@@ -968,7 +995,10 @@ describe("processSettleJob — escrow on (ESCROW_ENABLED)", () => {
     it("keeps the hold while the RPC server is behind the network", async () => {
       confirmTx.mockResolvedValue(false);
       escrow.getJob.mockResolvedValue(null);
-      escrow.getLatestLedgerClosedAt.mockResolvedValueOnce(new Date(Date.now() - LONG_AGO));
+      escrow.getLastClosedLedger.mockResolvedValueOnce({
+        sequence: 1,
+        closedAt: new Date(Date.now() - LONG_AGO),
+      });
       const { settle } = await submitted(LONG_AGO);
       expect(await settle()).toEqual({ status: "STELLAR_SUBMITTED", reserved: "8.3333434" });
     });
@@ -978,6 +1008,8 @@ describe("processSettleJob — escrow on (ESCROW_ENABLED)", () => {
       escrow.getJob.mockResolvedValue(null);
       const { settle } = await submitted(LONG_AGO);
       expect(await settle()).toEqual({ status: "FAILED", reserved: "0.0000000" });
+      // "No job" has to come from the ledger that is past the deposit's time, or a later one.
+      expect(escrow.getJob).toHaveBeenCalledWith(expect.any(Buffer), { asOf: 1 });
     });
   });
 

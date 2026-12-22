@@ -82,8 +82,12 @@ export interface EscrowService {
     jobId: Buffer;
     encryptedSecret: string;
   }): Promise<{ txHash: string }>;
-  /** The job as stored on-chain, or null if it was never deposited. */
-  getJob(jobId: Buffer): Promise<EscrowJob | null>;
+  /**
+   * The job as stored on-chain, or null if it was never deposited. With `asOf`, a
+   * missing job read from a ledger older than that one is an error, not null: the
+   * RPC server that answered is behind, and the job may be in a later ledger.
+   */
+  getJob(jobId: Buffer, opts?: { asOf: number }): Promise<EscrowJob | null>;
   /** The contract address of the one token this instance holds. */
   getToken(): Promise<string>;
   /** The payer self-refund window new deposits get, in ledgers. */
@@ -92,8 +96,8 @@ export interface EscrowService {
   setTimeout(ledgers: number): Promise<{ txHash: string }>;
   /** The network's latest ledger, to compare with a job's deadline ledger. */
   getLatestLedger(): Promise<number>;
-  /** When the newest ledger the RPC server knows of closed. */
-  getLatestLedgerClosedAt(): Promise<Date>;
+  /** The newest ledger the RPC server knows of, and when it closed. */
+  getLastClosedLedger(): Promise<{ sequence: number; closedAt: Date }>;
   /**
    * The XLM fee a successful escrow transaction actually charged its source
    * (Soroban resource fee included, after the refund of unused resources), or
@@ -223,6 +227,18 @@ function contractError(method: string, tx: AssembledTransaction<unknown>): Error
     : new Error(`Escrow ${method} failed: ${raw || "unknown contract error"}`);
 }
 
+/**
+ * Whether the RPC refused to take a transaction. The SDK throws `SendFailed` for
+ * every answer but PENDING, and one of them, DUPLICATE, means the network already
+ * has it. The answer itself is only in the message.
+ */
+function wasTurnedAway(err: unknown): boolean {
+  return (
+    err instanceof SentTransaction.Errors.SendFailed &&
+    /"status":\s*"(ERROR|TRY_AGAIN_LATER)"/.test(err.message)
+  );
+}
+
 export function createEscrowService(
   options: {
     server?: rpc.Server;
@@ -279,7 +295,7 @@ export function createEscrowService(
       // Never signed, or turned away by the RPC: it cannot land. Any other error (no
       // answer to the send, or none while waiting) leaves a transaction that still
       // may, so the caller gets its hash to look it up by.
-      if (!tx.signed || err instanceof SentTransaction.Errors.SendFailed) throw err;
+      if (!tx.signed || wasTurnedAway(err)) throw err;
       throw new EscrowTxFailedError(method, tx.signed.hash().toString("hex"), "UNKNOWN");
     });
     const txHash = sent.sendTransactionResponse?.hash ?? "";
@@ -341,18 +357,23 @@ export function createEscrowService(
       return (await server().getLatestLedger()).sequence;
     },
 
-    async getLatestLedgerClosedAt() {
-      const closedAt = new Date(Number((await server().getLatestLedger()).closeTime) * 1000);
+    async getLastClosedLedger() {
+      const { sequence, closeTime } = await server().getLatestLedger();
+      const closedAt = new Date(Number(closeTime) * 1000);
       if (Number.isNaN(closedAt.getTime())) throw new Error("the latest ledger has no close time");
-      return closedAt;
+      return { sequence, closedAt };
     },
 
-    async getJob(jobId) {
+    async getJob(jobId, opts) {
       const tx = await clientFor(null).get_job({ job_id: jobId });
       if (tx.result.isErr()) {
         const err = contractError("get_job", tx);
-        if (err instanceof EscrowContractError && err.code === "JobNotFound") return null;
-        throw err;
+        if (!(err instanceof EscrowContractError && err.code === "JobNotFound")) throw err;
+        const readAt = tx.simulation?.latestLedger;
+        if (opts && !(readAt !== undefined && readAt >= opts.asOf)) {
+          throw new Error(`Escrow job was read at ledger ${readAt}, before ledger ${opts.asOf}`);
+        }
+        return null;
       }
       const job: Job = tx.result.unwrap();
       return {

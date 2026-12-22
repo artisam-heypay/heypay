@@ -525,11 +525,26 @@ async function stepDepositEscrow(p: PaymentWithRels): Promise<void> {
   if (!txHash && !p.escrowJobId) {
     await syncEscrowTimeout(escrow);
     // The mark says a deposit may be out there. It goes in before anything is
-    // sent, and is taken back only when nothing can have moved.
-    await db.payment.update({
-      where: { id: p.id },
-      data: { escrowJobId: jobId.toString("hex") },
+    // sent, only one run can put it in, and that run alone takes it back, when
+    // nothing can have moved.
+    const unsent = { id: p.id, status: PaymentStatus.AUTHORIZED, stellarTxHash: null };
+    const mark = jobId.toString("hex");
+    const claimed = await db.payment.updateMany({
+      where: { ...unsent, escrowJobId: null },
+      data: { escrowJobId: mark },
     });
+    const unmark = () =>
+      db.payment.updateMany({
+        where: { ...unsent, escrowJobId: mark },
+        data: { escrowJobId: null },
+      });
+    const lockHeld = claimed.count === 1 && (await assertCurrentPaymentLockHeld(p.id));
+    if (!lockHeld) {
+      // Another run has the payment, or may have taken it over: this one sends nothing.
+      if (claimed.count === 1) await unmark();
+      await queues.enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
+      return;
+    }
     // No withRetry: its timeout is shorter than the deposit's confirmation wait,
     // and a retry racing a deposit still in flight gains nothing.
     try {
@@ -543,13 +558,15 @@ async function stepDepositEscrow(p: PaymentWithRels): Promise<void> {
       if (err instanceof EscrowTxFailedError && err.status !== "FAILED" && err.txHash) {
         // Sent but not seen landing in time; the confirm step decides from the hash.
         txHash = err.txHash;
-      } else {
+      } else if (!(err instanceof EscrowContractError && err.code === "JobExists")) {
         // Refused before it was sent, or failed in a ledger: nothing moved.
-        await db.payment.update({ where: { id: p.id }, data: { escrowJobId: null } });
+        await unmark();
         throw err;
       }
+      // JobExists: the escrow has a deposit for this payment already, and the
+      // confirm step finds it there.
     }
-    await db.payment.update({ where: { id: p.id }, data: { stellarTxHash: txHash } });
+    if (txHash) await db.payment.update({ where: { id: p.id }, data: { stellarTxHash: txHash } });
     captureUserEvent(
       "payment_crypto_sent",
       { id: p.payerId, role: "PAYER" },
@@ -739,13 +756,16 @@ async function custodialDepositLanded(p: PaymentWithRels, from: string): Promise
 /**
  * The payment's job in the escrow. `final` says that a missing job will stay
  * missing: the chain is past `validUntil`, so no ledger can still take the
- * deposit. The ledger is read before the job, because an RPC server that is
- * behind would answer that there is no job when there is.
+ * deposit. The job must then be read from that ledger or a later one, because an
+ * RPC server that is behind would answer that there is no job when there is.
  */
 async function readDeposit(p: PaymentWithRels, validUntil: number) {
   const escrow = escrowFor(p.asset);
-  const closedAt = await escrow.getLatestLedgerClosedAt();
-  return { job: await escrow.getJob(escrowJob(p)), final: closedAt.getTime() > validUntil };
+  const { sequence, closedAt } = await escrow.getLastClosedLedger();
+  return {
+    job: await escrow.getJob(escrowJob(p), { asOf: sequence }),
+    final: closedAt.getTime() > validUntil,
+  };
 }
 
 function captureDepositError(p: PaymentWithRels, err: unknown, step: string): void {

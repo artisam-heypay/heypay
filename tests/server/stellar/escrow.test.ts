@@ -240,6 +240,10 @@ describe("EscrowService.release / refund", () => {
   });
 
   it.each([
+    [
+      "being told the network has it already",
+      { sendTransaction: vi.fn().mockResolvedValue({ status: "DUPLICATE", hash: TX_HASH }) },
+    ],
     ["sending it", { sendTransaction: vi.fn().mockRejectedValue(new Error("socket hang up")) }],
     ["waiting for it", { getTransaction: vi.fn().mockRejectedValue(new Error("socket hang up")) }],
   ])("gives the hash of a transaction it lost sight of while %s", async (_when, overrides) => {
@@ -322,18 +326,29 @@ describe("EscrowService timeout", () => {
   });
 });
 
-describe("EscrowService.getLatestLedgerClosedAt", () => {
+describe("EscrowService.getLastClosedLedger", () => {
   it("reads the RPC's close time, which is in seconds", async () => {
     const server = fakeServer({
       getLatestLedger: vi.fn().mockResolvedValue({ sequence: 1, closeTime: "1797919937" }),
     });
-    expect(await service(server).getLatestLedgerClosedAt()).toEqual(
-      new Date("2026-12-22T06:12:17.000Z"),
-    );
+    expect(await service(server).getLastClosedLedger()).toEqual({
+      sequence: 1,
+      closedAt: new Date("2026-12-22T06:12:17.000Z"),
+    });
   });
 });
 
 describe("EscrowService.getJob", () => {
+  it("takes a missing job for an answer only from a ledger that is new enough", async () => {
+    // simContractError answers from ledger 100.
+    const server = fakeServer({
+      simulateTransaction: vi.fn().mockResolvedValue(simContractError(4)),
+    });
+    expect(await service(server).getJob(jobId)).toBeNull();
+    expect(await service(server).getJob(jobId, { asOf: 100 })).toBeNull();
+    await expect(service(server).getJob(jobId, { asOf: 101 })).rejects.toThrow(/ledger 100/);
+  });
+
   it("decodes a stored job", async () => {
     const job = xdr.ScVal.scvMap([
       new xdr.ScMapEntry({
