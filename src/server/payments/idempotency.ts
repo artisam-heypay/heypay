@@ -16,6 +16,11 @@ export async function withIdempotencyKey<T>(
   const storedKey = `${scope}:${key}`;
   const expiresAt = new Date(Date.now() + (opts?.ttlSec ?? DEFAULT_TTL_SEC) * 1000);
 
+  // A claim whose holder stopped before it could answer or let go must not last forever.
+  await db.idempotencyKey.deleteMany({
+    where: { key: storedKey, response: { equals: Prisma.DbNull }, expiresAt: { lt: new Date() } },
+  });
+
   // Atomically claim the key. A unique-constraint violation means it already exists.
   try {
     await db.idempotencyKey.create({ data: { key: storedKey, scope, expiresAt } });
@@ -29,17 +34,17 @@ export async function withIdempotencyKey<T>(
     throw err;
   }
 
-  let result: T;
   try {
-    result = await fn();
+    const result = await fn();
+    await db.idempotencyKey.update({
+      where: { key: storedKey },
+      data: { response: result as unknown as Prisma.InputJsonValue },
+    });
+    return result;
   } catch (err) {
-    // Nothing was answered, so the same key may be tried again.
+    // Nothing was answered, so the same key may be tried again. `fn` may have done
+    // its work before the answer could not be saved, so it has to be safe to repeat.
     await db.idempotencyKey.delete({ where: { key: storedKey } }).catch(() => {});
     throw err;
   }
-  await db.idempotencyKey.update({
-    where: { key: storedKey },
-    data: { response: result as unknown as Prisma.InputJsonValue },
-  });
-  return result;
 }
