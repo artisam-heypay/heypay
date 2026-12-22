@@ -9,6 +9,12 @@ const resolveSchema = z.discriminatedUnion("outcome", [
   z.object({
     outcome: z.literal("paid"),
     payoutRef: z.string().trim().min(1).max(100).optional(),
+    paidPhp: z
+      .string()
+      .trim()
+      .regex(/^\d{1,9}(\.\d{1,2})?$/, "Enter an amount in pesos, such as 95.00")
+      .refine((v) => Number(v) > 0, "Enter an amount above zero")
+      .optional(),
   }),
   z.object({ outcome: z.literal("not_paid") }),
 ]);

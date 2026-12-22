@@ -6,6 +6,8 @@ import { StatBadge } from "@/components/admin/StatBadge";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { isManualReviewFailureReason, MANUAL_REVIEW_FAILURE_PREFIX } from "@/lib/payment-status";
 
+const AMOUNT_MISMATCH = `${MANUAL_REVIEW_FAILURE_PREFIX}payout_amount_mismatch`;
+
 type Action = "retry" | "refund" | "paid" | "not_paid";
 
 function Portal({ children }: { children: ReactNode }) {
@@ -47,6 +49,7 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
   const [status, setStatus] = useState<PaymentStatus>(row.status);
   const [held, setHeld] = useState(isManualReviewFailureReason(row.failureReason));
   const [payoutRef, setPayoutRef] = useState("");
+  const [paidPhp, setPaidPhp] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
@@ -64,6 +67,7 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
       ? {
           outcome: kind,
           ...(kind === "paid" && payoutRef.trim() && { payoutRef: payoutRef.trim() }),
+          ...(kind === "paid" && paidPhp.trim() && { paidPhp: paidPhp.trim() }),
         }
       : {};
     start(async () => {
@@ -213,6 +217,18 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
               className="mt-1 w-full rounded-lg border border-outline-variant bg-surface px-stack-md py-2 font-mono text-mono-data"
             />
           </label>
+          {row.failureReason === AMOUNT_MISMATCH ? (
+            <label className="mt-stack-md block text-body-md text-on-surface">
+              Pesos the merchant got. This payment was for ₱{row.amountPhp}. Fill this in to accept
+              the other amount.
+              <input
+                value={paidPhp}
+                onChange={(e) => setPaidPhp(e.target.value)}
+                inputMode="decimal"
+                className="mt-1 w-full rounded-lg border border-outline-variant bg-surface px-stack-md py-2 font-mono text-mono-data"
+              />
+            </label>
+          ) : null}
         </ConfirmDialog>
       </Portal>
       <Portal>

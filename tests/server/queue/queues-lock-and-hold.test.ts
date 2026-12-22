@@ -188,3 +188,21 @@ describe("queues payment lock lease & manual-review hold fallback (#276)", () =>
     }
   });
 });
+
+describe("clearPendingManualReviewHold", () => {
+  it("drops the queued retries too, and goes on past one that is running", async () => {
+    vi.clearAllMocks();
+    mockRedisDel.mockResolvedValue(1);
+    const running = { remove: vi.fn().mockRejectedValue(new Error("job is locked")) };
+    const waiting = { remove: vi.fn().mockResolvedValue(undefined) };
+    const jobs: Record<string, unknown> = {
+      "pay_1-manual-review-0": running,
+      "pay_1-manual-review-3": waiting,
+    };
+    mockQueueGetJob.mockImplementation(async (id: string) => jobs[id]);
+    const { clearPendingManualReviewHold } = await import("@/server/queue/queues");
+    await clearPendingManualReviewHold("pay_1");
+    expect(mockRedisDel).toHaveBeenCalledWith("heypay:manual-review-hold:pay_1");
+    expect(waiting.remove).toHaveBeenCalled();
+  });
+});

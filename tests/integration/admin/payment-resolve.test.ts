@@ -28,6 +28,7 @@ import { POST } from "@/app/api/admin/payments/[id]/resolve/route";
 import { POST as RETRY } from "@/app/api/admin/payments/[id]/retry/route";
 import {
   escalatePayoutManualReview,
+  processSettleJob,
   isPaymentUnderManualReview,
   resolvePayoutManualReview,
 } from "@/server/queue/jobs/settle";
@@ -177,6 +178,39 @@ describe("POST /api/admin/payments/[id]/resolve", () => {
     await resolvePayoutManualReview(id, { outcome: "paid", payoutRef: "tr_x" }, admin);
     await escalatePayoutManualReview(await reload(id), "payout_response_mismatch");
     expect(await isPaymentUnderManualReview(id)).toBe(true);
+  });
+
+  it("stays answered when an earlier attempt to save the hold runs again", async () => {
+    await asAdmin();
+    const id = await heldPayment();
+    const { reference } = await reload(id);
+    const reason = "payout_lookup_inconclusive";
+    const saved = { reference, reason, decidedAt: new Date(Date.now() - 1_000).toISOString() };
+    expect((await call(id, { outcome: "not_paid" })).status).toBe(200);
+    enqueue.mockClear();
+
+    await processSettleJob({ data: { paymentId: id, persistManualReview: saved } });
+    expect(await isPaymentUnderManualReview(id)).toBe(false);
+    expect((await reload(id)).failureReason).not.toMatch(/^manual_review:/);
+    expect(enqueue).toHaveBeenCalledWith(id, { delayMs: expect.any(Number) }); // settlement goes on
+
+    // A hold decided after the answer is a new one.
+    const later = { ...saved, decidedAt: new Date(Date.now() + 1_000).toISOString() };
+    await processSettleJob({ data: { paymentId: id, persistManualReview: later } });
+    expect(await isPaymentUnderManualReview(id)).toBe(true);
+  });
+
+  it("paid: a transfer for another amount counts only when the admin names that amount", async () => {
+    await asAdmin();
+    const id = await heldPayment("tr_short");
+    getPayoutStatus.mockResolvedValue({ state: "SETTLED", netPhp: dec("95.00") });
+    expect((await call(id, { outcome: "paid" })).status).toBe(409);
+    expect((await call(id, { outcome: "paid", paidPhp: "96" })).status).toBe(409);
+    expect((await call(id, { outcome: "paid", paidPhp: "0" })).status).toBe(400);
+    expect((await call(id, { outcome: "paid", paidPhp: "95" })).status).toBe(200);
+    await processSettleJob({ data: { paymentId: id } });
+    const p = await reload(id);
+    expect([p.status, p.netSettledPhp?.toFixed(2)]).toEqual(["SETTLED", "95.00"]);
   });
 
   it("does not let a retry around the hold", async () => {

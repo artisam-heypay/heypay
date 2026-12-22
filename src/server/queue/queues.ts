@@ -9,6 +9,8 @@ export interface ManualReviewPersistPayload {
   reference: string;
   reason: string;
   metadata?: Record<string, string | number | boolean | null | undefined>;
+  /** When the hold was decided (ISO). An admin's later answer outranks it. */
+  decidedAt?: string;
 }
 
 export interface SettleJobData {
@@ -311,6 +313,7 @@ export async function getPendingManualReviewHold(
           reference: parsed.reference,
           reason: parsed.reason,
           metadata: parsed.metadata,
+          decidedAt: parsed.decidedAt,
         };
       }
     }
@@ -354,9 +357,17 @@ export async function getPendingManualReviewHold(
   return null;
 }
 
+/** Drops a pending hold from both places it can be: its key and its queued retries. */
 export async function clearPendingManualReviewHold(paymentId: string): Promise<void> {
   await withCommandTimeout(
-    bullConnection.del(pendingHoldKey(paymentId)),
+    Promise.all([
+      bullConnection.del(pendingHoldKey(paymentId)),
+      ...Array.from({ length: MAX_MANUAL_REVIEW_SLOTS }, async (_, i) => {
+        const job = await settleQueue.getJob(manualReviewSlotId(paymentId, i));
+        // A retry that is running right now cannot be removed; it is done after this.
+        await job?.remove().catch(() => {});
+      }),
+    ]),
     REDIS_HOLD_CMD_TIMEOUT_MS,
     "clearPendingManualReviewHold",
   );

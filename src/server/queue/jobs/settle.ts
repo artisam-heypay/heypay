@@ -93,6 +93,8 @@ export { MANUAL_REVIEW_FAILURE_PREFIX, isManualReviewFailureReason };
 const MANUAL_REVIEW_PERSIST_RETRY_MS = 5_000;
 /** Delay when another worker replica currently holds the distributed payment lock. */
 const PAYMENT_LOCK_CONTENTION_RETRY_MS = 2_000;
+/** How soon settlement goes on after a saved hold turns out to be answered. */
+const ANSWERED_HOLD_RESUME_MS = 1_000;
 
 export const NOT_MANUAL_REVIEW_FILTER = {
   OR: [
@@ -378,6 +380,7 @@ export async function processSettleJob(job: { data: SettleJobData }): Promise<vo
           { id: paymentId, reference: pendingHold.reference },
           pendingHold.reason,
           pendingHold.metadata,
+          pendingHold.decidedAt ?? new Date(0).toISOString(),
         );
         return;
       }
@@ -966,6 +969,19 @@ async function hasOpenReview(
   return last !== null && last.action !== PAYOUT_MANUAL_REVIEW_RESOLVED_ACTION;
 }
 
+/** Whether an admin has answered a hold on the payment since `savedAt`. */
+async function answeredSince(paymentId: string, savedAt: string): Promise<boolean> {
+  const answer = await db.auditLog.findFirst({
+    where: {
+      action: PAYOUT_MANUAL_REVIEW_RESOLVED_ACTION,
+      target: paymentId,
+      createdAt: { gte: savedAt },
+    },
+    select: { id: true },
+  });
+  return answer !== null;
+}
+
 async function isUnderManualReview(
   client: {
     auditLog: Pick<typeof db.auditLog, "findFirst">;
@@ -992,22 +1008,32 @@ async function isUnderManualReview(
  * fails transiently, writes the pending hold to shared Redis BEFORE releasing the
  * lock and schedules a dedicated `persistManualReview` retry job so no worker can
  * poll the rail or settle before the hold is committed in Postgres.
+ *
+ * `savedAt` is given when an earlier hold is written again after such a failure. An
+ * admin may have answered it since, and then it is dropped and settlement goes on.
  */
 export async function escalatePayoutManualReview(
   p: { id: string; reference: string },
   reason: string,
   metadata: Record<string, string | number | boolean | null | undefined> = {},
+  savedAt?: string,
 ): Promise<boolean> {
   return withLocalPaymentLock(p.id, async () => {
     const payload: ManualReviewPersistPayload = {
       reference: p.reference,
       reason,
       metadata,
+      decidedAt: savedAt ?? new Date().toISOString(),
     };
     const lockResult = await withDistributedPaymentLock(p.id, async () => {
       const holdReason = `${MANUAL_REVIEW_FAILURE_PREFIX}${reason}`;
       let persistedNewAudit = false;
       try {
+        if (savedAt && (await answeredSince(p.id, savedAt))) {
+          await clearPendingManualReviewHoldEverywhere(p.id);
+          await safeEnqueueSettle(p.id, ANSWERED_HOLD_RESUME_MS);
+          return true;
+        }
         const persist = async (tx: {
           auditLog: Pick<typeof db.auditLog, "findFirst" | "create">;
           payment?: Partial<Pick<typeof db.payment, "updateMany">>;
@@ -1130,13 +1156,21 @@ async function payoutOnRecord(p: PaymentWithRels): Promise<string | null> {
 }
 
 /** What an admin found at the rail for a payment on hold. */
-export type HeldPaymentAnswer = { outcome: "paid"; payoutRef?: string } | { outcome: "not_paid" };
+export type HeldPaymentAnswer =
+  | {
+      outcome: "paid";
+      payoutRef?: string;
+      /** The amount the merchant got, when the admin accepts one other than the payment's. */
+      paidPhp?: string;
+    }
+  | { outcome: "not_paid" };
 
 /**
  * Ends a manual-review hold with an admin's answer. "paid" names the transfer that
  * paid the merchant, and settlement then finishes the payment. "not_paid" refunds
  * the payer. The rail is asked first wherever a transfer is known, and an answer it
- * contradicts is refused.
+ * contradicts is refused. A transfer for another amount than the payment's counts
+ * only when the admin names that amount.
  */
 export async function resolvePayoutManualReview(
   paymentId: string,
@@ -1166,7 +1200,8 @@ export async function resolvePayoutManualReview(
       if (status?.madeFor && status.madeFor !== p.reference) {
         throw conflict(`Transfer ${payoutRef} was made for payment ${status.madeFor}.`);
       }
-      const paid = status?.state === "SETTLED" && status.netPhp?.equals(p.amountPhp.toString());
+      const expectedPhp = (answer.outcome === "paid" && answer.paidPhp) || p.amountPhp.toString();
+      const paid = status?.state === "SETTLED" && status.netPhp?.equals(expectedPhp);
       const contradicted = status !== null && status.state !== "FAILED";
       if (answer.outcome === "paid" ? !paid : contradicted) {
         const amount = status?.netPhp ? ` for ₱${status.netPhp.toFixed(2)}` : "";
@@ -1196,7 +1231,11 @@ export async function resolvePayoutManualReview(
           actorId: actor.id,
           action: PAYOUT_MANUAL_REVIEW_RESOLVED_ACTION,
           target: p.id,
-          metadata: { reference: p.reference, ...answer },
+          metadata: {
+            reference: p.reference,
+            ...answer,
+            ...(answer.outcome === "paid" && { payoutRef }),
+          },
           ip: actor.ip,
         },
       });
@@ -1497,6 +1536,16 @@ async function stepCheckPayout(p: PaymentWithRels): Promise<void> {
   await markSettled(p, status);
 }
 
+/** The amount an admin accepted for the payment's transfer, when it was not the payment's own. */
+async function acceptedAmount(p: PaymentWithRels): Promise<string | null> {
+  const answer = await db.auditLog.findFirst({
+    where: { action: PAYOUT_MANUAL_REVIEW_RESOLVED_ACTION, target: p.id },
+    orderBy: { createdAt: "desc" },
+    select: { metadata: true },
+  });
+  return (answer?.metadata as { paidPhp?: string } | null | undefined)?.paidPhp ?? null;
+}
+
 /**
  * PAYOUT_SUBMITTED → SETTLED. Returns false when the escrow release has to be
  * retried first (or when reported settlement amount contradicts `amountPhp`),
@@ -1512,7 +1561,7 @@ async function markSettled(
   // escrow-deadline cancelPayout -> SETTLED branch). Skipped only for Xendit
   // test-mode fastSettle, where the payout is still PENDING at the rail.
   if (detail.fastSettle !== true) {
-    const expectedPhp = dec(p.amountPhp.toString());
+    const expectedPhp = dec((await acceptedAmount(p)) ?? p.amountPhp.toString());
     if (
       !status.netPhp ||
       !status.netPhp.isFinite() ||

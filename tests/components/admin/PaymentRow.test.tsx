@@ -112,6 +112,30 @@ describe("PaymentRow", () => {
     expect(screen.queryByText(/On hold/)).toBeNull();
   });
 
+  it("lets an admin accept the amount the merchant really got", async () => {
+    render(
+      <table>
+        <tbody>
+          <PaymentRow row={{ ...row, failureReason: "manual_review:payout_amount_mismatch" }} />
+        </tbody>
+      </table>,
+    );
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ status: "PAYOUT_SUBMITTED" }), { status: 200 }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Merchant was paid" }));
+    fireEvent.change(screen.getByLabelText(/pesos the merchant got/i), {
+      target: { value: "95" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /confirm paid/i }));
+    await waitFor(() =>
+      expect(fetch).toHaveBeenLastCalledWith(
+        "/api/admin/payments/p1/resolve",
+        expect.objectContaining({ body: JSON.stringify({ outcome: "paid", paidPhp: "95" }) }),
+      ),
+    );
+  });
+
   it("retry asks for confirmation then POSTs", async () => {
     render(
       <table>
