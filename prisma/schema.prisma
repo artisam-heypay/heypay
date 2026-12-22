@@ -195,9 +195,9 @@ model WalletTransaction {
   @@index([walletId, asset, createdAt])
 }
 
-/// A swap that was sent and that Horizon could not then confirm or rule out.
-/// Its amount and fee stay on hold in the wallet; the reconcile job looks the
-/// hash up again and either records the swap or frees the holds.
+/// A swap, written down just before it is sent, with its amount and fee on hold in
+/// the wallet. The request that sends it normally ends it. If that request cannot,
+/// the reconcile job looks the hash up and either records the swap or frees the holds.
 model UnconfirmedSwap {
   id         String          @id @default(cuid())
   walletId   String

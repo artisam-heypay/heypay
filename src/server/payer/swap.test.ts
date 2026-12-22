@@ -23,7 +23,13 @@ vi.mock("@/server/stellar/wallet", async (importOriginal) => ({
   walletService: {
     canReceive: (pk: string, asset: string) => canReceive(pk, asset),
     lockedXlm: (pk: string) => lockedXlm(pk),
-    swap: (input: unknown) => swap(input),
+    // As the real one does: the hash is handed over before anything is sent.
+    swap: async ({ beforeSend, ...input }: { beforeSend: (hash: string) => Promise<void> }) => {
+      const sent = swap(input);
+      const { txHash } = await sent.catch(() => ({ txHash: HASH }));
+      await beforeSend(txHash);
+      return sent;
+    },
     swapOutcome: (txHash: string, sentBy: Date) => swapOutcome(txHash, sentBy),
   },
 }));
@@ -407,6 +413,37 @@ describe("executeSwap", () => {
     ).toEqual({ status: 409, reason: "failed" });
     expect(await balancesOf(wallet.id)).toMatchObject({ xlm: "100.0000000", xlmHeld: "0.0000000" });
     expect(await ledger(wallet.id)).toEqual([]);
+  });
+
+  it("finishes a swap that went through but could not be written down", async () => {
+    const { user, wallet } = await makePayer({ cachedXlm: "100.0000000" });
+    const result = {
+      txHash: HASH,
+      ok: true,
+      sent: dec("10"),
+      received: dec("9.4458598"),
+      feeXlm: dec(FEE),
+      failure: null,
+    };
+    const transaction = vi.spyOn(db, "$transaction");
+    swap.mockImplementation(async () => {
+      transaction.mockRejectedValueOnce(new Error("connection lost"));
+      return result;
+    });
+    expect(
+      await refusal(
+        executeSwap({ userId: user.id, from: "XLM", amount: dec("10"), minReceived: dec("9") }),
+      ),
+    ).toEqual({ status: 409, reason: "unconfirmed" });
+    transaction.mockRestore();
+    swapOutcome.mockResolvedValue({ state: "landed", result });
+    await resolveUnconfirmedSwaps();
+    expect(await balancesOf(wallet.id)).toEqual({
+      xlm: "89.9999900",
+      xlmHeld: "0.0000000",
+      usdc: "9.4458598",
+      usdcHeld: "0.0000000",
+    });
   });
 
   it("keeps the holds when it cannot be told whether the swap went through", async () => {
