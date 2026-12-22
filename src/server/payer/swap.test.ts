@@ -29,6 +29,7 @@ vi.mock("@/server/stellar/wallet", async (importOriginal) => ({
 }));
 
 import { SwapOutcomeUnknownError } from "@/server/stellar/wallet";
+import { reserveAsset } from "@/server/wallet/balances";
 import {
   executeSwap,
   getPayerSwaps,
@@ -119,6 +120,30 @@ describe("quoteSwap", () => {
 });
 
 describe("executeSwap", () => {
+  it("does not swap what a payment is setting aside at the same moment", async () => {
+    const { user, wallet } = await makePayer({
+      cachedXlm: "100",
+      assets: { USDC: { cached: "2" } },
+    });
+    const swapping = await db.$transaction(async (tx) => {
+      await reserveAsset(tx, wallet.id, "XLM", dec("95"));
+      const result = refusal(
+        executeSwap({
+          userId: user.id,
+          from: "XLM",
+          amount: dec("10"),
+          minReceived: dec("9.3514012"),
+        }),
+      );
+      result.catch(() => {}); // judged below, once the payment has let go
+      await new Promise((resolve) => setTimeout(resolve, 300)); // let it reach the balance
+      return { result };
+    });
+    expect(await swapping.result).toMatchObject({ reason: "insufficient_balance" });
+    expect(swap).not.toHaveBeenCalled();
+    expect((await balancesOf(wallet.id)).xlmHeld).toBe("95.0000000");
+  });
+
   it("swaps XLM for USDC with a strict send and records what the chain says moved", async () => {
     const { user, wallet } = await makePayer({
       cachedXlm: "100.0000000",

@@ -15,6 +15,7 @@ vi.mock("@/server/stellar/wallet", () => ({
   walletService: { lockedXlm: (pk: string) => lockedXlm(pk) },
 }));
 
+import { reserveAsset } from "@/server/wallet/balances";
 import { confirmPayment } from "./confirm";
 
 /** A quoted USDC payment of 1.6039 USDC, with the payer's balances as given. */
@@ -86,6 +87,23 @@ describe("confirmPayment", () => {
       await db.paymentEvent.count({ where: { paymentId: payment.id, toStatus: "AUTHORIZED" } }),
     ).toBe(1);
     expect(enqueueSettle).toHaveBeenCalledWith(payment.id);
+  });
+
+  it("does not spend what a swap is setting aside at the same moment", async () => {
+    const { user, wallet, payment } = await makeQuoted({ cachedXlm: "100" });
+    const confirming = await db.$transaction(async (tx) => {
+      await reserveAsset(tx, wallet.id, "XLM", dec("95"));
+      const result = confirmPayment({
+        paymentId: payment.id,
+        payerId: user.id,
+        idemKey: randomUUID(),
+      }).catch((err: unknown) => err);
+      await new Promise((resolve) => setTimeout(resolve, 300)); // let it reach the balance
+      return { result };
+    });
+    expect(await confirming.result).toMatchObject({ status: 409 });
+    const w = await db.custodialWallet.findUniqueOrThrow({ where: { id: wallet.id } });
+    expect(w.reservedXlm.toFixed(7)).toBe("95.0000000");
   });
 
   it("rejects an expired quote with conflict (409) and reserves nothing", async () => {

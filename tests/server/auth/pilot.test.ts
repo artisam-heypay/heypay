@@ -16,6 +16,7 @@ vi.mock("@/server/queue/queues", () => ({ enqueueSettle: vi.fn(async () => {}) }
 vi.mock("@/server/email/send", () => ({ sendEmail: vi.fn(async () => undefined) }));
 
 import { redis } from "@/server/redis";
+import type { PaymentStatus } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import { sendEmail } from "@/server/email/send";
 import { hashPassword } from "@/server/auth/password";
@@ -202,7 +203,7 @@ it("ends a session already open when its email comes off the list", async () => 
 });
 
 describe("a payer taken off the list", () => {
-  const payment = (payerId: string, status: "REFUND_PENDING" | "REFUNDED" | "QUOTED") =>
+  const payment = (payerId: string, status: PaymentStatus) =>
     db.payment.create({
       data: {
         reference: `TXN-${status}`,
@@ -229,6 +230,20 @@ describe("a payer taken off the list", () => {
     await db.payment.update({ where: { id }, data: { status: "REFUNDED" } });
     expect(await getSessionUser()).toBeNull();
     expect(await signIn("stranger@example.com")).toEqual([403, "not_invited"]);
+  });
+
+  it.each([
+    ["AUTHORIZED", 200],
+    ["STELLAR_SUBMITTED", 200],
+    ["STELLAR_CONFIRMED", 200],
+    ["PAYOUT_SUBMITTED", 200],
+    ["SETTLED", 403],
+    ["FAILED", 403],
+    ["CANCELLED", 403],
+  ] as const)("with a payment in %s, signing in answers %i", async (status, expected) => {
+    const user = await makeUser("stranger@example.com");
+    await payment(user.id, status);
+    expect((await signIn("stranger@example.com"))[0]).toBe(expected);
   });
 
   it("gets no access from a quote, or from someone else's payment", async () => {

@@ -87,6 +87,18 @@ describe("POST /api/auth/login", () => {
     expect(sixth.status).toBe(429); // locked even though the password is now correct
   });
 
+  it("limits how many accounts one address can try through the sign-in form", async () => {
+    const attempt = async (username: string) => {
+      const data = new FormData();
+      data.set("username", username);
+      data.set("password", "supersecret1");
+      return (await loginAction({}, data)).error;
+    };
+    for (let i = 0; i < 20; i++) expect(await attempt(`ghost${i}`)).toMatch(/Invalid/);
+    expect(await attempt("alice")).toBeTruthy();
+    expect(cookieJar.get(SESSION_COOKIE)).toBeUndefined();
+  });
+
   it("counts wrong passwords on the sign-in form towards the same lock", async () => {
     const form = async (password: string) => {
       const data = new FormData();
