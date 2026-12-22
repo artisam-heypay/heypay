@@ -6,7 +6,7 @@ import { dec, Decimal } from "@/lib/money";
 import { isIssuedAsset } from "@/lib/assets";
 import { conflict, forbidden, notFound } from "@/lib/errors";
 import type { PayingWalletChange } from "@/lib/payment-refusal";
-import { getAssetBalance, reserveAsset } from "@/server/wallet/balances";
+import { getAssetBalance, lockWallet, reserveAsset } from "@/server/wallet/balances";
 import { escrowAppliesTo, escrowFeeEstimateXlm } from "@/server/stellar/escrow-config";
 import { walletService } from "@/server/stellar/wallet";
 import { ownWalletAccount } from "@/server/wallet/external";
@@ -68,6 +68,7 @@ export async function confirmPayment(input: ConfirmPaymentInput): Promise<Confir
         payerId: payment.payerId,
         amountPhp: dec(payment.amountPhp.toString()),
       });
+      await lockWallet(tx, wallet.id);
       const balance = await getAssetBalance(tx, wallet.id, asset);
       const needed = isIssuedAsset(asset) ? assetHold : assetHold.plus(escrowFee);
       // Refused inside the transaction, before anything is held: a throw here

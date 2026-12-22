@@ -35,6 +35,7 @@ import {
   creditAsset,
   debitAsset,
   getAssetBalance,
+  lockWallet,
   releaseAsset,
   reserveAsset,
 } from "@/server/wallet/balances";
@@ -290,6 +291,7 @@ export async function executeSwap(input: {
   const locked = await walletService.lockedXlm(wallet.stellarPublicKey);
 
   await db.$transaction(async (tx) => {
+    await lockWallet(tx, wallet.id);
     const xlm = await getAssetBalance(tx, wallet.id, "XLM");
     const spendableXlm = Decimal.max(xlm.available.minus(locked), 0);
     if (from === "XLM") {
