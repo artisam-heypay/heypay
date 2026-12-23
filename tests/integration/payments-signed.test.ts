@@ -203,6 +203,24 @@ describe("POST /api/payments/[id]/signed", () => {
     await expectUntouched(payment.id);
   });
 
+  it("refuses a deposit for a store order that has expired, and sends nothing", async () => {
+    const { own, payment } = await makeQuoted();
+    const checkout = await db.checkout.create({
+      data: {
+        id: `chk_${"0a".repeat(10)}`,
+        merchantId: payment.merchantId!,
+        mode: "LIVE",
+        orderRef: "12",
+        amountPhp: payment.amountPhp,
+        qrPayload: "QR",
+        expiresAt: new Date(0),
+      },
+    });
+    await db.payment.update({ where: { id: payment.id }, data: { checkoutId: checkout.id } });
+    expect((await post(payment.id, { xdr: signedDeposit(payment, own).xdr })).status).toBe(409);
+    await expectUntouched(payment.id);
+  });
+
   it("refuses a merchant suspended while the deposit is checked, and sends nothing", async () => {
     const { own, payment } = await makeQuoted();
     holdsAsset.mockImplementationOnce(async () => {

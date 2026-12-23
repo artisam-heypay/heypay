@@ -68,6 +68,8 @@ function buildFailure(err: unknown): string {
 export function ConfirmPayment(props: {
   paymentId: string;
   merchantId: string | null;
+  /** The store's checkout this pays: a new quote has to pay the same one. */
+  checkoutId?: string | null;
   asset: string;
   assetOptions: ConfirmAssetOption[];
   amountPhp: string;
@@ -139,8 +141,9 @@ export function ConfirmPayment(props: {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          merchantId: props.merchantId,
-          amountPhp: props.amountPhp,
+          ...(props.checkoutId
+            ? { checkoutId: props.checkoutId }
+            : { merchantId: props.merchantId, amountPhp: props.amountPhp }),
           asset,
         }),
       });

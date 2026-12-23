@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { lookupSession, SESSION_COOKIE } from "@/server/auth/sessions";
 import { evaluateAccess } from "@/lib/route-roles";
+import { isPayLink, PAY_LINK_COOKIE, PAY_LINK_TTL_SEC } from "@/lib/auth-redirect";
 import { applySecurityHeaders } from "@/lib/security-headers";
 import { isLanternEnabled, LANTERN_FRAME_COOKIE } from "@/lib/lantern";
 
@@ -17,6 +18,16 @@ export async function proxy(req: NextRequest): Promise<NextResponse> {
     url.pathname = "/login";
     url.searchParams.set("next", pathname);
     res = NextResponse.redirect(url);
+    // A store's payment link has to survive the sign-in (auth/after-sign-in.ts).
+    if (isPayLink(pathname)) {
+      res.cookies.set(PAY_LINK_COOKIE, pathname, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "lax",
+        path: "/",
+        maxAge: PAY_LINK_TTL_SEC,
+      });
+    }
   } else if (decision === "forbidden") {
     // The branded page, with a way back to the account's own dashboard; the
     // address bar keeps the URL that was asked for.

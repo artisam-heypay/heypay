@@ -83,6 +83,7 @@ export default async function ConfirmPaymentPage({
       <ConfirmPayment
         paymentId={payment.id}
         merchantId={payment.merchantId}
+        checkoutId={payment.checkoutId}
         asset={payment.asset}
         assetOptions={assetOptions}
         amountPhp={payment.amountPhp.toFixed(2)}

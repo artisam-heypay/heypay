@@ -7,7 +7,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { clientIp } from "@/lib/net";
-import { dashboardPath } from "@/lib/auth-redirect";
+import { afterSignInPath } from "@/server/auth/after-sign-in";
 import { audit } from "@/server/auth/audit";
 import { createSession } from "@/server/auth/sessions";
 import { captureUserEvent } from "@/server/observability/analytics";
@@ -104,5 +104,5 @@ async function finish(
     ip,
   });
   captureUserEvent(created ? "user_signed_up" : "user_logged_in", user, { method: "google" });
-  return seeOther(dashboardPath(user.role));
+  return seeOther(await afterSignInPath(user.role));
 }

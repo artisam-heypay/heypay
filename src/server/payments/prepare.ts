@@ -15,6 +15,7 @@ import { escrowAppliesTo, escrowContractId } from "@/server/stellar/escrow-confi
 import { escrowHoldsAsset, escrowJobId, toStroops } from "@/server/stellar/escrow";
 import { getNetworkPassphrase } from "@/server/stellar/horizon";
 import { walletService } from "@/server/stellar/wallet";
+import { assertCheckoutPayable } from "@/server/merchant/checkouts";
 import { assertTakesPayments } from "@/server/merchant/review";
 import { ownWalletAccount } from "@/server/wallet/external";
 import { ownWalletCannotHold } from "./own-wallet";
@@ -64,6 +65,7 @@ export async function prepareEscrowDeposit(input: {
     payerId: payment.payerId,
     amountPhp: dec(payment.amountPhp.toString()),
   });
+  await assertCheckoutPayable(db, payment);
 
   const asset = payment.asset;
   const contractId = escrowContractId(asset);

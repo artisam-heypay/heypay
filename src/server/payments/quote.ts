@@ -3,7 +3,6 @@ import "server-only";
 import { dec, phpToAsset, Decimal } from "@/lib/money";
 import { db } from "@/server/db";
 import { rail } from "@/server/rails";
-import { INSTAPAY_MAX_CENTAVOS } from "@/server/rails/paymongo";
 import { walletService } from "@/server/stellar/wallet";
 import { escrowAppliesTo, escrowFeeEstimateXlm } from "@/server/stellar/escrow-config";
 import { withRetry } from "@/lib/retry";
@@ -13,6 +12,7 @@ import { assertAssetEnabled, enabledAssets, isIssuedAsset, type PaymentAsset } f
 import { getAssetBalance } from "@/server/wallet/balances";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
 import { assertOwnWalletFunds, ownWalletRouteRefused } from "./own-wallet";
+import { assertWithinPayoutLimit } from "./payout-limit";
 import { assertWithinPilotLimits } from "./pilot-limits";
 import { newPaymentReference } from "./reference";
 import { paymentRefused } from "./refusal";
@@ -28,6 +28,8 @@ export type CreateQuoteInput = {
   merchantId: string;
   amountPhp: Decimal;
   asset?: PaymentAsset;
+  /** The merchant's checkout this pays, already checked to be payable. */
+  checkoutId?: string;
 };
 export type CreateQuoteResult = {
   paymentId: string;
@@ -115,16 +117,7 @@ export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteR
 
   await assertMerchantPayable(input.merchantId);
 
-  const railEnv = (process.env.PAYMENT_RAIL ?? "")
-    .trim()
-    .replace(/^["']+|["']+$/g, "")
-    .toLowerCase();
-  const instaPayMaxPhp = dec(INSTAPAY_MAX_CENTAVOS).dividedBy(100);
-  if (railEnv === "paymongo" && input.amountPhp.greaterThan(instaPayMaxPhp)) {
-    throw badRequest(
-      `Single merchant payouts over InstaPay are limited to ₱${instaPayMaxPhp.toFixed(2)}.`,
-    );
-  }
+  assertWithinPayoutLimit(input.amountPhp);
 
   const { wallet, own } = await payingWallet(input.payerId);
 
@@ -168,6 +161,7 @@ export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteR
         reference: newPaymentReference(),
         payerId: input.payerId,
         merchantId: input.merchantId,
+        checkoutId: input.checkoutId,
         asset,
         amountPhp: input.amountPhp.toFixed(2),
         quotedRate: rate.toFixed(8),

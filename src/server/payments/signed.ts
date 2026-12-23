@@ -27,6 +27,7 @@ import {
   toStroops,
   type SendOutcome,
 } from "@/server/stellar/escrow";
+import { claimCheckout } from "@/server/merchant/checkouts";
 import { assertTakesPayments, MERCHANT_TAKES_PAYMENTS } from "@/server/merchant/review";
 import { ownWalletAccount } from "@/server/wallet/external";
 import { claimWithinPilotLimits } from "./pilot-limits";
@@ -192,6 +193,7 @@ export async function acceptSignedDeposit(input: {
       payerId: payment.payerId,
       amountPhp: dec(payment.amountPhp.toString()),
     });
+    await claimCheckout(client, payment);
     const claimed = await client.payment.updateMany({
       where: { id: payment.id, status: "QUOTED", stellarTxHash: null },
       data: { stellarTxHash: txHash, escrowJobId: jobIdHex, externalPublicKey: from },

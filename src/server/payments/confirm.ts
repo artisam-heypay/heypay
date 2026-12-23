@@ -6,6 +6,7 @@ import { dec, Decimal } from "@/lib/money";
 import { isIssuedAsset } from "@/lib/assets";
 import { conflict, forbidden, notFound } from "@/lib/errors";
 import type { PayingWalletChange } from "@/lib/payment-refusal";
+import { claimCheckout } from "@/server/merchant/checkouts";
 import { assertTakesPayments, MERCHANT_TAKES_PAYMENTS } from "@/server/merchant/review";
 import { getAssetBalance, lockWallet, reserveAsset } from "@/server/wallet/balances";
 import { escrowAppliesTo, escrowFeeEstimateXlm } from "@/server/stellar/escrow-config";
@@ -75,6 +76,7 @@ export async function confirmPayment(input: ConfirmPaymentInput): Promise<Confir
         payerId: payment.payerId,
         amountPhp: dec(payment.amountPhp.toString()),
       });
+      await claimCheckout(tx, payment);
       await lockWallet(tx, wallet.id);
       const balance = await getAssetBalance(tx, wallet.id, asset);
       const needed = isIssuedAsset(asset) ? assetHold : assetHold.plus(escrowFee);

@@ -3,6 +3,7 @@ import jsQR from "jsqr";
 import sharp from "sharp";
 import { badRequest } from "@/lib/errors";
 import { crc16ccitt } from "./crc";
+import { checkoutIdIn } from "./encode";
 import { parseTemplate, parseTlv, toMap } from "./tlv";
 
 export type QrphDecoded = {
@@ -16,6 +17,8 @@ export type QrphDecoded = {
   country: string;
   currency: string;
   amountPhp?: string;
+  /** The HeyPay checkout the code was made for. Not proof of one: look it up. */
+  checkoutId?: string;
   crcValid: boolean;
 };
 
@@ -88,6 +91,7 @@ export function decodeQrph(raw: string): QrphDecoded {
     country: map["58"] ?? "PH",
     currency,
     amountPhp: map["54"],
+    checkoutId: checkoutIdIn(map["62"]),
     crcValid: true,
   };
 }

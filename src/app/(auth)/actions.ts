@@ -15,7 +15,7 @@ import {
   verifySignup,
 } from "@/server/auth/signup";
 import { captureUserEvent } from "@/server/observability/analytics";
-import { dashboardPath } from "@/lib/auth-redirect";
+import { afterSignInPath } from "@/server/auth/after-sign-in";
 
 export type AuthState = { error?: string; notice?: string };
 
@@ -54,7 +54,7 @@ export async function loginAction(_prev: AuthState, formData: FormData): Promise
   } catch (err) {
     return refusal(err);
   }
-  redirect(dashboardPath(user.role)); // throws NEXT_REDIRECT — must be outside try/catch
+  redirect(await afterSignInPath(user.role)); // throws NEXT_REDIRECT — must be outside try/catch
 }
 
 // Step one of email sign-up: emails a 6-digit code, then shows the page that asks for it.
@@ -87,7 +87,7 @@ export async function verifySignupAction(_prev: AuthState, formData: FormData): 
   } catch (err) {
     return refusal(err);
   }
-  redirect(dashboardPath(user.role));
+  redirect(await afterSignInPath(user.role));
 }
 
 export async function resendSignupCodeAction(): Promise<AuthState> {

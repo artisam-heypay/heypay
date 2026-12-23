@@ -14,6 +14,8 @@ import { PayWithChoice, type PayChoice } from "./PayWithChoice";
 type Decoded = {
   merchant: { id: string; businessName?: string | null } | null;
   decoded: { amountPhp?: string | null };
+  /** Set when the code is a store's checkout, which has a page of its own. */
+  checkoutId?: string | null;
 };
 
 /** What a quote pays: a HeyPay merchant. */
@@ -117,6 +119,10 @@ export function Scanner({
       const data = (await res.json()) as Decoded;
       // The code is read: what comes next is not the scan view, so the camera is done.
       stopCamera();
+      if (data.checkoutId) {
+        router.push(`/payer/checkout/${data.checkoutId}`);
+        return;
+      }
       if (!data.merchant) {
         setNotRegistered(true);
         return;

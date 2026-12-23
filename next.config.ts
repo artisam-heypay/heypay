@@ -19,6 +19,8 @@ const nextConfig: NextConfig = {
       .replace("://us.i.", "://us-assets.i.")
       .replace("://eu.i.", "://eu-assets.i.");
     return [
+      // The merchant API's public address.
+      { source: "/v1/:path*", destination: "/api/v1/:path*" },
       { source: "/ingest/static/:path*", destination: `${assets}/static/:path*` },
       { source: "/ingest/array/:path*", destination: `${assets}/array/:path*` },
       { source: "/ingest/:path*", destination: `${ingest}/:path*` },
