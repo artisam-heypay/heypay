@@ -3,7 +3,6 @@ import { railPayload } from "@/server/observability/payment-trail";
 import { xenditChannelFor } from "@/server/rails/xendit-channels";
 import { __resetHorizonForTests, getHorizon, getNetworkPassphrase } from "@/server/stellar/horizon";
 import { assetIssuer } from "@/server/stellar/assets";
-import { qrRail } from "@/server/rails/qr";
 
 const MAINNET_PASSPHRASE = "Public Global Stellar Network ; September 2015";
 const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
@@ -16,7 +15,6 @@ const ENV_KEYS = [
   "STELLAR_HORIZON_URL",
   "SOROBAN_RPC_URL",
   "USDC_ASSET_ISSUER",
-  "QR_PAYOUT_RAIL",
   "PAYMONGO_SECRET_KEY",
   "PAYMONGO_ALLOW_LIVE_ON_TESTNET",
 ] as const;
@@ -60,22 +58,6 @@ describe("mainnet isolation & security guards (#274 / #276)", () => {
     process.env.STELLAR_NETWORK_PASSPHRASE = MAINNET_PASSPHRASE;
     delete process.env.USDC_ASSET_ISSUER;
     expect(assetIssuer("USDC")).toBeNull();
-  });
-
-  it("refuses QR_PAYOUT_RAIL=mock on mainnet", () => {
-    process.env.STELLAR_NETWORK = "mainnet";
-    process.env.STELLAR_NETWORK_PASSPHRASE = MAINNET_PASSPHRASE;
-    process.env.QR_PAYOUT_RAIL = "mock";
-    expect(() => qrRail()).toThrow(/not permitted on Stellar mainnet/i);
-  });
-
-  it("validates PayMongo key when QR_PAYOUT_RAIL=paymongo", () => {
-    process.env.STELLAR_NETWORK = "testnet";
-    process.env.STELLAR_NETWORK_PASSPHRASE = TESTNET_PASSPHRASE;
-    process.env.QR_PAYOUT_RAIL = "paymongo";
-    process.env.PAYMONGO_SECRET_KEY = "sk_live_not_allowed_on_testnet";
-    delete process.env.PAYMONGO_ALLOW_LIVE_ON_TESTNET;
-    expect(() => qrRail()).toThrow(/live key off Stellar mainnet/i);
   });
 
   it("does not resolve prototype keys in xenditChannelFor", () => {

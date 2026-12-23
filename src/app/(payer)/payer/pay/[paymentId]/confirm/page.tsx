@@ -15,7 +15,6 @@ import { walletService } from "@/server/stellar/wallet";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
 import { payeeCity, payeeName } from "@/lib/payee";
 import { ConfirmPayment } from "@/components/payer/ConfirmPayment";
-import { UnverifiedPayeeNotice } from "@/components/payer/UnverifiedPayeeNotice";
 
 /**
  * What the payer's own account holds, read from the chain: HeyPay keeps no
@@ -79,13 +78,11 @@ export default async function ConfirmPaymentPage({
         {pilotNote && (
           <p className="mt-stack-sm text-body-sm text-on-surface-variant">{pilotNote}</p>
         )}
-        {!payment.merchant && <UnverifiedPayeeNotice />}
       </div>
 
       <ConfirmPayment
         paymentId={payment.id}
         merchantId={payment.merchantId}
-        qrRaw={payment.qrphRaw}
         asset={payment.asset}
         assetOptions={assetOptions}
         amountPhp={payment.amountPhp.toFixed(2)}

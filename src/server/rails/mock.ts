@@ -9,7 +9,6 @@ import {
   type PaymentRailProvider,
   type PayoutResult,
   type PayoutStatus,
-  type QrPayoutRail,
   type Quote,
 } from "@/server/rails/provider";
 
@@ -122,21 +121,3 @@ export function createMockProvider(
 }
 
 export const mockProvider: PaymentRailProvider = createMockProvider();
-
-/** Pays QR codes the way the mock pays banks, with the same forced-failure triggers. */
-export function createMockQrRail(cfg: { delayMs?: number } = {}): QrPayoutRail {
-  const payouts = createMockProvider(cfg);
-  return {
-    createQrPayout: ({ ref, phpAmount }) =>
-      payouts.createPayout({
-        ref,
-        phpAmount,
-        bank: { bankCode: "MOCK", accountName: "", accountNumber: "" },
-        receiptEmail: null,
-      }),
-    getPayoutStatus: (payoutRef) => payouts.getPayoutStatus(payoutRef),
-    cancelPayout: (payoutRef) => payouts.cancelPayout(payoutRef),
-  };
-}
-
-export const mockQrRail: QrPayoutRail = createMockQrRail();

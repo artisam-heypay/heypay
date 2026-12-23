@@ -13,13 +13,11 @@ import { PayWithChoice, type PayChoice } from "./PayWithChoice";
 
 type Decoded = {
   merchant: { id: string; businessName?: string | null } | null;
-  /** Set when no merchant owns the code but it can still be paid. */
-  recipient?: { name: string | null } | null;
   decoded: { amountPhp?: string | null };
 };
 
-/** What a quote pays: a HeyPay merchant, or the scanned code itself. */
-type PayTarget = { merchantId: string } | { qrRaw: string };
+/** What a quote pays: a HeyPay merchant. */
+type PayTarget = { merchantId: string };
 
 /** A payment that could not be started, kept so it can be tried in another asset. */
 type RefusedStart = {
@@ -119,17 +117,13 @@ export function Scanner({
       const data = (await res.json()) as Decoded;
       // The code is read: what comes next is not the scan view, so the camera is done.
       stopCamera();
-      const payTarget: PayTarget | null = data.merchant
-        ? { merchantId: data.merchant.id }
-        : data.recipient
-          ? { qrRaw: raw }
-          : null;
-      if (!payTarget) {
+      if (!data.merchant) {
         setNotRegistered(true);
         return;
       }
+      const payTarget: PayTarget = { merchantId: data.merchant.id };
       setTarget(payTarget);
-      setMerchantName(data.merchant?.businessName ?? data.recipient?.name ?? null);
+      setMerchantName(data.merchant.businessName ?? null);
       setAmountFromCode(Boolean(data.decoded.amountPhp));
       if (data.decoded.amountPhp) {
         await quoteAndGo(payTarget, data.decoded.amountPhp);

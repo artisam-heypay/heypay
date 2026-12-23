@@ -5,9 +5,6 @@ import { requireRole } from "@/server/auth/sessions";
 import { assertSameOrigin } from "@/server/auth/csrf";
 import { decodeQrph, decodeQrphImage, type QrphDecoded } from "@/server/qrph/decode";
 import { resolveMerchant } from "@/server/qrph/resolve";
-import { anyQrEnabled, unregisteredQrMaxPhp } from "@/server/rails/qr";
-import { pilotLimits } from "@/server/payments/pilot-limits";
-import { Decimal } from "@/lib/money";
 import { badRequest } from "@/lib/errors";
 import { captureUserEvent } from "@/server/observability/analytics";
 
@@ -50,23 +47,8 @@ export const POST = route(async (req) => {
           amountPhp: decoded.amountPhp ?? null,
         }
       : null,
-    // Set when no merchant owns the code but HeyPay can pay the code itself.
-    recipient:
-      !merchant && anyQrEnabled()
-        ? {
-            name: decoded.merchantName ?? null,
-            city: decoded.merchantCity ?? null,
-            maxPhp: qrMaxPhp().toFixed(2),
-          }
-        : null,
   });
 });
-
-/** The lower of the cap on unregistered codes and the pilot's cap on any payment. */
-function qrMaxPhp(): Decimal {
-  const max = unregisteredQrMaxPhp();
-  return Decimal.min(max, pilotLimits().perPayment ?? max);
-}
 
 async function decodeRequest(req: Request, contentType: string): Promise<QrphDecoded> {
   if (contentType.includes("multipart/form-data")) {

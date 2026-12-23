@@ -37,8 +37,8 @@ vi.mock("@/server/payer/swap", () => ({
 }));
 const mockGetPayoutStatus = vi.fn();
 
-vi.mock("@/server/rails/qr", () => ({
-  payoutRailFor: () => ({ getPayoutStatus: mockGetPayoutStatus }),
+vi.mock("@/server/rails", () => ({
+  rail: { getPayoutStatus: mockGetPayoutStatus },
 }));
 vi.mock("@/server/stellar/wallet", () => ({
   walletService: { getBalances: vi.fn() },

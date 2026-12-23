@@ -3,7 +3,6 @@ import { Decimal } from "@/lib/money";
 import {
   assertPaymongoKey,
   createPaymongoProvider,
-  createPaymongoQrRail,
   createPaymongoTransferLookup,
   INSTAPAY_MAX_CENTAVOS,
   MAX_LOOKUP_PAGES,
@@ -38,59 +37,9 @@ const SECRET = "sk_test_abc";
 const headersOf = (c: Call) => c.init.headers as Record<string, string>;
 
 const rail = (fetchImpl: ReturnType<typeof fakeFetch>["fetchImpl"]) =>
-  createPaymongoQrRail({ secretKey: SECRET, fetchImpl, retries: 1, retryBaseMs: 0 });
+  createPaymongoProvider({ secretKey: SECRET, fetchImpl, retries: 1, retryBaseMs: 0 });
 
-const payout = { ref: "TXN-ABCD1234", phpAmount: new Decimal("150.50"), qrString: "000201QR" };
-
-describe("PayMongo QR rail", () => {
-  it("pays the raw code in centavos with the reference as idempotency key", async () => {
-    const { fetchImpl, calls } = fakeFetch({
-      status: 200,
-      body: { data: { transfer_id: "tr_1", status: "pending" } },
-    });
-
-    const res = await rail(fetchImpl).createQrPayout(payout);
-
-    expect(res.payoutRef).toBe("tr_1");
-    const { url, init } = calls[0]!;
-    expect(url).toBe("https://api.paymongo.com/v3/qr/mpm/execute");
-    const headers = init.headers as Record<string, string>;
-    expect(headers["Idempotency-Key"]).toBe("TXN-ABCD1234");
-    expect(headers.Authorization).toBe(`Basic ${Buffer.from("sk_test_abc:").toString("base64")}`);
-    expect(JSON.parse(init.body as string)).toEqual({
-      qr_string: "000201QR",
-      amount: 15050,
-      metadata: { heypay_reference: "TXN-ABCD1234" },
-    });
-  });
-
-  it("does not retry a code PayMongo refuses", async () => {
-    const { fetchImpl } = fakeFetch({ status: 422, body: { errors: [] } });
-    await expect(rail(fetchImpl).createQrPayout(payout)).rejects.toBeInstanceOf(
-      PaymongoRequestError,
-    );
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
-  });
-
-  it("retries a 409 with the same key, since the first request may have gone through", async () => {
-    const { fetchImpl, calls } = fakeFetch(
-      { status: 409, body: { errors: [] } },
-      { status: 200, body: { data: { transfer_id: "tr_1" } } },
-    );
-    const res = await rail(fetchImpl).createQrPayout(payout);
-    expect(res.payoutRef).toBe("tr_1");
-    const keys = calls.map((c) => (c.init.headers as Record<string, string>)["Idempotency-Key"]);
-    expect(keys).toEqual(["TXN-ABCD1234", "TXN-ABCD1234"]);
-  });
-
-  it("refuses a fraction of a centavo before calling PayMongo", async () => {
-    const { fetchImpl } = fakeFetch();
-    await expect(
-      rail(fetchImpl).createQrPayout({ ...payout, phpAmount: new Decimal("150.505") }),
-    ).rejects.toThrow(/fraction of a centavo/);
-    expect(fetchImpl).not.toHaveBeenCalled();
-  });
-
+describe("PayMongo transfer status", () => {
   it("treats an accepted transfer as still pending", async () => {
     const { fetchImpl } = fakeFetch({
       status: 200,
@@ -713,10 +662,9 @@ describe("PayMongo round 2 hardening", () => {
       expect(settleWouldRefund(err)).toBe(true);
     });
 
-    it("refuses a test key on mainnet for a QR payout and a status read too", async () => {
+    it("refuses a test key on mainnet for a status read too", async () => {
       onMainnet();
       const { fetchImpl } = fakeFetch();
-      await expect(rail(fetchImpl).createQrPayout(payout)).rejects.toThrow(/must be a live key/);
       await expect(rail(fetchImpl).getPayoutStatus("tr_1")).rejects.toThrow(/must be a live key/);
       expect(fetchImpl).not.toHaveBeenCalled();
     });
@@ -868,18 +816,6 @@ describe("PayMongo round 2 hardening", () => {
       expect(err).toBeInstanceOf(PaymongoAmbiguousError);
       expect(err).not.toBeInstanceOf(PaymongoRequestError);
       expect((err as PaymongoAmbiguousError).cause).toBeInstanceOf(PaymongoRequestError);
-      expect(settleWouldRefund(err)).toBe(false);
-    });
-
-    it("does the same on the QR rail", async () => {
-      const { fetchImpl } = fakeFetch(
-        { status: 500, body: {} },
-        { status: 400, body: { errors: [{ code: "qr_expired" }] } },
-      );
-      const err = await rail(fetchImpl)
-        .createQrPayout(payout)
-        .catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(PaymongoAmbiguousError);
       expect(settleWouldRefund(err)).toBe(false);
     });
 

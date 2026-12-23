@@ -68,8 +68,6 @@ function buildFailure(err: unknown): string {
 export function ConfirmPayment(props: {
   paymentId: string;
   merchantId: string | null;
-  /** The scanned code, when no HeyPay merchant owns it. */
-  qrRaw?: string | null;
   asset: string;
   assetOptions: ConfirmAssetOption[];
   amountPhp: string;
@@ -141,7 +139,7 @@ export function ConfirmPayment(props: {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          ...(props.qrRaw ? { qrRaw: props.qrRaw } : { merchantId: props.merchantId }),
+          merchantId: props.merchantId,
           amountPhp: props.amountPhp,
           asset,
         }),

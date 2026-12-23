@@ -1,15 +1,9 @@
 // src/server/rails/paymongo.ts
 //
-// PayMongo, in two roles that share one API client:
-//
-// - `paymongoProvider` (PAYMENT_RAIL=paymongo) pays a registered merchant's
-//   bank or e-wallet from HeyPay's PayMongo Wallet, as an InstaPay transfer
-//   (`POST /v2/batch_transfers`). The payer's crypto goes to the HeyPay
-//   treasury on Stellar, exactly as on the Xendit rail.
-// - `paymongoQrRail` (QR_PAYOUT_RAIL=paymongo) pays a QR Ph code for
-//   recipients no HeyPay merchant record exists for. PayMongo reads the code
-//   itself, so HeyPay needs neither the recipient's mobile number nor their
-//   bank details.
+// `paymongoProvider` (PAYMENT_RAIL=paymongo) pays a registered merchant's
+// bank or e-wallet from HeyPay's PayMongo Wallet, as an InstaPay transfer
+// (`POST /v2/batch_transfers`). The payer's crypto goes to the HeyPay
+// treasury on Stellar, exactly as on the Xendit rail.
 //
 // A transfer PayMongo accepts is only `pending`: nothing here treats it as paid.
 // The settle job follows it until PayMongo reports `succeeded` or `failed`.
@@ -28,7 +22,6 @@ import {
   type PayoutResult,
   type PayoutStatus,
   PayoutNotFoundError,
-  type QrPayoutRail,
   type Quote,
   type RailPayload,
 } from "@/server/rails/provider";
@@ -45,10 +38,6 @@ export const PAYMONGO_WALLET_BIC = "PAEYPHM2XXX";
 export const INSTAPAY_MAX_CENTAVOS = 5_000_000;
 
 const TRANSFER_ID = /^tr_[A-Za-z0-9]+$/;
-
-const executedSchema = z.object({
-  data: z.looseObject({ transfer_id: z.string().min(1) }),
-});
 
 /** Whole, non-negative centavos, as a number or a string of digits (PayMongo documents `fee` as a string). */
 const centavosSchema = z.union([
@@ -673,38 +662,6 @@ function createPaymongoClient(opts: ClientOpts) {
   return { call, getPayoutStatus, sendMoney, findTransferByReference, secretKey };
 }
 
-export function createPaymongoQrRail(opts: ClientOpts = {}): QrPayoutRail {
-  const { call, getPayoutStatus, sendMoney } = createPaymongoClient(opts);
-
-  return {
-    async createQrPayout({ ref, phpAmount, qrString }) {
-      const amount = toCentavos(phpAmount);
-      // No recovery lookup: a QR payout carries no reference_number to list by.
-      const created = await sendMoney("paymongo.createQrPayout", async () =>
-        executedSchema.parse(
-          await call("/v3/qr/mpm/execute", {
-            method: "POST",
-            // Same key on every retry, so a retried request cannot pay twice.
-            headers: { "Idempotency-Key": ref },
-            body: JSON.stringify({
-              qr_string: qrString,
-              amount,
-              metadata: { heypay_reference: ref },
-            }),
-          }),
-        ),
-      );
-      return { payoutRef: created.data.transfer_id, raw: created.data as RailPayload };
-    },
-
-    getPayoutStatus,
-
-    // PayMongo documents no way to stop a transfer, so its own status is the
-    // answer: a pending one is settled or refunded by how it ends.
-    cancelPayout: getPayoutStatus,
-  };
-}
-
 /**
  * Looks up the transfer a merchant payout created, by its HeyPay reference, for
  * an operator or reconciler settling a payout whose outcome was ambiguous.
@@ -935,5 +892,4 @@ export function createPaymongoProvider(
   };
 }
 
-export const paymongoQrRail: QrPayoutRail = createPaymongoQrRail();
 export const paymongoProvider: PaymentRailProvider = createPaymongoProvider();

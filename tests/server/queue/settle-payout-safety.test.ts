@@ -69,10 +69,6 @@ vi.mock("@/server/rails", () => ({
   rail: mockRail,
   fastSettleEnabled: () => false,
 }));
-vi.mock("@/server/rails/qr", () => ({
-  payoutRailFor: () => mockRail,
-  qrRail: () => ({ createQrPayout: vi.fn(), getPayoutStatus: vi.fn(), cancelPayout: vi.fn() }),
-}));
 vi.mock("@/server/queue/queues", () => ({
   enqueueSettle: mockEnqueueSettle,
   acquirePaymentLock: mockAcquirePaymentLock,

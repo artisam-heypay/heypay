@@ -8,13 +8,9 @@ const { getPayoutStatus, createPayout } = vi.hoisted(() => ({
   getPayoutStatus: vi.fn(),
   createPayout: vi.fn(),
 }));
-vi.mock("@/server/rails/qr", async (orig) => ({
-  ...(await orig<typeof import("@/server/rails/qr")>()),
-  payoutRailFor: () => ({ getPayoutStatus }),
-}));
 vi.mock("@/server/rails", async (orig) => ({
   ...(await orig<typeof import("@/server/rails")>()),
-  rail: { createPayout },
+  rail: { createPayout, getPayoutStatus },
 }));
 vi.mock("@/server/crypto/envelope", async (orig) => ({
   ...(await orig<typeof import("@/server/crypto/envelope")>()),

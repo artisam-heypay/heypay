@@ -63,10 +63,6 @@ function liveQuote({ sell, phpAmount }: { sell: PaymentAsset; phpAmount: Decimal
 }
 
 import { createQuote, payableAssets } from "./quote";
-import { crc16ccitt } from "@/server/qrph/crc";
-
-/** Fills in a code's checksum; `body` ends with the empty "6304" tag. */
-const crc = (body: string): string => body + crc16ccitt(body);
 
 beforeEach(async () => {
   vi.clearAllMocks();
@@ -732,72 +728,5 @@ describe("payableAssets", () => {
       assets: { USDC: { cached: "50.0000000" } },
     });
     expect(await payableAssets(user.id, dec("100"))).toEqual([]);
-  });
-});
-
-describe("createQuote — QR Ph code no merchant owns", () => {
-  // A valid personal GCash-layout code. Only the masked name and an invented account.
-  const CODE =
-    "00020101021127830012com.p2pqrpay0111GXCHPHM2XXX02089996440303152170200000000010417AAAAAAAAAAAAAAAAA" +
-    "5204601653036085802PH5907JU** D.6006MANILA6304";
-  const code = crc(CODE);
-
-  beforeEach(() => {
-    process.env.QR_PAYOUT_RAIL = "mock";
-  });
-  afterEach(() => {
-    delete process.env.QR_PAYOUT_RAIL;
-    delete process.env.UNREGISTERED_QR_MAX_PHP;
-  });
-
-  it("creates a payment with no merchant that remembers the code and who it names", async () => {
-    const { user } = await makePayer({ cachedXlm: "100.0000000" });
-    const res = await createQuote({ payerId: user.id, qrRaw: code, amountPhp: dec("100") });
-    const payment = await db.payment.findUniqueOrThrow({ where: { id: res.paymentId } });
-    expect(payment.merchantId).toBeNull();
-    expect(payment.qrphRaw).toBe(code);
-    expect(payment.payeeName).toBe("JU** D.");
-    expect(payment.payeeCity).toBe("MANILA");
-  });
-
-  it("is refused while no QR rail is chosen", async () => {
-    delete process.env.QR_PAYOUT_RAIL;
-    const { user } = await makePayer({ cachedXlm: "100.0000000" });
-    await expect(
-      createQuote({ payerId: user.id, qrRaw: code, amountPhp: dec("100") }),
-    ).rejects.toMatchObject({ status: 404 });
-  });
-
-  it("refuses a code that fails its checksum", async () => {
-    const { user } = await makePayer({ cachedXlm: "100.0000000" });
-    await expect(
-      createQuote({ payerId: user.id, qrRaw: `${code.slice(0, -4)}0000`, amountPhp: dec("100") }),
-    ).rejects.toMatchObject({ status: 400 });
-  });
-
-  it("refuses more than the cap for unregistered codes", async () => {
-    process.env.UNREGISTERED_QR_MAX_PHP = "50";
-    const { user } = await makePayer({ cachedXlm: "100.0000000" });
-    await expect(
-      createQuote({ payerId: user.id, qrRaw: code, amountPhp: dec("50.01") }),
-    ).rejects.toMatchObject({ status: 400 });
-  });
-
-  it("refuses an amount different from the one on the code", async () => {
-    const withAmount = crc(CODE.replace("5802PH", "540525.005802PH"));
-    const { user } = await makePayer({ cachedXlm: "100.0000000" });
-    await expect(
-      createQuote({ payerId: user.id, qrRaw: withAmount, amountPhp: dec("10") }),
-    ).rejects.toMatchObject({ status: 400 });
-  });
-
-  it("pays the merchant when a registered merchant owns the code", async () => {
-    const { user } = await makePayer({ cachedXlm: "100.0000000" });
-    const { merchant } = await makeMerchant();
-    await db.merchant.update({ where: { id: merchant.id }, data: { qrphRaw: code } });
-    const res = await createQuote({ payerId: user.id, qrRaw: code, amountPhp: dec("100") });
-    const payment = await db.payment.findUniqueOrThrow({ where: { id: res.paymentId } });
-    expect(payment.merchantId).toBe(merchant.id);
-    expect(payment.qrphRaw).toBeNull();
   });
 });

@@ -32,7 +32,7 @@ import {
   ESCROW_REFUND_RECLAIM_MS,
 } from "@/server/queue/jobs/settle";
 import { enqueueSettle } from "@/server/queue/queues";
-import { payoutRailFor } from "@/server/rails/qr";
+import { rail } from "@/server/rails";
 import { applyTransition, type TxClient } from "@/server/payments/state-machine";
 import {
   awaitSentTransaction,
@@ -222,7 +222,7 @@ async function refundState(p: StatePayment): Promise<EscrowSelfRefundState | nul
     const waiting = { available: false, secondsUntilAvailable: 0, waitingOnPayout: true };
     // A request started but not recorded yet: the rail may hold a payout.
     if (!p.payoutRef) return waiting;
-    const payout = await payoutRailFor(p).getPayoutStatus(p.payoutRef);
+    const payout = await rail.getPayoutStatus(p.payoutRef);
     if (payout.state === "SETTLED") return null; // about to be completed
     if (payout.state === "PENDING") return waiting;
   }
@@ -260,17 +260,15 @@ type ClaimablePayment = Pick<
 async function stopPayout(p: ClaimablePayment): Promise<void> {
   if (!p.payoutRequestedAt && !p.payoutRef) return;
   if (!p.payoutRef) throw conflict(PAYOUT_IN_PROGRESS, { waitingOnPayout: true });
-  const stopped = await payoutRailFor(p)
-    .cancelPayout(p.payoutRef)
-    .catch((err: unknown) => {
-      captureException(err, {
-        source: "escrow.self_refund",
-        paymentId: p.id,
-        reference: p.reference,
-        step: "payout_cancel",
-      });
-      return null;
+  const stopped = await rail.cancelPayout(p.payoutRef).catch((err: unknown) => {
+    captureException(err, {
+      source: "escrow.self_refund",
+      paymentId: p.id,
+      reference: p.reference,
+      step: "payout_cancel",
     });
+    return null;
+  });
   if (stopped?.state === "SETTLED") {
     await enqueueSettle(p.id);
     throw conflict("The merchant has just been paid, so this payment is being completed.");

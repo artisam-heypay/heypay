@@ -33,7 +33,6 @@ import { audit } from "@/server/auth/audit";
 import { captureException } from "@/server/observability/error-tracking";
 import { captureUserEvent } from "@/server/observability/analytics";
 import { assetContract, railPayload } from "@/server/observability/payment-trail";
-import { payoutRailFor, qrRail } from "@/server/rails/qr";
 import {
   PaymongoAmbiguousError,
   PaymongoRequestError,
@@ -1205,14 +1204,12 @@ export async function resolvePayoutManualReview(
         select: { reference: true },
       });
       if (taken) throw conflict(`Transfer ${payoutRef} belongs to payment ${taken.reference}.`);
-      const status = await payoutRailFor(p)
-        .getPayoutStatus(payoutRef)
-        .catch((err: unknown) => {
-          // An answer that contradicts itself is why such a payment is on hold. It
-          // proves no payment, and does not outweigh an admin who saw there was none.
-          if (err instanceof PaymongoResponseMismatchError) return null;
-          throw railNotReached(err, p);
-        });
+      const status = await rail.getPayoutStatus(payoutRef).catch((err: unknown) => {
+        // An answer that contradicts itself is why such a payment is on hold. It
+        // proves no payment, and does not outweigh an admin who saw there was none.
+        if (err instanceof PaymongoResponseMismatchError) return null;
+        throw railNotReached(err, p);
+      });
       if (status?.madeFor && status.madeFor !== p.reference) {
         throw conflict(`Transfer ${payoutRef} was made for payment ${status.madeFor}.`);
       }
@@ -1414,7 +1411,7 @@ async function stepRequestPayout(p: PaymentWithRels): Promise<void> {
   }
 }
 
-/** Pays the merchant's bank account, or the scanned code when no merchant owns it. */
+/** Pays the merchant's bank account. */
 async function submitPayout(
   p: PaymentWithRels,
   opts: { isRetry?: boolean; onlyExisting?: boolean } = {},
@@ -1441,18 +1438,10 @@ async function submitPayout(
       onlyExisting: opts.onlyExisting,
     });
   }
-  // A QR payout cannot be looked up by its reference.
+  // A payment with no merchant cannot be paid here. A lookup says there is no payout
+  // to find; a new payout is refused before anything is sent, so the payer is refunded.
   if (opts.onlyExisting) throw new PayoutNotFoundError(ref);
-  if (!p.qrphRaw) {
-    throw new PreSendPayoutError(`Payment ${ref} has no merchant and no QR code to pay`);
-  }
-  let targetQrRail: ReturnType<typeof qrRail>;
-  try {
-    targetQrRail = qrRail();
-  } catch (err) {
-    throw new PreSendPayoutError(err instanceof Error ? err.message : String(err), err);
-  }
-  return targetQrRail.createQrPayout({ ref, phpAmount, qrString: p.qrphRaw });
+  throw new PreSendPayoutError(`Payment ${ref} has no merchant to pay`);
 }
 
 /**
@@ -1501,7 +1490,7 @@ function ownTransfer(p: PaymentWithRels, status: PayoutStatus): PayoutStatus {
 async function stepCheckPayout(p: PaymentWithRels): Promise<void> {
   let status: PayoutStatus;
   try {
-    status = ownTransfer(p, await payoutRailFor(p).getPayoutStatus(p.payoutRef!));
+    status = ownTransfer(p, await rail.getPayoutStatus(p.payoutRef!));
   } catch (err) {
     if (requiresImmediateManualReview(err)) {
       await escalatePayoutManualReview(p, manualReviewReasonCode(err), {
@@ -1522,8 +1511,8 @@ async function stepCheckPayout(p: PaymentWithRels): Promise<void> {
     return;
   }
   if (status.state === "PENDING") {
-    // Only a merchant payout on Xendit's simulator; a QR payout waits for its result.
-    if (p.merchantId && fastSettleEnabled()) return settleOnAccept(p, status);
+    // Only on Xendit's simulator.
+    if (fastSettleEnabled()) return settleOnAccept(p, status);
     // Past the escrow deadline the payer may take the crypto back, so the payout
     // must not go on: stop it first. If the rail cannot stop it any more, the
     // payment stays open and is settled or refunded by how the payout ends.
@@ -1684,7 +1673,7 @@ async function verifyFastSettle(p: PaymentWithRels): Promise<void> {
   });
   if (recorded) return;
 
-  const status = await payoutRailFor(p).getPayoutStatus(p.payoutRef);
+  const status = await rail.getPayoutStatus(p.payoutRef);
   const overdue = Date.now() - settled.createdAt.getTime() > FAST_SETTLE_VERIFY_WINDOW_MS;
   if (status.state === "PENDING" && !overdue) {
     await queues.enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
@@ -1752,7 +1741,7 @@ async function escrowHold(
  */
 async function cancelPayout(p: PaymentWithRels): Promise<PayoutStatus | "manual_review" | null> {
   try {
-    return await payoutRailFor(p).cancelPayout(p.payoutRef!);
+    return await rail.cancelPayout(p.payoutRef!);
   } catch (err) {
     if (requiresImmediateManualReview(err)) {
       await escalatePayoutManualReview(p, manualReviewReasonCode(err), {
@@ -1851,7 +1840,7 @@ async function verifyExpiredPayout(p: PaymentWithRels): Promise<void> {
   });
   if (recorded) return;
 
-  const status = await payoutRailFor(p).getPayoutStatus(p.payoutRef);
+  const status = await rail.getPayoutStatus(p.payoutRef);
   const overdue = Date.now() - expired.createdAt.getTime() > FAST_SETTLE_VERIFY_WINDOW_MS;
   if (status.state === "PENDING" && !overdue) {
     await queues.enqueueSettle(p.id, { delayMs: PAYOUT_RECHECK_MS });
@@ -2233,7 +2222,7 @@ function capturePayoutEvent(
           bank_name: m.settlementBankName,
           bank_account_last4: m.accountNumberLast4,
         }
-      : { unregistered_qr: true }),
+      : {}),
     ...extra,
   };
   if (m) captureUserEvent(event, { id: m.userId, role: "MERCHANT" }, props);

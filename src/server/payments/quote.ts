@@ -3,10 +3,7 @@ import "server-only";
 import { dec, phpToAsset, Decimal } from "@/lib/money";
 import { db } from "@/server/db";
 import { rail } from "@/server/rails";
-import { anyQrEnabled, unregisteredQrMaxPhp } from "@/server/rails/qr";
 import { INSTAPAY_MAX_CENTAVOS } from "@/server/rails/paymongo";
-import { decodeQrph } from "@/server/qrph/decode";
-import { resolveMerchant } from "@/server/qrph/resolve";
 import { walletService } from "@/server/stellar/wallet";
 import { escrowAppliesTo, escrowFeeEstimateXlm } from "@/server/stellar/escrow-config";
 import { withRetry } from "@/lib/retry";
@@ -28,9 +25,10 @@ export const STELLAR_BASE_FEE_XLM: Decimal = dec("0.0000100");
 
 export type CreateQuoteInput = {
   payerId: string;
+  merchantId: string;
   amountPhp: Decimal;
   asset?: PaymentAsset;
-} & ({ merchantId: string; qrRaw?: undefined } | { qrRaw: string; merchantId?: undefined });
+};
 export type CreateQuoteResult = {
   paymentId: string;
   reference: string;
@@ -97,48 +95,10 @@ export async function payableAssets(payerId: string, amountPhp: Decimal): Promis
   return options;
 }
 
-/** Who a payment pays, as stored on it. */
-type Payee = {
-  merchantId: string | null;
-  qrphRaw: string | null;
-  payeeName: string | null;
-  payeeCity: string | null;
-};
-
-const merchantPayee = (merchantId: string): Payee => ({
-  merchantId,
-  qrphRaw: null,
-  payeeName: null,
-  payeeCity: null,
-});
-
-async function resolvePayee(input: CreateQuoteInput): Promise<Payee> {
-  if (input.merchantId !== undefined) {
-    const merchant = await db.merchant.findUnique({ where: { id: input.merchantId } });
-    if (!merchant || merchant.status !== "ACTIVE")
-      throw notFound("merchant not available for payment");
-    return merchantPayee(merchant.id);
-  }
-  if (!anyQrEnabled()) throw notFound("This QR code can't be paid here.");
-  // Read again here: what the browser said about the code is not trusted.
-  const decoded = decodeQrph(input.qrRaw);
-  const merchant = await resolveMerchant(decoded);
-  if (merchant) return merchantPayee(merchant.id);
-  if (decoded.amountPhp && !dec(decoded.amountPhp).equals(input.amountPhp)) {
-    throw badRequest("The amount must match the one on the QR code.");
-  }
-  const max = unregisteredQrMaxPhp();
-  if (input.amountPhp.greaterThan(max)) {
-    throw badRequest(
-      `Payments to QR codes not registered with HeyPay are limited to ₱${max.toFixed(2)}.`,
-    );
-  }
-  return {
-    merchantId: null,
-    qrphRaw: decoded.raw,
-    payeeName: decoded.merchantName ?? null,
-    payeeCity: decoded.merchantCity ?? null,
-  };
+async function assertMerchantPayable(merchantId: string): Promise<void> {
+  const merchant = await db.merchant.findUnique({ where: { id: merchantId } });
+  if (!merchant || merchant.status !== "ACTIVE")
+    throw notFound("merchant not available for payment");
 }
 
 export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteResult> {
@@ -153,18 +113,14 @@ export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteR
   assertAssetEnabled(asset); // gated behind PAYMENT_ASSETS
   await assertWithinPilotLimits(db, input);
 
-  const payee = await resolvePayee(input);
+  await assertMerchantPayable(input.merchantId);
 
   const railEnv = (process.env.PAYMENT_RAIL ?? "")
     .trim()
     .replace(/^["']+|["']+$/g, "")
     .toLowerCase();
   const instaPayMaxPhp = dec(INSTAPAY_MAX_CENTAVOS).dividedBy(100);
-  if (
-    payee.merchantId !== null &&
-    railEnv === "paymongo" &&
-    input.amountPhp.greaterThan(instaPayMaxPhp)
-  ) {
+  if (railEnv === "paymongo" && input.amountPhp.greaterThan(instaPayMaxPhp)) {
     throw badRequest(
       `Single merchant payouts over InstaPay are limited to ₱${instaPayMaxPhp.toFixed(2)}.`,
     );
@@ -211,7 +167,7 @@ export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteR
       data: {
         reference: newPaymentReference(),
         payerId: input.payerId,
-        ...payee,
+        merchantId: input.merchantId,
         asset,
         amountPhp: input.amountPhp.toFixed(2),
         quotedRate: rate.toFixed(8),

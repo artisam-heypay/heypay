@@ -8,35 +8,31 @@ import { dec } from "@/lib/money";
 import { createQuote, payableAssets } from "@/server/payments/quote";
 import { captureUserEvent } from "@/server/observability/analytics";
 
-const bodySchema = z
-  .object({
-    merchantId: z.string().min(1).optional(),
-    // A scanned code no HeyPay merchant owns, in place of `merchantId`.
-    qrRaw: z.string().min(1).max(1024).optional(),
-    amountPhp: z
-      .union([z.string(), z.number()])
-      .refine((v) => {
-        if (typeof v === "string") {
-          const trimmed = v.trim();
-          if (!/^\d+(?:\.\d{1,2})?$/.test(trimmed)) return false;
-        } else if (!Number.isFinite(v) || v <= 0) {
-          return false;
-        }
-        try {
-          const d = dec(v);
-          return d.isFinite() && d.greaterThan(0) && d.decimalPlaces() <= 2 && d.lte("1000000000");
-        } catch {
-          return false;
-        }
-      }, "amount must be a positive peso amount with at most 2 decimal places")
-      .transform((v) => dec(typeof v === "string" ? v.trim() : v)),
-    // Optional; defaults to XLM. USDC/USDT are gated by PAYMENT_ASSETS (SPEC §1/§4).
-    asset: z.enum(["XLM", "USDC", "USDT"]).optional(),
-    // With no asset given: start in the one asset the wallet can pay with, or,
-    // when several can, lock no price and answer with them so the payer picks.
-    chooseAsset: z.boolean().optional(),
-  })
-  .refine((b) => Boolean(b.merchantId) !== Boolean(b.qrRaw), "give merchantId or qrRaw");
+const bodySchema = z.object({
+  merchantId: z.string().min(1),
+  amountPhp: z
+    .union([z.string(), z.number()])
+    .refine((v) => {
+      if (typeof v === "string") {
+        const trimmed = v.trim();
+        if (!/^\d+(?:\.\d{1,2})?$/.test(trimmed)) return false;
+      } else if (!Number.isFinite(v) || v <= 0) {
+        return false;
+      }
+      try {
+        const d = dec(v);
+        return d.isFinite() && d.greaterThan(0) && d.decimalPlaces() <= 2 && d.lte("1000000000");
+      } catch {
+        return false;
+      }
+    }, "amount must be a positive peso amount with at most 2 decimal places")
+    .transform((v) => dec(typeof v === "string" ? v.trim() : v)),
+  // Optional; defaults to XLM. USDC/USDT are gated by PAYMENT_ASSETS (SPEC §1/§4).
+  asset: z.enum(["XLM", "USDC", "USDT"]).optional(),
+  // With no asset given: start in the one asset the wallet can pay with, or,
+  // when several can, lock no price and answer with them so the payer picks.
+  chooseAsset: z.boolean().optional(),
+});
 
 const ZERO_XLM = "0.0000000";
 
@@ -45,8 +41,7 @@ export const POST = route(async (req) => {
   const user = await requireRole("PAYER");
   await rateLimit(`quote:user:${user.id}`, { limit: 30, windowSec: 60 });
   const body = await parseBody(req, bodySchema);
-  const { merchantId, qrRaw, amountPhp } = body;
-  const unregistered_qr = Boolean(qrRaw);
+  const { merchantId, amountPhp } = body;
   let asset = body.asset;
 
   let q: Awaited<ReturnType<typeof createQuote>>;
@@ -67,16 +62,15 @@ export const POST = route(async (req) => {
     }
     q = await createQuote({
       payerId: user.id,
+      merchantId,
       amountPhp,
       asset,
-      ...(qrRaw ? { qrRaw } : { merchantId: merchantId! }),
     });
   } catch (err) {
     // Refused quotes (low balance, pilot limit, disabled asset, rate unavailable) are the
     // first place a payer drops out, so they are tracked with the reason.
     captureUserEvent("payment_quote_failed", user, {
       merchant_id: merchantId,
-      unregistered_qr,
       asset: asset ?? "XLM",
       amount_php: amountPhp.toNumber(),
       error: (err as Error).message.slice(0, 200),
@@ -86,7 +80,6 @@ export const POST = route(async (req) => {
   captureUserEvent("payment_quoted", user, {
     payment_id: q.paymentId,
     merchant_id: merchantId,
-    unregistered_qr,
     asset: q.asset,
     settlement_asset: q.settlementAsset ?? null,
     amount_php: q.amountPhp.toNumber(),

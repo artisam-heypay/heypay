@@ -2,7 +2,7 @@
 import "server-only";
 import { PaymentStatus } from "@/generated/prisma/client";
 import { db } from "@/server/db";
-import { payoutRailFor } from "@/server/rails/qr";
+import { rail } from "@/server/rails";
 import { PaymongoResponseMismatchError } from "@/server/rails/paymongo";
 import { walletService } from "@/server/stellar/wallet";
 import { enqueueSettle } from "@/server/queue/queues";
@@ -269,7 +269,7 @@ async function inspectPayment(p: {
   merchantId: string | null;
 }): Promise<Finding> {
   if (p.status === PaymentStatus.PAYOUT_SUBMITTED && p.payoutRef) {
-    const s = await payoutRailFor(p).getPayoutStatus(p.payoutRef);
+    const s = await rail.getPayoutStatus(p.payoutRef);
     // Xendit is terminal but we're still PAYOUT_SUBMITTED → local is behind.
     return s.state === "PENDING" ? null : { railKind: "payout", railState: s.state };
   }
