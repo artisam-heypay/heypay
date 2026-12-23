@@ -247,7 +247,47 @@ model Merchant {
   updatedAt         DateTime       @updatedAt
 
   payments          Payment[]
+  apiKeys           MerchantApiKey[]
+  checkouts         Checkout[]
   @@index([status])
+}
+
+enum ApiMode {
+  TEST
+  LIVE
+}
+
+// A key a merchant's own website or POS calls the /v1 API with. The key itself
+// is shown once and never stored: only its hash, and enough of it to recognise.
+model MerchantApiKey {
+  id          String    @id @default(cuid())
+  merchantId  String
+  merchant    Merchant  @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  mode        ApiMode
+  keyHash     String    @unique         // sha256 of the whole key, hex
+  last4       String
+  createdAt   DateTime  @default(now())
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  @@index([merchantId, createdAt])
+}
+
+// A payment a merchant asked for through the API. Its status is worked out from
+// its payments and its expiry (server/merchant/checkouts.ts), never stored.
+model Checkout {
+  id             String    @id           // chk_ + 20 characters; also sits in the QR code
+  merchantId     String
+  merchant       Merchant  @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  mode           ApiMode
+  orderRef       String                  // the merchant's own order number
+  amountPhp      Decimal   @db.Decimal(14, 2)
+  qrPayload      String                  // the merchant's QR Ph code with the amount filled in
+  idempotencyKey String?
+  expiresAt      DateTime
+  createdAt      DateTime  @default(now())
+  payments       Payment[]
+  @@unique([merchantId, mode, idempotencyKey])
+  @@index([merchantId, orderRef])
 }
 
 model ExchangeRateSnapshot {
@@ -268,6 +308,9 @@ model Payment {
   // columns below then say who is paid.
   merchantId        String?
   merchant          Merchant?     @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  // Set when the payment pays a checkout made through the merchant API.
+  checkoutId        String?
+  checkout          Checkout?     @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
   qrphRaw           String?                              // the code the payout is sent to
   payeeName         String?                              // tag 59, often partly masked
   payeeCity         String?                              // tag 60
@@ -326,6 +369,7 @@ model Payment {
   events            PaymentEvent[]
   @@index([payerId, createdAt])
   @@index([merchantId, createdAt])
+  @@index([checkoutId])
   @@index([status])
 }
 
