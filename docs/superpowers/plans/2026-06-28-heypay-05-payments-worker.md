@@ -102,7 +102,7 @@ Expected: PASS (2 tests).
 
 ```bash
 git add src/server/payments/reference.ts src/server/payments/reference.test.ts
-git commit -m "feat(payments): add newPaymentReference TXN base32 generator" -m "Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+git commit -m "feat(payments): add newPaymentReference TXN base32 generator"
 ```
 
 ---
@@ -326,7 +326,7 @@ Expected: PASS (4 tests).
 
 ```bash
 git add src/server/payments/idempotency.ts src/server/payments/idempotency.test.ts tests/helpers/db.ts
-git commit -m "feat(payments): add withIdempotencyKey helper + test DB factories" -m "Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+git commit -m "feat(payments): add withIdempotencyKey helper + test DB factories"
 ```
 
 ---
@@ -575,7 +575,7 @@ Expected: PASS (7 tests).
 
 ```bash
 git add src/server/payments/state-machine.ts src/server/payments/state-machine.test.ts
-git commit -m "feat(payments): add settlement state machine (transitions, nextStep, applyTransition)" -m "Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+git commit -m "feat(payments): add settlement state machine (transitions, nextStep, applyTransition)"
 ```
 
 ---
@@ -790,7 +790,7 @@ Expected: PASS (3 tests).
 
 ```bash
 git add src/server/payments/quote.ts src/server/payments/quote.test.ts src/lib/retry.ts
-git commit -m "feat(payments): add createQuote (rate lock, fee, funds check, QUOTED payment)" -m "Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+git commit -m "feat(payments): add createQuote (rate lock, fee, funds check, QUOTED payment)"
 ```
 
 ---
@@ -976,7 +976,7 @@ Expected: PASS (4 tests).
 
 ```bash
 git add src/server/payments/confirm.ts src/server/payments/confirm.test.ts
-git commit -m "feat(payments): add confirmPayment (reserve funds, AUTHORIZED, enqueue settle)" -m "Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+git commit -m "feat(payments): add confirmPayment (reserve funds, AUTHORIZED, enqueue settle)"
 ```
 
 ---
@@ -1257,7 +1257,7 @@ Expected: PASS (2 tests).
 
 ```bash
 git add src/lib/retry.ts src/lib/retry.test.ts src/server/queue/queues.ts src/server/queue/queues.test.ts
-git commit -m "feat(queue): add withRetry/pollUntil + BullMQ queues and enqueueSettle" -m "Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+git commit -m "feat(queue): add withRetry/pollUntil + BullMQ queues and enqueueSettle"
 ```
 
 ---
@@ -1760,7 +1760,7 @@ Expected: PASS (3 tests).
 
 ```bash
 git add src/server/queue/jobs/settle.ts src/server/queue/jobs/settle.test.ts
-git commit -m "feat(worker): add resumable settlement processor (stellar→trade→payout, refund branch)" -m "Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+git commit -m "feat(worker): add resumable settlement processor (stellar→trade→payout, refund branch)"
 ```
 
 ---
@@ -1958,7 +1958,7 @@ Expected: PASS (2 tests).
 
 ```bash
 git add src/server/queue/jobs/deposit-poller.ts src/server/queue/jobs/deposit-poller.test.ts
-git commit -m "feat(worker): add deposit poller (Horizon cursor, idempotent PREFUND_DEPOSIT)" -m "Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+git commit -m "feat(worker): add deposit poller (Horizon cursor, idempotent PREFUND_DEPOSIT)"
 ```
 
 ---
@@ -2089,7 +2089,7 @@ Expected: PASS (2 tests).
 
 ```bash
 git add src/server/queue/jobs/reconcile.ts src/server/queue/jobs/reconcile.test.ts
-git commit -m "feat(worker): add reconciliation job (wallet cache vs Horizon drift → AuditLog)" -m "Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+git commit -m "feat(worker): add reconciliation job (wallet cache vs Horizon drift → AuditLog)"
 ```
 
 ---
@@ -2204,7 +2204,7 @@ Expected: logs `[worker] started: settle, deposit-poll, reconcile` and stays run
 
 ```bash
 git add src/worker/index.ts package.json
-git commit -m "feat(worker): add worker entrypoint (workers, repeatable jobs, graceful shutdown)" -m "Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+git commit -m "feat(worker): add worker entrypoint (workers, repeatable jobs, graceful shutdown)"
 ```
 
 ---
@@ -2477,7 +2477,7 @@ Expected: PASS (3 tests).
 
 ```bash
 git add src/app/api/wallet tests/integration/wallet.test.ts
-git commit -m "feat(api): add wallet routes (balance, deposit-address, sync, transactions)" -m "Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+git commit -m "feat(api): add wallet routes (balance, deposit-address, sync, transactions)"
 ```
 
 ---
@@ -2653,7 +2653,7 @@ Expected: PASS (3 tests).
 
 ```bash
 git add src/app/api/qrph tests/integration/qrph-decode.test.ts
-git commit -m "feat(api): add qrph decode route (raw/image, CRC, merchant resolution)" -m "Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+git commit -m "feat(api): add qrph decode route (raw/image, CRC, merchant resolution)"
 ```
 
 ---
@@ -3118,7 +3118,7 @@ Expected: PASS (all Phase 5 unit + integration tests).
 
 ```bash
 git add src/app/api/payments tests/integration/payments.test.ts
-git commit -m "feat(api): add payments routes (quote, confirm, get, cancel, SSE stream)" -m "Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>"
+git commit -m "feat(api): add payments routes (quote, confirm, get, cancel, SSE stream)"
 ```
 
 ---
