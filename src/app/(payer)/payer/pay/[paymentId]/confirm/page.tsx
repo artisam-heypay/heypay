@@ -15,6 +15,7 @@ import { walletService } from "@/server/stellar/wallet";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
 import { payeeCity, payeeName } from "@/lib/payee";
 import { ConfirmPayment } from "@/components/payer/ConfirmPayment";
+import { PaymentDecided } from "@/components/payer/PaymentDecided";
 
 /**
  * What the payer's own account holds, read from the chain: HeyPay keeps no
@@ -42,6 +43,17 @@ export default async function ConfirmPaymentPage({
   // renders the 500 error page. Someone else's payment reads as missing too, so
   // the page does not confirm which ids exist.
   if (!payment || payment.payerId !== user.id) notFound();
+  const name = payeeName(payment);
+  if (payment.status !== "QUOTED") {
+    return (
+      <PaymentDecided
+        status={payment.status}
+        name={name}
+        amountPhp={dec(payment.amountPhp.toString())}
+        createdAt={payment.createdAt}
+      />
+    );
+  }
 
   // A payer who chose their own wallet pays from that account and signs the
   // payment in Freighter; everyone else pays from the HeyPay wallet.
@@ -63,7 +75,6 @@ export default async function ConfirmPaymentPage({
       canReceive: b.canReceive,
     }));
 
-  const name = payeeName(payment);
   const city = payeeCity(payment);
   const pilotNote = pilotLimitsNote();
 

@@ -250,6 +250,8 @@ export function ConfirmPayment(props: {
         if (!prepared.ok) {
           const body: unknown = await prepared.json().catch(() => null);
           if (wrongWallet(prepared, body)) return backToHeyPayWallet();
+          // Paid or cancelled in another tab: the page then says so instead.
+          if (prepared.status === 409) router.refresh();
           return stop(readRefusal(body, "Could not prepare the payment."));
         }
         const instructions = (await prepared.json()) as EscrowDepositInstructions;
@@ -289,6 +291,7 @@ export function ConfirmPayment(props: {
           const body: unknown = await res.json().catch(() => null);
           if (wrongWallet(res, body)) return backToHeyPayWallet();
           if (signedRefusalReason(body) !== "expired") {
+            if (res.status === 409) router.refresh();
             return stop(readRefusal(body, "Could not send the payment."));
           }
         }

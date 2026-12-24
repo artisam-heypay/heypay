@@ -280,4 +280,60 @@ describe("payments API", () => {
     expect(await cancelled("AUTHORIZED")).toEqual([409, "AUTHORIZED"]);
     expect(await cancelled("STELLAR_SUBMITTED")).toEqual([409, "STELLAR_SUBMITTED"]);
   });
+
+  /** A payer with a payment quoted to an active merchant, signed in. */
+  async function quotedPayment(status: "QUOTED" | "SETTLED" | "CANCELLED" = "QUOTED") {
+    const { user } = await makePayer({ cachedXlm: "100.0000000" });
+    const { merchant } = await makeMerchant();
+    sessionUser.current = { id: user.id, username: user.username, role: "PAYER", isActive: true };
+    return db.payment.create({
+      data: {
+        reference: newPaymentReference(),
+        payerId: user.id,
+        merchantId: merchant.id,
+        amountPhp: "250.00",
+        quotedRate: "12.00000000",
+        amountAsset: "20.8333334",
+        quoteExpiresAt: new Date(Date.now() + 60_000),
+        status,
+      },
+    });
+  }
+  const pay = (id: string) =>
+    confirm(
+      new NextRequest(`http://localhost/api/payments/${id}/confirm`, {
+        method: "POST",
+        headers: { ...sameOrigin, "idempotency-key": randomUUID() },
+        body: "{}",
+      }),
+      { params: Promise.resolve({ id }) },
+    );
+
+  it("answers Pay on a payment already made with where it is, not with a failure", async () => {
+    for (const status of ["SETTLED", "CANCELLED"] as const) {
+      const { id } = await quotedPayment(status);
+      const res = await pay(id);
+      expect([res.status, await res.json()]).toEqual([200, { paymentId: id, status }]);
+    }
+    expect(enqueueSettle).not.toHaveBeenCalled();
+  });
+
+  it("answers both halves of a double tap alike, and takes the money once", async () => {
+    process.env.PILOT_MAX_USER_DAILY_PHP = "250"; // the first tap uses all of it
+    try {
+      const { id, payerId } = await quotedPayment();
+      const taps = await Promise.all([pay(id), pay(id), pay(id)]);
+      for (const res of taps) {
+        expect([res.status, await res.json()]).toEqual([
+          200,
+          { paymentId: id, status: "AUTHORIZED" },
+        ]);
+      }
+      const wallet = await db.custodialWallet.findUniqueOrThrow({ where: { userId: payerId } });
+      expect(wallet.reservedXlm.toFixed(7)).toBe("20.8333334");
+      expect(await db.paymentEvent.count({ where: { paymentId: id } })).toBe(1);
+    } finally {
+      delete process.env.PILOT_MAX_USER_DAILY_PHP;
+    }
+  });
 });

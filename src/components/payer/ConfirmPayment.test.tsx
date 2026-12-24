@@ -312,6 +312,22 @@ describe("ConfirmPayment for a payer who pays from their own wallet", () => {
     expect(tracker.show).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["prepare", "signed"])(
+    "draws the page again when the payment was decided in another tab (%s)",
+    async (step) => {
+      const decided = { status: 409, body: { error: { message: "This payment is SETTLED." } } };
+      mockApi({
+        "/api/payments/p1/prepare": [
+          step === "prepare" ? decided : { status: 200, body: INSTRUCTIONS },
+        ],
+        "/api/payments/p1/signed": [decided],
+      });
+      renderOwn();
+      await userEvent.click(screen.getByRole("button", { name: /sign with freighter/i }));
+      await waitFor(() => expect(refresh).toHaveBeenCalled());
+    },
+  );
+
   it("offers no Cancel while the payment is being signed, and again once nothing was sent", async () => {
     // Freighter is still waiting for the payer's answer.
     let answer: (v: unknown) => void = () => {};

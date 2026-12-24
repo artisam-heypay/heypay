@@ -32,14 +32,7 @@ export async function confirmPayment(input: ConfirmPaymentInput): Promise<Confir
     if (!payment) throw notFound("payment not found");
     if (payment.payerId !== input.payerId) throw forbidden("not your payment");
 
-    // Already authorised (e.g. a retried request with a fresh key) → return current state.
-    // The first request may have stopped before queueing the job, so it is queued again.
-    if (payment.status === "AUTHORIZED") {
-      await enqueueSettle(payment.id);
-      return { paymentId: payment.id, status: payment.status };
-    }
-    if (payment.status !== "QUOTED")
-      throw conflict(`cannot confirm payment in status ${payment.status}`);
+    if (payment.status !== "QUOTED") return alreadyDecided(payment);
     // A payer who chose their own wallet signs the escrow deposit themselves
     // (payments/signed.ts). The custodial wallet does not pay in their place.
     if (ownWalletAccount(payment.payer)) {
@@ -71,7 +64,7 @@ export async function confirmPayment(input: ConfirmPaymentInput): Promise<Confir
     // the chain cannot be read, nothing counts as locked.
     const lockedXlm = await walletService.lockedXlm(wallet.stellarPublicKey).catch(() => dec("0"));
 
-    const updated = await db.$transaction(async (tx) => {
+    const authorize = db.$transaction(async (tx) => {
       await claimWithinPilotLimits(tx, {
         payerId: payment.payerId,
         amountPhp: dec(payment.amountPhp.toString()),
@@ -120,8 +113,28 @@ export async function confirmPayment(input: ConfirmPaymentInput): Promise<Confir
         { extraWhere: MERCHANT_TAKES_PAYMENTS },
       );
     });
+    const updated = await authorize.catch(async (err: unknown) => {
+      // The other half of a double tap may have confirmed it while this one
+      // waited, and then this one's refusal is about a payment already made.
+      const now = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
+      if (now.status === "QUOTED") throw err;
+      return now;
+    });
 
-    await enqueueSettle(payment.id);
-    return { paymentId: updated.id, status: updated.status };
+    return alreadyDecided(updated);
   });
+}
+
+/**
+ * The answer for a payment that is past its quote: where it is now. Asking again
+ * (a double tap, a second tab, the Back button) is not a failure, and telling the
+ * payer it was one makes them pay twice.
+ */
+async function alreadyDecided(payment: {
+  id: string;
+  status: PaymentStatus;
+}): Promise<ConfirmPaymentResult> {
+  // The request that authorized it may have stopped before queueing the job.
+  if (payment.status === "AUTHORIZED") await enqueueSettle(payment.id);
+  return { paymentId: payment.id, status: payment.status };
 }

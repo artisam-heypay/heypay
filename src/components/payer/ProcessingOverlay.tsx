@@ -6,7 +6,7 @@ import { PAYMENT_STEPS, stepState } from "@/lib/payment-steps";
 import type { PaymentStatus } from "@/generated/prisma/client";
 
 /** The result screen's heading for a payment that did not reach the merchant. */
-const NOT_PAID_HEADING: Partial<Record<PaymentStatus, string>> = {
+export const NOT_PAID_HEADING: Partial<Record<PaymentStatus, string>> = {
   FAILED: "Payment didn't go through",
   REFUND_PENDING: "Payment didn't go through",
   REFUNDED: "Payment refunded",
