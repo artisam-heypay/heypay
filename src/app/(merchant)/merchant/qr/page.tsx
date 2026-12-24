@@ -24,9 +24,6 @@ export default async function MerchantQrPage() {
     margin: 1,
     errorCorrectionLevel: "M",
   });
-  const paymentLink = `${process.env.APP_URL ?? ""}/pay?m=${merchant.id}`;
 
-  return (
-    <BusinessQrCard qrSvg={qrSvg} paymentLink={paymentLink} businessName={merchant.businessName} />
-  );
+  return <BusinessQrCard qrSvg={qrSvg} businessName={merchant.businessName} />;
 }
