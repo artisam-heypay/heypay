@@ -158,8 +158,9 @@ export function OnboardingWizard({
       setStep(3);
     });
 
-  const onQrFile = (file: File) =>
-    run(async () => {
+  const onQrFile = (file: File) => {
+    const pastedBefore = rawInput;
+    return run(async () => {
       let raw: string;
       try {
         raw = await decodeImageToRaw(file);
@@ -174,18 +175,22 @@ export function OnboardingWizard({
       }
       const data = await linkQrph("qrph", { raw, imageKey });
       saved();
+      // The photo is the newer answer, unless a code was pasted while it was read.
+      setRawInput((now) => (now === pastedBefore ? "" : now));
       setQrphRaw(raw);
       setQrName(data.merchant.qrphMerchantName ?? "");
       setQrCity(data.merchant.qrphMerchantCity ?? "");
     });
+  };
 
   const submitStep3 = () =>
     run(async () => {
       let raw = qrphRaw;
-      if (!raw && rawInput) {
-        const data = await linkQrph("qrphText", { raw: rawInput });
+      const pasted = rawInput.trim();
+      if (pasted && pasted !== raw) {
+        const data = await linkQrph("qrphText", { raw: pasted });
         saved();
-        raw = rawInput;
+        raw = pasted;
         setQrphRaw(raw);
         setQrName(data.merchant.qrphMerchantName ?? "");
         setQrCity(data.merchant.qrphMerchantCity ?? "");
