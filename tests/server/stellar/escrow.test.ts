@@ -181,6 +181,35 @@ describe("EscrowService.deposit", () => {
   });
 });
 
+describe("a Stellar RPC too busy to answer", () => {
+  // The SDK throws the RPC's JSON-RPC error as it came: a plain object, not an Error.
+  const BUSY = { code: -32004, message: "preflight queue full; retry later" };
+  const pay = (server: ReturnType<typeof fakeServer>) =>
+    service(server).deposit({ jobId, encryptedSecret: payerSecretEnc, amount: new Decimal(1) });
+
+  it("is asked again, and the payment goes on, sent once", async () => {
+    const server = fakeServer({
+      simulateTransaction: vi.fn().mockRejectedValueOnce(BUSY).mockResolvedValue(simSuccess()),
+    });
+    expect(await pay(server)).toEqual({ txHash: TX_HASH });
+    expect(server.sendTransaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails the call in the RPC's own words when it stays busy, with nothing sent", async () => {
+    const server = fakeServer({ simulateTransaction: vi.fn().mockRejectedValue(BUSY) });
+    await expect(pay(server)).rejects.toThrow("preflight queue full; retry later");
+    expect(server.sendTransaction).not.toHaveBeenCalled();
+  });
+
+  it("is asked again for the self-refund window, which is read before each deposit", async () => {
+    const window = simSuccess(nativeToScVal(17_280, { type: "u32" }));
+    const server = fakeServer({
+      simulateTransaction: vi.fn().mockRejectedValueOnce(BUSY).mockResolvedValue(window),
+    });
+    expect(await service(server).getTimeout()).toBe(17_280);
+  });
+});
+
 describe("EscrowService.release / refund", () => {
   it.each(["release", "refund"] as const)("%s is sourced and signed by the admin", async (fn) => {
     const server = fakeServer();

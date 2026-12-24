@@ -9,6 +9,7 @@ import {
 } from "@stellar/stellar-sdk/contract";
 import { Decimal } from "@/lib/money";
 import type { PaymentAsset } from "@/lib/assets";
+import { withRetry } from "@/lib/retry";
 import { decryptSecret } from "@/server/crypto/envelope";
 import { Client, Error as ContractErrors, type Job } from "./escrow-bindings";
 import { resolveStellarAsset } from "./assets";
@@ -270,6 +271,22 @@ function turnedAwayWith(err: unknown): string | null {
   return /"status":\s*"(ERROR|TRY_AGAIN_LATER)"/.exec(err.message)?.[1] ?? null;
 }
 
+/**
+ * Asks the RPC to build and simulate a call. Nothing is sent by that, so one that
+ * is busy or does not answer is asked again. The SDK throws a JSON-RPC error as a
+ * plain object; it becomes an Error here, so what the RPC said is not lost.
+ */
+function askRpc<T>(ask: () => Promise<T>): Promise<T> {
+  return withRetry(
+    () =>
+      ask().catch((err: unknown) => {
+        if (err instanceof Error) throw err;
+        throw new Error(`Stellar RPC: ${(err as { message?: string } | null)?.message ?? err}`);
+      }),
+    { baseMs: 500, label: "escrow.askRpc" },
+  );
+}
+
 /** The longest one treasury call holds up the next. Landing normally takes a ledger or two. */
 const ADMIN_TURN_MS = 30_000;
 let adminLine: Promise<unknown> = Promise.resolve();
@@ -335,7 +352,7 @@ export function createEscrowService(
   ): Promise<{ txHash: string }> {
     // Decrypt only here, in-memory; the secret never leaves this scope.
     const keypair = Keypair.fromSecret(decryptSecret(encryptedSecret));
-    const tx = await build(clientFor(keypair));
+    const tx = await askRpc(() => build(clientFor(keypair)));
     if (tx.result.isErr()) {
       throw contractError(method, tx);
     }
@@ -399,7 +416,7 @@ export function createEscrowService(
     },
 
     async getTimeout() {
-      return (await clientFor(null).timeout()).result;
+      return (await askRpc(() => clientFor(null).timeout())).result;
     },
 
     setTimeout(ledgers) {
