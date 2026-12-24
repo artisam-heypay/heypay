@@ -17,7 +17,8 @@ overrides:
   mysql2@<3.25.0: ">=3.25.0"
   baseline-browser-mapping@<2.11.0: ">=2.11.0"
   smol-toml@<1.7.1: ">=1.7.1"
-  axios@<1.20.0: ">=1.20.0"
+  axios@<1.22.0: ">=1.22.0"
+  es-toolkit@<1.53.1: ^1.53.1
   cross-spawn@<7.1.2: ^7.1.2
   "@prisma/config>effect@<3.22.1": ^3.22.1
   follow-redirects@<1.16.3: ^1.16.3
@@ -36,6 +37,7 @@ overrides:
   nanoid@<3.3.18: ^3.3.18
   shell-quote@<1.11.0: ^1.11.0
   undici@<7.30.1: ^7.30.1
+  "parse5@>=8.0.0 <8.1.1": ^8.1.1
   # The wallets kit ships a module for every wallet it knows, and HeyPay loads
   # only Freighter's. The HOT wallet SDK it would otherwise pull in brings Solana
   # and NEAR packages with open advisories (pnpm audit --prod), one of them with
