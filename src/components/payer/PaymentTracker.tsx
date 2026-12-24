@@ -41,6 +41,8 @@ type PaymentTracker = {
   follow(status: PaymentStatus): void;
   /** The payment could not be confirmed. */
   fail(reason: string): void;
+  /** Takes the overlay away: the page under it has the payer's next step. */
+  hide(): void;
 };
 
 const PaymentTrackerContext = createContext<PaymentTracker | null>(null);
@@ -251,6 +253,7 @@ export function PaymentTrackerProvider({
       follow: (next) => setTracking((t) => (t ? { ...t, status: next, following: true } : t)),
       fail: (reason) =>
         setTracking((t) => (t ? { ...t, status: "FAILED", failureReason: reason } : t)),
+      hide: () => setTracking(null),
     }),
     [],
   );

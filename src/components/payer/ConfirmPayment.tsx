@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { dec, displayAsset, displayPhp } from "@/lib/money";
 import { payingWalletChange, readRefusal, type RefusedRequest } from "@/lib/payment-refusal";
@@ -127,6 +127,14 @@ export function ConfirmPayment(props: {
     return () => clearInterval(id);
   }, [props.quoteExpiresAt]);
 
+  const onPage = useRef(true);
+  useEffect(() => {
+    onPage.current = true;
+    return () => {
+      onPage.current = false;
+    };
+  }, []);
+
   /**
    * A quote locks one asset's rate, so picking a different asset means cancelling
    * this payment and quoting a fresh one rather than mutating it in place. The
@@ -183,20 +191,20 @@ export function ConfirmPayment(props: {
       if (!res.ok) {
         const body: unknown = await res.json().catch(() => null);
         const failed = readRefusal(body, "Could not authorize the payment.");
-        tracker.fail(failed.message);
         // The payer turned on their own wallet after this page was drawn. The
         // HeyPay wallet paid nothing; draw the page again for the wallet that pays.
-        if (payingWalletChange(body) === "own_wallet_pays") {
+        const ownWalletPays = payingWalletChange(body) === "own_wallet_pays";
+        // A refusal held nothing, so the payer can fix it here and try again. The
+        // overlay would cover the button that does. A payer who minimized it is on
+        // another page by now, where only the overlay can tell them.
+        if (onPage.current && (failed.refusal || ownWalletPays)) {
+          tracker.hide();
           setRefused(failed);
           setProcessing(false);
-          router.refresh();
+          if (ownWalletPays) router.refresh();
           return;
         }
-        // A refusal held nothing, so the payer can fix it here and try again.
-        if (failed.refusal) {
-          setRefused(failed);
-          setProcessing(false);
-        }
+        tracker.fail(failed.message);
         return;
       }
       const { status } = (await res.json()) as { status: PaymentStatus };

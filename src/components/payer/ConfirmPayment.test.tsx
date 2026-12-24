@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 const { replace, refresh, tracker } = vi.hoisted(() => ({
   replace: vi.fn(),
   refresh: vi.fn(),
-  tracker: { show: vi.fn(), follow: vi.fn(), fail: vi.fn() },
+  tracker: { show: vi.fn(), follow: vi.fn(), fail: vi.fn(), hide: vi.fn() },
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace, refresh }) }));
 vi.mock("./PaymentTracker", () => ({ usePaymentTracker: () => tracker }));
@@ -131,7 +131,9 @@ describe("ConfirmPayment — refused payments", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Not enough USDC — add more or pay with XLM.",
     );
-    expect(tracker.fail).toHaveBeenCalledWith("Not enough USDC — add more or pay with XLM.");
+    // The full-screen progress would cover the two buttons below.
+    expect(tracker.hide).toHaveBeenCalled();
+    expect(tracker.fail).not.toHaveBeenCalled();
     expect(tracker.follow).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: "Add USDC" })).toHaveAttribute(
       "href",
@@ -142,6 +144,27 @@ describe("ConfirmPayment — refused payments", () => {
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/payer/pay/p3/confirm"));
     expect(quotedAssets(fetchMock)).toEqual(["XLM"]);
+  });
+
+  it("tells a payer who minimized the progress and left the page why they were refused", async () => {
+    const user = userEvent.setup();
+    let answer!: (res: Response) => void;
+    vi.spyOn(globalThis, "fetch").mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const { unmount } = renderConfirm("USDC");
+    await user.click(screen.getByRole("button", { name: PAY_BUTTON }));
+    unmount(); // Minimize opens their history
+
+    const { body, status } = refused(409, "Not enough USDC — add more or pay with XLM.", {
+      reason: "insufficient_balance",
+      asset: "USDC",
+      payWith: "XLM",
+    });
+    answer(new Response(JSON.stringify(body), { status }));
+
+    await waitFor(() =>
+      expect(tracker.fail).toHaveBeenCalledWith("Not enough USDC — add more or pay with XLM."),
+    );
+    expect(tracker.hide).not.toHaveBeenCalled();
   });
 
   it("too little of a tapped asset: says the payment stays in the asset on screen", async () => {
