@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { requireUser } from "@/server/auth/sessions";
+import { requireRole } from "@/server/auth/sessions";
 import { presignUpload, verifyUploadedObject } from "@/server/storage/s3";
-import { unauthorized } from "@/lib/errors";
+import { forbidden, unauthorized } from "@/lib/errors";
 
-vi.mock("@/server/auth/sessions", () => ({ requireUser: vi.fn() }));
+vi.mock("@/server/auth/sessions", () => ({ requireRole: vi.fn() }));
 vi.mock("@/server/storage/s3", () => ({
   presignUpload: vi.fn(async () => ({
     url: "http://localhost:9000/heypay-uploads",
@@ -16,14 +16,14 @@ vi.mock("@/server/storage/s3", () => ({
 
 import { POST } from "@/app/api/uploads/presign/route";
 
-function makeReq(body: unknown): NextRequest {
+function makeReq(body: unknown, site = "same-origin"): NextRequest {
   return new NextRequest("http://localhost/api/uploads/presign", {
     method: "POST",
     body: JSON.stringify(body),
     headers: {
       "content-type": "application/json",
       origin: "http://localhost",
-      "sec-fetch-site": "same-origin",
+      "sec-fetch-site": site,
     },
   });
 }
@@ -31,7 +31,7 @@ const ctx = { params: Promise.resolve({}) };
 
 describe("POST /api/uploads/presign", () => {
   beforeEach(() => {
-    (requireUser as ReturnType<typeof vi.fn>)
+    (requireRole as ReturnType<typeof vi.fn>)
       .mockReset()
       .mockResolvedValue({ id: "u1", username: "u", role: "MERCHANT", isActive: true });
     (presignUpload as ReturnType<typeof vi.fn>).mockClear();
@@ -87,8 +87,22 @@ describe("POST /api/uploads/presign", () => {
   });
 
   it("401s when unauthenticated", async () => {
-    (requireUser as ReturnType<typeof vi.fn>).mockRejectedValueOnce(unauthorized());
+    (requireRole as ReturnType<typeof vi.fn>).mockRejectedValueOnce(unauthorized());
     const res = await POST(makeReq({ action: "verify", key: "qrph/abc.png" }), ctx);
     expect(res.status).toBe(401);
+  });
+
+  it("is for merchants, from HeyPay's own pages", async () => {
+    const body = {
+      action: "presign",
+      prefix: "qrph",
+      contentType: "image/png",
+      sizeBytes: 1024,
+    };
+    expect((await POST(makeReq(body, "cross-site"), ctx)).status).toBe(403);
+    vi.mocked(requireRole).mockRejectedValueOnce(forbidden());
+    expect((await POST(makeReq(body), ctx)).status).toBe(403);
+    expect(requireRole).toHaveBeenLastCalledWith("MERCHANT");
+    expect(presignUpload).not.toHaveBeenCalled();
   });
 });
