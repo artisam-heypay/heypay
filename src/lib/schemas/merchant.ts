@@ -60,10 +60,20 @@ export const qrphSchema = z.object({
   imageKey: z.string().trim().min(1).max(256).optional(),
 });
 
+/**
+ * One end of a date filter. A plain day is a day in the Philippines, where the
+ * shop is: midnight to midnight there, not in the server's UTC.
+ */
+const dayEdge = (time: string) =>
+  z
+    .string()
+    .transform((v) => new Date(/^\d{4}-\d{2}-\d{2}$/.test(v) ? `${v}T${time}+08:00` : v))
+    .pipe(z.date());
+
 export const txQuerySchema = z.object({
   status: z.enum(STATUSES).optional(),
-  from: z.coerce.date().optional(),
-  to: z.coerce.date().optional(),
+  from: dayEdge("00:00:00.000").optional(),
+  to: dayEdge("23:59:59.999").optional(),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
