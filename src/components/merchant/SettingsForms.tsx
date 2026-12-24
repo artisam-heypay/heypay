@@ -41,14 +41,19 @@ function Note({ msg }: { msg: { kind: "ok" | "err"; text: string } | null }) {
   );
 }
 
-export function SettingsForms({ merchant }: { merchant: MerchantDto }) {
+export function SettingsForms({
+  merchant,
+  children,
+}: {
+  merchant: MerchantDto;
+  children?: React.ReactNode;
+}) {
   const qrInputRef = useRef<HTMLInputElement>(null);
   const [businessName, setBusinessName] = useState(merchant.businessName);
   const [bankCode, setBankCode] = useState(merchant.settlementBankCode);
   const [accountName, setAccountName] = useState(merchant.accountName);
   const [accountNumber, setAccountNumber] = useState("");
   const [payoutEmail, setPayoutEmail] = useState(merchant.payoutEmail ?? "");
-  const [pw, setPw] = useState({ currentPassword: "", newPassword: "" });
   const [qrName, setQrName] = useState(merchant.qrphMerchantName ?? "");
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [note, setNote] = useState<Record<string, { kind: "ok" | "err"; text: string } | null>>({});
@@ -100,10 +105,6 @@ export function SettingsForms({ merchant }: { merchant: MerchantDto }) {
       if (qrInputRef.current) qrInputRef.current.value = "";
     });
   };
-  const savePw = guard("pw", async () => {
-    await call("/api/auth/password", "POST", pw);
-    setPw({ currentPassword: "", newPassword: "" });
-  });
 
   return (
     <div className="grid grid-cols-1 gap-stack-lg lg:grid-cols-2">
@@ -204,31 +205,7 @@ export function SettingsForms({ merchant }: { merchant: MerchantDto }) {
         <Note msg={note.qr ?? null} />
       </Section>
 
-      <Section title="Change password">
-        <FloatingInput
-          id="currentPassword"
-          label="Current password"
-          type="password"
-          value={pw.currentPassword}
-          onChange={(e) => setPw({ ...pw, currentPassword: e.target.value })}
-          autoComplete="current-password"
-        />
-        <FloatingInput
-          id="newPassword"
-          label="New password"
-          type="password"
-          value={pw.newPassword}
-          onChange={(e) => setPw({ ...pw, newPassword: e.target.value })}
-          autoComplete="new-password"
-        />
-        <Note msg={note.pw ?? null} />
-        <button
-          onClick={savePw}
-          className="min-h-11 self-start rounded-full bg-primary px-stack-lg py-stack-sm text-body-md font-semibold text-on-primary"
-        >
-          Update password
-        </button>
-      </Section>
+      {children}
     </div>
   );
 }

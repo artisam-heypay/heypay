@@ -92,6 +92,20 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   return toSessionUser(session.user);
 }
 
+/** How long after signing in someone still counts as having just shown who they are. */
+const FRESH_SIGN_IN_MS = 10 * 60 * 1000;
+
+/** Whether this browser signed in moments ago, not merely some time this week. */
+export async function signedInRecently(): Promise<boolean> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (!token) return false;
+  const session = await db.session.findUnique({
+    where: { tokenHash: hashToken(token) },
+    select: { createdAt: true },
+  });
+  return session !== null && Date.now() - session.createdAt.getTime() < FRESH_SIGN_IN_MS;
+}
+
 export async function requireUser(): Promise<SessionUser> {
   const user = await getSessionUser();
   if (!user) throw unauthorized();

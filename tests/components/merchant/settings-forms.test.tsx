@@ -49,8 +49,12 @@ describe("SettingsForms", () => {
     );
   });
 
-  it("renders all four settings sections", () => {
-    render(<SettingsForms merchant={merchant} />);
+  it("renders the shop's own sections and the ones it is given", () => {
+    render(
+      <SettingsForms merchant={merchant}>
+        <h2>Change password</h2>
+      </SettingsForms>,
+    );
 
     expect(screen.getByRole("heading", { name: /Business identity/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Settlement account/i })).toBeInTheDocument();

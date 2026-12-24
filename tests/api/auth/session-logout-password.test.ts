@@ -12,6 +12,7 @@ import { redis } from "@/server/redis";
 import { db } from "@/server/db";
 import { hashPassword, verifyPassword } from "@/server/auth/password";
 import { createSession, SESSION_COOKIE } from "@/server/auth/sessions";
+import { POST as LOGIN_POST } from "@/app/api/auth/login/route";
 import { GET as SESSION_GET } from "@/app/api/auth/session/route";
 import { POST as LOGOUT_POST } from "@/app/api/auth/logout/route";
 import { POST as PASSWORD_POST } from "@/app/api/auth/password/route";
@@ -36,6 +37,19 @@ async function login() {
     data: { username: "bob", passwordHash: await hashPassword("supersecret1"), role: "PAYER" },
   });
   await createSession(user.id, {});
+  return user;
+}
+
+/** Someone who only ever signed in with Google, `minutes` ago: no password on the account. */
+async function loginWithGoogle(minutes = 0) {
+  const user = await db.user.create({
+    data: { username: "gina", email: "gina@example.com", googleSub: "google-sub-9", role: "PAYER" },
+  });
+  await createSession(user.id, {});
+  await db.session.updateMany({
+    where: { userId: user.id },
+    data: { createdAt: new Date(Date.now() - minutes * 60_000) },
+  });
   return user;
 }
 
@@ -80,6 +94,44 @@ describe("session / logout / password", () => {
     const updated = await db.user.findUniqueOrThrow({ where: { id: user.id } });
     expect(await verifyPassword(updated.passwordHash ?? "", "brandnew12")).toBe(true);
     expect(await db.session.count({ where: { userId: user.id } })).toBe(1); // old revoked, one fresh
+  });
+
+  it("POST /password never lets an account that has a password skip it, however fresh the sign-in", async () => {
+    const user = await login();
+    const res = await PASSWORD_POST(post("/api/auth/password", { newPassword: "brandnew12" }), ctx);
+    expect(res.status).toBe(401);
+    const same = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+    expect(same.passwordHash).toBe(user.passwordHash);
+  });
+
+  it("POST /password sets the first password of a Google account that has just signed in", async () => {
+    const user = await loginWithGoogle();
+    const res = await PASSWORD_POST(post("/api/auth/password", { newPassword: "brandnew12" }), ctx);
+    expect(res.status).toBe(204);
+    expect(await db.session.count({ where: { userId: user.id } })).toBe(1); // old revoked, one fresh
+
+    // It opens the account by email or by username, and Google still does.
+    for (const username of ["gina@example.com", "gina"]) {
+      const signIn = await LOGIN_POST(
+        post("/api/auth/login", { username, password: "brandnew12" }),
+        ctx,
+      );
+      expect(signIn.status).toBe(200);
+    }
+    const after = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+    expect(after.googleSub).toBe("google-sub-9");
+  });
+
+  it("POST /password asks a Google account that signed in a while ago to confirm with Google", async () => {
+    const user = await loginWithGoogle(11);
+    const res = await PASSWORD_POST(post("/api/auth/password", { newPassword: "brandnew12" }), ctx);
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatchObject({
+      code: "CONFIRM_WITH_GOOGLE",
+      message: expect.stringContaining("confirm it's you with Google"),
+    });
+    const same = await db.user.findUniqueOrThrow({ where: { id: user.id } });
+    expect(same.passwordHash).toBeNull();
   });
 
   it("POST /password requires authentication (401 when logged out)", async () => {

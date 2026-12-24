@@ -13,6 +13,8 @@ const NOTICES: Record<string, string> = {
   google_unavailable: "Google sign-in is not available right now.",
   google_no_account:
     "There is no HeyPay account for that Google account yet. Choose Payer or Merchant, then continue with Google.",
+  google_other_account:
+    "That is a different Google account. Choose the one you use for this HeyPay account.",
   account_inactive: "This account has been turned off. Contact HeyPay support.",
   not_invited: PILOT_NOT_INVITED,
   too_many_attempts: "Too many attempts. Please wait a moment and try again.",

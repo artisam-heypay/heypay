@@ -14,6 +14,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { db } from "@/server/db";
 import type { User } from "@/generated/prisma/client";
+import { PASSWORD_PAGES, type PasswordPage } from "@/lib/auth-redirect";
 import { requestWalletActivation } from "@/server/wallet/activation";
 import { createVerifiedAccount, normalizeEmail, type SignupRole } from "./accounts";
 import { pilotAdmits, pilotLetsIn } from "./pilot";
@@ -52,12 +53,27 @@ export const oauthFlowSchema = z.object({
   verifier: z.string().min(1),
   // Set when the flow started on the sign-up page; a sign-in carries none.
   role: z.enum(["PAYER", "MERCHANT"]).nullable(),
+  // Set when someone already signed in went to Google to confirm it's them,
+  // before setting a password on this page.
+  returnTo: z.enum(PASSWORD_PAGES).nullish(),
 });
 export type OAuthFlow = z.infer<typeof oauthFlowSchema>;
 
-export function newOAuthFlow(role: SignupRole | null): OAuthFlow {
+export function newOAuthFlow(
+  role: SignupRole | null,
+  returnTo: PasswordPage | null = null,
+): OAuthFlow {
   const random = () => randomBytes(32).toString("base64url");
-  return { state: random(), nonce: random(), verifier: random(), role };
+  return { state: random(), nonce: random(), verifier: random(), role, returnTo };
+}
+
+/** The page a flow started on, with an `error` code that page turns into a message. */
+export function flowErrorPath(
+  flow: Pick<OAuthFlow, "role" | "returnTo"> | null,
+  error: string,
+): string {
+  if (flow?.returnTo) return `${flow.returnTo}?error=${error}#password`;
+  return `${flow?.role ? "/signup" : "/login"}?error=${error}`;
 }
 
 export function googleAuthUrl(config: GoogleConfig, flow: OAuthFlow): string {

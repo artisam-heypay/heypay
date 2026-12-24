@@ -9,11 +9,12 @@ import { cookies } from "next/headers";
 import { clientIp } from "@/lib/net";
 import { afterSignInPath } from "@/server/auth/after-sign-in";
 import { audit } from "@/server/auth/audit";
-import { createSession } from "@/server/auth/sessions";
+import { createSession, getSessionUser } from "@/server/auth/sessions";
 import { captureUserEvent } from "@/server/observability/analytics";
 import { captureException } from "@/server/observability/error-tracking";
 import {
   exchangeGoogleCode,
+  flowErrorPath,
   googleConfig,
   GoogleAuthError,
   oauthFlowSchema,
@@ -45,18 +46,17 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   // browser keeps it.
   store.set(OAUTH_COOKIE, "", { path: OAUTH_COOKIE_PATH, maxAge: 0 });
 
-  const back = flow?.role ? "/signup" : "/login";
   const params = req.nextUrl.searchParams;
-  if (params.get("error")) return seeOther(`${back}?error=google_cancelled`);
+  if (params.get("error")) return seeOther(flowErrorPath(flow, "google_cancelled"));
 
   const config = googleConfig();
-  if (!config) return seeOther(`${back}?error=google_unavailable`);
+  if (!config) return seeOther(flowErrorPath(flow, "google_unavailable"));
 
   const code = params.get("code");
   const state = params.get("state");
   // The state proves this browser started the flow it is now finishing.
   if (!flow || !code || !state || !sameSecret(state, flow.state)) {
-    return seeOther(`${back}?error=google_failed`);
+    return seeOther(flowErrorPath(flow, "google_failed"));
   }
 
   const ip = clientIp(req);
@@ -70,7 +70,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       // A blank 500 at this URL would strand the person mid sign-in.
       captureException(err, { source: "route", method: "GET", path: req.nextUrl.pathname });
     }
-    return seeOther(`${back}?error=google_failed`);
+    return seeOther(flowErrorPath(flow, "google_failed"));
   }
 }
 
@@ -81,18 +81,23 @@ async function finish(
   code: string,
   ip: string,
 ): Promise<NextResponse> {
-  const back = flow.role ? "/signup" : "/login";
   const profile = await exchangeGoogleCode(config, {
     code,
     verifier: flow.verifier,
     nonce: flow.nonce,
   });
-  if (!profile.emailVerified) return seeOther(`${back}?error=google_unverified`);
+  if (!profile.emailVerified) return seeOther(flowErrorPath(flow, "google_unverified"));
 
   const result = await resolveGoogleAccount(profile, flow.role);
+  // Someone confirming it's them is about to set a password. Picking another of
+  // their Google accounts must not quietly move them, and it, to that account.
+  const me = flow.returnTo ? await getSessionUser() : null;
+  if (me && (result.kind !== "signed_in" || result.user.id !== me.id)) {
+    return seeOther(flowErrorPath(flow, "google_other_account"));
+  }
   if (result.kind === "no_account") return seeOther("/signup?error=google_no_account");
   if (result.kind === "inactive") return seeOther("/login?error=account_inactive");
-  if (result.kind === "not_invited") return seeOther(`${back}?error=not_invited`);
+  if (result.kind === "not_invited") return seeOther(flowErrorPath(flow, "not_invited"));
 
   const { user, created } = result;
   await createSession(user.id, { ip, userAgent: req.headers.get("user-agent") ?? undefined });
@@ -104,5 +109,5 @@ async function finish(
     ip,
   });
   captureUserEvent(created ? "user_signed_up" : "user_logged_in", user, { method: "google" });
-  return seeOther(await afterSignInPath(user.role));
+  return seeOther(me ? `${flow.returnTo}#password` : await afterSignInPath(user.role));
 }

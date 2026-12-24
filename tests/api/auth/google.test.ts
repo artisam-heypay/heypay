@@ -15,8 +15,9 @@ vi.mock("@/server/stellar/wallet", () => ({
 
 import { redis } from "@/server/redis";
 import { db } from "@/server/db";
-import { SESSION_COOKIE } from "@/server/auth/sessions";
+import { createSession, getSessionUser, SESSION_COOKIE } from "@/server/auth/sessions";
 import { OAUTH_COOKIE } from "@/server/auth/google";
+import { passwordProof } from "@/server/auth/password-proof";
 import { GET as START } from "@/app/api/auth/google/start/route";
 import { GET as CALLBACK } from "@/app/api/auth/google/callback/route";
 
@@ -243,6 +244,69 @@ describe("Google sign-in", () => {
       googleAnswers();
       await callback();
       expect(cookieJar.get(OAUTH_COOKIE)?.value).toBe("");
+    });
+  });
+
+  describe("confirming it's you, before setting a password", () => {
+    /** Ana signed in with Google yesterday, and has now gone to Google to confirm it's her. */
+    async function confirming(role: "PAYER" | "MERCHANT" = "PAYER") {
+      const user = await db.user.create({
+        data: { username: "ana", email: "ana@example.com", googleSub: "google-sub-1", role },
+      });
+      await createSession(user.id, {});
+      await db.session.updateMany({ data: { createdAt: new Date(Date.now() - 86_400_000) } });
+      await START(get("/api/auth/google/start?confirm=1"));
+      const { state, nonce } = JSON.parse(cookieJar.get(OAUTH_COOKIE)!.value);
+      const finish = (claims: Record<string, unknown> = {}) => {
+        googleAnswers({ nonce, ...claims });
+        return callback(`code=auth-code&state=${state}`);
+      };
+      return { user, state, finish };
+    }
+
+    it.each([
+      ["PAYER", "/payer/settings#password"],
+      ["MERCHANT", "/merchant/settings#password"],
+    ] as const)("brings a %s back to their settings, able to set one", async (role, settings) => {
+      const { user, finish } = await confirming(role);
+      expect(await passwordProof(user.id)).toBe("google");
+      const res = await finish();
+      expect(res.headers.get("location")).toBe(settings);
+      expect((await getSessionUser())?.id).toBe(user.id);
+      expect(await passwordProof(user.id)).toBe("none");
+    });
+
+    it.each([
+      ["another person's HeyPay account", true],
+      ["no HeyPay account", false],
+    ])("stays on the same account when the Google account picked has %s", async (_name, exists) => {
+      const { user, finish } = await confirming();
+      if (exists) {
+        await db.user.create({
+          data: { username: "ben", googleSub: "google-sub-2", role: "PAYER" },
+        });
+      }
+      const res = await finish({ sub: "google-sub-2", email: "ben@example.com" });
+      expect(res.headers.get("location")).toBe(
+        "/payer/settings?error=google_other_account#password",
+      );
+      expect((await getSessionUser())?.id).toBe(user.id);
+      expect(await passwordProof(user.id)).toBe("google");
+    });
+
+    it("brings someone who cancels at Google back to their settings", async () => {
+      const { state } = await confirming();
+      const res = await callback(`error=access_denied&state=${state}`);
+      expect(res.headers.get("location")).toBe("/payer/settings?error=google_cancelled#password");
+    });
+
+    it("is an ordinary sign-in for someone who is signed out", async () => {
+      await db.user.create({ data: { username: "ana", googleSub: "google-sub-1", role: "PAYER" } });
+      await START(get("/api/auth/google/start?confirm=1"));
+      const { state, nonce } = JSON.parse(cookieJar.get(OAUTH_COOKIE)!.value);
+      googleAnswers({ nonce });
+      const res = await callback(`code=auth-code&state=${state}`);
+      expect(res.headers.get("location")).toBe("/payer/dashboard");
     });
   });
 });
