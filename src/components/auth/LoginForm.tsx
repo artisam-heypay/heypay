@@ -32,6 +32,7 @@ export function LoginForm({ googleEnabled, inviteOnly, notice }: Props) {
           name="username"
           label="Email or username"
           autoComplete="username"
+          defaultValue={state.typed?.username}
           required
         />
         <FloatingInput

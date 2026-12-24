@@ -22,7 +22,7 @@ import { createVerifiedAccount, type SignupRole } from "./accounts";
 import { audit } from "./audit";
 import { hashPassword } from "./password";
 import { assertPilotAdmits } from "./pilot";
-import { rateLimit } from "./rate-limit";
+import { rateLimit, refundRateLimit } from "./rate-limit";
 import { createSession } from "./sessions";
 
 export const SIGNUP_COOKIE = "heypay_signup" as const;
@@ -122,10 +122,24 @@ export async function pendingSignupEmail(): Promise<string | null> {
   return (await currentPending())?.email ?? null;
 }
 
+/**
+ * Emails a code. When the email service takes none, the tries it cost are given
+ * back: a person told to try again must not be locked out for an hour by doing so.
+ */
+async function sendCode(email: string, code: string, limitKeys: string[]): Promise<void> {
+  try {
+    await sendEmail(signupCodeEmail(email, code));
+  } catch (err) {
+    await Promise.all(limitKeys.map(refundRateLimit)).catch(() => undefined);
+    throw err;
+  }
+}
+
 /** Step one: remember the sign-up and email its code. */
 export async function startSignup(input: SignupInput, meta: RequestMeta): Promise<void> {
   const signupLimit = Number(process.env.SIGNUP_RATE_LIMIT ?? "5");
-  await rateLimit(`signup:ip:${meta.ip}`, { limit: signupLimit, windowSec: 3600 });
+  const ipKey = `signup:ip:${meta.ip}`;
+  await rateLimit(ipKey, { limit: signupLimit, windowSec: 3600 });
   assertPilotAdmits({ email: input.email });
 
   const taken = await db.user.findUnique({ where: { email: input.email }, select: { id: true } });
@@ -137,29 +151,14 @@ export async function startSignup(input: SignupInput, meta: RequestMeta): Promis
   if (nameTaken) throw conflict(USERNAME_TAKEN);
 
   // Also caps how many emails a stranger can have sent to one address.
-  await rateLimit(`signup:code:${input.email}`, {
-    limit: CODES_PER_EMAIL_PER_HOUR,
-    windowSec: 3600,
-  });
+  const codeKey = `signup:code:${input.email}`;
+  await rateLimit(codeKey, { limit: CODES_PER_EMAIL_PER_HOUR, windowSec: 3600 });
 
   const passwordHash = await hashPassword(input.password);
   const token = randomBytes(32).toString("base64url");
   const tokenHash = sha256(token);
   const code = newCode();
   const now = Date.now();
-
-  const store = await cookies();
-  const previous = store.get(SIGNUP_COOKIE)?.value;
-  // Drop this browser's earlier attempt, and attempts nobody finished: they
-  // hold a password hash for an address that was never confirmed.
-  await db.pendingSignup.deleteMany({
-    where: {
-      OR: [
-        { expiresAt: { lt: new Date(now - STALE_AFTER_MS) } },
-        ...(previous ? [{ tokenHash: sha256(previous) }] : []),
-      ],
-    },
-  });
 
   const pending = await db.pendingSignup.create({
     data: {
@@ -173,12 +172,25 @@ export async function startSignup(input: SignupInput, meta: RequestMeta): Promis
     },
   });
   try {
-    await sendEmail(signupCodeEmail(input.email, code));
+    await sendCode(input.email, code, [ipKey, codeKey]);
   } catch (err) {
     await db.pendingSignup.delete({ where: { id: pending.id } }).catch(() => undefined);
     throw err;
   }
 
+  const store = await cookies();
+  const previous = store.get(SIGNUP_COOKIE)?.value;
+  // Drop this browser's earlier attempt, and attempts nobody finished: they
+  // hold a password hash for an address that was never confirmed. Only now that
+  // a new code is on its way: until then, the earlier code is the one that works.
+  await db.pendingSignup.deleteMany({
+    where: {
+      OR: [
+        { expiresAt: { lt: new Date(now - STALE_AFTER_MS) } },
+        ...(previous ? [{ tokenHash: sha256(previous) }] : []),
+      ],
+    },
+  });
   store.set(SIGNUP_COOKIE, token, { ...(await cookieOptions()), maxAge: COOKIE_TTL_SEC });
   await audit({ action: "auth.signup.code_sent", target: input.email, ip: meta.ip });
 }
@@ -195,15 +207,13 @@ export async function resendSignupCode(meta: RequestMeta): Promise<void> {
       `Please wait ${Math.ceil(waitMs / 1000)} seconds before asking for another code.`,
     );
   }
-  await rateLimit(`signup:code:${pending.email}`, {
-    limit: CODES_PER_EMAIL_PER_HOUR,
-    windowSec: 3600,
-  });
+  const codeKey = `signup:code:${pending.email}`;
+  await rateLimit(codeKey, { limit: CODES_PER_EMAIL_PER_HOUR, windowSec: 3600 });
 
   const code = newCode();
   // Sent before it is stored: if the send fails, the code already in the inbox
   // keeps working.
-  await sendEmail(signupCodeEmail(pending.email, code));
+  await sendCode(pending.email, code, [codeKey]);
   await db.pendingSignup.update({
     where: { id: pending.id },
     data: {

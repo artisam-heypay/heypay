@@ -64,6 +64,7 @@ export function SignupForm({ googleEnabled, inviteOnly, emailEnabled, notice }: 
               label="Email"
               type="email"
               autoComplete="email"
+              defaultValue={state.typed?.email}
               required
             />
             <div className="flex flex-col gap-stack-sm">
@@ -72,6 +73,7 @@ export function SignupForm({ googleEnabled, inviteOnly, emailEnabled, notice }: 
                 name="username"
                 label="Username"
                 autoComplete="username"
+                defaultValue={state.typed?.username}
                 maxLength={32}
                 pattern="[a-zA-Z0-9_.]{3,32}"
                 required
@@ -101,6 +103,7 @@ export function SignupForm({ googleEnabled, inviteOnly, emailEnabled, notice }: 
         {error ? (
           <p role="alert" className="text-body-sm text-error">
             {error}
+            {state.emailFailed && googleEnabled ? " Or continue with Google, above." : null}
           </p>
         ) : null}
         {emailEnabled ? (

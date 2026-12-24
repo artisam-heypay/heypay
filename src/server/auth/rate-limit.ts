@@ -31,6 +31,19 @@ redis.call('PEXPIRE', key, math.ceil(window * 1000))
 return allowed
 `;
 
+// Gives one token back. Only to a bucket that still exists: a new one is full anyway.
+const REFUND_SCRIPT = `
+if redis.call('EXISTS', KEYS[1]) == 1 then
+  redis.call('HINCRBYFLOAT', KEYS[1], 'tokens', 1)
+end
+return 1
+`;
+
+/** Undoes one `rateLimit` for a try that came to nothing through no fault of the person's. */
+export async function refundRateLimit(key: string): Promise<void> {
+  await redis.eval(REFUND_SCRIPT, 1, key);
+}
+
 export async function rateLimit(
   key: string,
   opts: { limit: number; windowSec: number },

@@ -28,10 +28,16 @@ export function makeFakeRedis() {
       _script: string,
       _numKeys: number,
       key: string,
-      limit: string,
-      win: string,
-      now: string,
+      limit?: string,
+      win?: string,
+      now?: string,
     ) {
+      // refundRateLimit's script, which takes the key alone.
+      if (limit === undefined) {
+        const bucket = buckets.get(key);
+        if (bucket) bucket.tokens += 1;
+        return 1;
+      }
       const capacity = Number(limit);
       const window = Number(win);
       const t = Number(now);

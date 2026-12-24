@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 
 vi.mock("@/app/(auth)/actions", () => ({ signupAction: vi.fn(async () => ({})) }));
 
+import { signupAction } from "@/app/(auth)/actions";
 import { SignupForm } from "@/components/auth/SignupForm";
 
 const google = () => screen.queryByRole("link", { name: "Continue with Google" });
@@ -58,5 +59,23 @@ describe("SignupForm", () => {
       <SignupForm googleEnabled emailEnabled={false} notice="Google sign-in was cancelled." />,
     );
     expect(screen.getByRole("alert")).toHaveTextContent("Google sign-in was cancelled.");
+  });
+
+  it("keeps the email and username after a refusal, and points to Google when email is down", async () => {
+    vi.mocked(signupAction).mockResolvedValueOnce({
+      error: "We could not send the email. Please try again.",
+      emailFailed: true,
+      typed: { email: "ana@example.com", username: "ana" },
+    });
+    render(<SignupForm googleEnabled emailEnabled notice={null} />);
+    await userEvent.type(screen.getByLabelText("Email"), "ana@example.com");
+    await userEvent.type(screen.getByLabelText(/^Username/), "ana");
+    await userEvent.type(screen.getByLabelText(/Password/), "supersecret1");
+    await userEvent.click(screen.getByRole("button", { name: "Create account" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Or continue with Google, above.");
+    expect(screen.getByLabelText("Email")).toHaveValue("ana@example.com");
+    expect(screen.getByLabelText(/^Username/)).toHaveValue("ana");
+    expect(screen.getByLabelText(/Password/)).toHaveValue("");
   });
 });

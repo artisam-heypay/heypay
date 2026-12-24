@@ -16,6 +16,7 @@ vi.mock("@/server/email/send", () => ({ sendEmail: vi.fn(async () => undefined) 
 
 import { redis } from "@/server/redis";
 import { db } from "@/server/db";
+import { AppError } from "@/lib/errors";
 import { sendEmail } from "@/server/email/send";
 import { verifyPassword } from "@/server/auth/password";
 import { SESSION_COOKIE } from "@/server/auth/sessions";
@@ -50,6 +51,9 @@ function lastCode(): string {
   if (!code) throw new Error("no code was emailed");
   return code;
 }
+
+/** What sendEmail throws when the email service refuses. */
+const notSent = () => new AppError("EMAIL_NOT_SENT", "We could not send the email.", 502);
 
 /** A 6-digit code that is not `code`. */
 const wrong = (code: string) => (code === "000000" ? "000001" : "000000");
@@ -224,5 +228,24 @@ describe("email sign-up", () => {
     // An email is not a username: the two are kept apart.
     expect((await start({ ...PAYER, username: "ana@example.com" })).status).toBe(400);
     expect(sent).not.toHaveBeenCalled();
+  });
+
+  it("costs no tries when the email service takes none, so trying again still works", async () => {
+    for (let i = 0; i < 6; i++) {
+      sent.mockRejectedValueOnce(notSent());
+      expect((await start(PAYER)).status).toBe(502);
+    }
+    expect((await start(PAYER)).status).toBe(202);
+    // The limit itself still holds: five sign-ups an hour from one address.
+    for (let i = 0; i < 4; i++) expect((await start(PAYER)).status).toBe(202);
+    expect((await start(PAYER)).status).toBe(429);
+  });
+
+  it("keeps the code already emailed working when sending another one fails", async () => {
+    await start(PAYER);
+    const first = lastCode();
+    sent.mockRejectedValueOnce(notSent());
+    expect((await start(PAYER)).status).toBe(502);
+    expect((await verify(first)).status).toBe(201);
   });
 });
