@@ -2,7 +2,7 @@ import "server-only";
 import { prisma } from "@/server/db";
 import { Role } from "@/generated/prisma/client";
 import { audit } from "@/server/auth/audit";
-import { notFound } from "@/lib/errors";
+import { badRequest, notFound } from "@/lib/errors";
 import { encodeCursor, decodeCursor, type Page } from "./pagination";
 
 export type AdminUserRow = {
@@ -53,6 +53,10 @@ export async function setUserActive(input: {
 }): Promise<AdminUserRow> {
   const existing = await prisma.user.findUnique({ where: { id: input.id }, select: { id: true } });
   if (!existing) throw notFound("User not found");
+  // It would sign them out at once, with nobody left to turn it back on.
+  if (!input.isActive && input.id === input.actorId) {
+    throw badRequest("You cannot deactivate your own account.");
+  }
   const user = await prisma.user.update({
     where: { id: input.id },
     data: { isActive: input.isActive },

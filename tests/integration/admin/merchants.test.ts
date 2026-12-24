@@ -82,4 +82,19 @@ describe("admin merchants", () => {
     );
     expect(res.status).toBe(400);
   });
+
+  it("does not approve a merchant with no bank account or QR code", async () => {
+    await asAdmin();
+    const { id } = await seedMerchant({ status: "DRAFT" });
+    const m = await prisma.merchant.update({
+      where: { id },
+      data: { qrphRaw: "", settlementBankCode: "", accountNumberLast4: "" },
+    });
+    const res = await PATCH(
+      makeRequest("PATCH", `/api/admin/merchants/${id}`, { status: "ACTIVE", seenAt: m.updatedAt }),
+      { params: Promise.resolve({ id }) },
+    );
+    expect(res.status).toBe(400);
+    expect((await prisma.merchant.findUniqueOrThrow({ where: { id } })).status).toBe("DRAFT");
+  });
 });

@@ -2,7 +2,7 @@ import "server-only";
 import { prisma } from "@/server/db";
 import { MerchantStatus } from "@/generated/prisma/client";
 import { audit } from "@/server/auth/audit";
-import { notFound } from "@/lib/errors";
+import { badRequest, notFound } from "@/lib/errors";
 import { unlessChanged } from "@/server/merchant/review";
 import { encodeCursor, decodeCursor, type Page } from "./pagination";
 
@@ -85,11 +85,12 @@ export async function setMerchantStatus(input: {
   seenAt?: Date;
   ip?: string;
 }): Promise<AdminMerchantRow> {
-  const existing = await prisma.merchant.findUnique({
-    where: { id: input.id },
-    select: { id: true },
-  });
+  const existing = await prisma.merchant.findUnique({ where: { id: input.id } });
   if (!existing) throw notFound("Merchant not found");
+  // Payers can pay an active merchant, so it needs an account to be paid into.
+  if (input.status === "ACTIVE" && !(existing.accountNumberLast4 && existing.qrphRaw)) {
+    throw badRequest("This merchant has not finished setting up: no bank account or QR code yet.");
+  }
   const merchant = await unlessChanged(
     prisma.merchant.update({
       where: {

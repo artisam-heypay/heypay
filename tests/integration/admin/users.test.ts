@@ -44,4 +44,14 @@ describe("admin users", () => {
     });
     expect(res.status).toBe(403);
   });
+
+  it("does not let an admin lock themselves out", async () => {
+    const admin = await asAdmin();
+    const res = await PATCH(
+      makeRequest("PATCH", `/api/admin/users/${admin.id}`, { isActive: false }),
+      { params: Promise.resolve({ id: admin.id }) },
+    );
+    expect(res.status).toBe(400);
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: admin.id } })).isActive).toBe(true);
+  });
 });
