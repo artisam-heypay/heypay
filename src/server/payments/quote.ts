@@ -259,9 +259,14 @@ async function assertFundsAvailable(
   // estimate so the deposit cannot fail for want of it.
   const escrowFee = escrowAppliesTo(asset) ? escrowFeeEstimateXlm() : dec("0");
   const xlmFees = networkFeeXlm.plus(escrowFee);
+  // The network keeps a minimum XLM balance in every account and lets nothing
+  // spend it, so only the XLM above it can pay. If the chain cannot be read,
+  // nothing counts as locked and the network has the last word.
+  const lockedXlm = await walletService.lockedXlm(wallet.stellarPublicKey).catch(() => dec("0"));
+  const spendable = (xlm: { available: Decimal }) => Decimal.max(xlm.available.minus(lockedXlm), 0);
 
   if (!isIssuedAsset(asset)) {
-    const { available } = await getAssetBalance(db, walletId, asset);
+    const available = spendable(await getAssetBalance(db, walletId, asset));
     const required = amountAsset.plus(xlmFees);
     if (available.lessThan(required)) {
       // A payment starts in XLM, so this is where a payer who keeps their money
@@ -289,11 +294,7 @@ async function assertFundsAvailable(
       required: amountAsset,
     });
   }
-  // The network keeps a minimum XLM balance in every account and takes no fee
-  // out of it, so only the XLM above it can pay one. If the chain cannot be
-  // read, nothing counts as locked and the network has the last word.
-  const lockedXlm = await walletService.lockedXlm(wallet.stellarPublicKey).catch(() => dec("0"));
-  const spendableXlm = Decimal.max(xlmBalance.available.minus(lockedXlm), 0);
+  const spendableXlm = spendable(xlmBalance);
   if (spendableXlm.lessThan(xlmFees)) {
     throw paymentRefused("insufficient_fee", asset, {
       availableXlm: spendableXlm,

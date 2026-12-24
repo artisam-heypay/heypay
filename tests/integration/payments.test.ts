@@ -336,4 +336,24 @@ describe("payments API", () => {
       delete process.env.PILOT_MAX_USER_DAILY_PHP;
     }
   });
+
+  it("does not quote XLM the network keeps in the account", async () => {
+    const { user } = await makePayer({ cachedXlm: "10.0000000" });
+    const { merchant } = await makeMerchant();
+    sessionUser.current = { id: user.id, username: user.username, role: "PAYER", isActive: true };
+    const { walletService } = await import("@/server/stellar/wallet");
+    const locked = vi.spyOn(walletService, "lockedXlm").mockResolvedValue(dec("1.5"));
+    // 108 pesos is 9 XLM: less than the 10 in the wallet, more than the 8.5 that can leave it.
+    const res = await quote(
+      new NextRequest("http://localhost/api/payments/quote", {
+        method: "POST",
+        headers: sameOrigin,
+        body: JSON.stringify({ merchantId: merchant.id, amountPhp: "108" }),
+      }),
+      { params: Promise.resolve({}) },
+    );
+    locked.mockRestore();
+    expect(res.status).toBe(409);
+    expect((await res.json()).error.details.reason).toBe("insufficient_balance");
+  });
 });
