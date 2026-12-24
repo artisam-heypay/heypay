@@ -70,14 +70,12 @@ export function uniqueUser(prefix: string): { username: string; password: string
   };
 }
 
-// Creates the account and signs `request` in as it. Signing up on the site needs
-// a code from an email inbox, which the suite has none of, so the account is
-// made by scripts/create-user.ts in the e2e database instead.
-export async function signup(
-  request: APIRequestContext,
+// Signing up on the site needs a code from an email inbox, which the suite has
+// none of, so the account is made by scripts/create-user.ts in the e2e database.
+export function createAccount(
   user: { username: string; password: string },
   role: "PAYER" | "MERCHANT",
-): Promise<void> {
+): void {
   execFileSync(
     "node",
     ["--conditions=react-server", "--import", "tsx", "scripts/create-user.ts", user.username, role],
@@ -92,8 +90,44 @@ export async function signup(
       stdio: "pipe",
     },
   );
+}
+
+/** Creates the account and signs `request` in as it. */
+export async function signup(
+  request: APIRequestContext,
+  user: { username: string; password: string },
+  role: "PAYER" | "MERCHANT",
+): Promise<void> {
+  createAccount(user, role);
   const res = await request.post("/api/auth/login", { data: user, ...CSRF });
   expect(res.ok(), `login failed: ${res.status()} ${await res.text()}`).toBeTruthy();
+}
+
+/** Gives an account an email, which is what the pilot's invite list goes by. */
+export function setEmail(user: { username: string }, email: string): void {
+  execFileSync("pnpm", ["prisma", "db", "execute", "--stdin"], {
+    env: { ...process.env, DATABASE_URL: E2E_DATABASE_URL },
+    input:
+      `UPDATE "User" SET email = NULL WHERE email = '${email}';` +
+      `UPDATE "User" SET email = '${email}' WHERE username = '${user.username}';`,
+    stdio: "pipe",
+  });
+}
+
+/** Friendbot-funds the signed-in payer's HeyPay wallet and waits until HeyPay sees it. */
+export async function fundPayer(request: APIRequestContext): Promise<void> {
+  const res = await request.get("/api/wallet/deposit-address");
+  expect(res.ok(), await res.text()).toBeTruthy();
+  await fundWithFriendbot(request, (await res.json()).publicKey);
+  await expect
+    .poll(
+      async () => {
+        const sync = await request.post("/api/wallet/sync", { data: {} });
+        return sync.ok() ? Number((await sync.json()).balanceXlm) : 0;
+      },
+      { timeout: 60_000, intervals: [2000] },
+    )
+    .toBeGreaterThan(100);
 }
 
 export async function login(

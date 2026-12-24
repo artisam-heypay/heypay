@@ -9,3 +9,11 @@ export const E2E_DATABASE_URL =
 
 export const ENCRYPTION_MASTER_KEY =
   process.env.ENCRYPTION_MASTER_KEY ?? "base64:MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=";
+
+export const E2E_PORT = process.env.E2E_PORT ?? "3100";
+/** The same app, invite-only and with the pilot's peso limits. */
+export const PILOT_PORT = String(Number(E2E_PORT) + 1);
+/** The same app as mainnet runs it. */
+export const MAINNET_PORT = String(Number(E2E_PORT) + 2);
+/** The one email both of them let in. */
+export const PILOT_INVITED_EMAIL = "invited@e2e.test";
