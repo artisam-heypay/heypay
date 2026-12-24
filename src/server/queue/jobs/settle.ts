@@ -12,9 +12,11 @@ import {
   escrowTimeoutLedgers,
 } from "@/server/stellar/escrow-config";
 import {
+  escrowCallMovedNothing,
   escrowFor,
   escrowJobId,
   EscrowContractError,
+  EscrowNotSentError,
   EscrowTxFailedError,
   TX_TIMEOUT_SECONDS,
   type EscrowService,
@@ -1903,13 +1905,17 @@ async function escrowFeeCharged(p: PaymentWithRels): Promise<Decimal | null> {
  */
 async function releaseEscrow(p: PaymentWithRels): Promise<boolean> {
   // Re-check manual-review hold AND verify our distributed lock lease is still
-  // actively held right before submitting an irreversible on-chain escrow release.
-  if (await isUnderManualReview(db, p.id)) return false;
-  if (!(await assertCurrentPaymentLockHeld(p.id))) return false;
+  // actively held right before submitting an irreversible on-chain escrow release:
+  // now, and again when the treasury's turn has come, which can be a while later.
+  const stillWanted = async () =>
+    !(await isUnderManualReview(db, p.id)) && (await assertCurrentPaymentLockHeld(p.id));
+  if (!(await stillWanted())) return false;
   const escrow = escrowFor(p.asset);
   const jobId = escrowJob(p);
   try {
-    const { txHash } = await escrow.release(jobId);
+    const released = await escrow.release(jobId, stillWanted);
+    if (!released) return false;
+    const { txHash } = released;
     await db.payment.update({ where: { id: p.id }, data: { escrowReleaseTxHash: txHash } });
     return true;
   } catch (err) {
@@ -2055,11 +2061,8 @@ async function stepRefundEscrow(p: PaymentWithRels): Promise<void> {
           if (job?.status !== "Refunded") throw err;
           // An earlier attempt refunded it but never saved the hash.
         } else {
-          // Rejected at simulation or failed on-chain: nothing moved, retry is safe.
-          const nothingMoved =
-            err instanceof EscrowContractError ||
-            (err instanceof EscrowTxFailedError && err.status === "FAILED");
-          if (nothingMoved) {
+          // Nothing moved, so the claim is dropped and a retry is safe.
+          if (escrowCallMovedNothing(err)) {
             await db.payment.update({ where: { id: p.id }, data: { refundSubmittedAt: null } });
           }
           throw err;
@@ -2272,8 +2275,13 @@ async function handleFailure(p: PaymentWithRels, err: unknown): Promise<void> {
 
   if (current.status === PaymentStatus.REFUND_PENDING) {
     // The payer is still owed their crypto, so a failed refund stays pending
-    // rather than closing as FAILED; the reconcile job re-drives it.
-    await db.payment.update({ where: { id: p.id }, data: { failureReason: reason } });
+    // rather than closing as FAILED; the reconcile job re-drives it. Why the payment
+    // is being refunded is kept, because the payer is told it.
+    if (!current.failureReason) {
+      await db.payment.update({ where: { id: p.id }, data: { failureReason: reason } });
+    }
+    // The treasury was busy with another payment: the refund need not wait for that job.
+    if (err instanceof EscrowNotSentError) await safeEnqueueSettle(p.id, PAYOUT_RECHECK_MS);
     return;
   }
 

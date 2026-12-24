@@ -38,7 +38,7 @@ import {
   awaitSentTransaction,
   escrowFor,
   EscrowContractError,
-  EscrowTxFailedError,
+  escrowCallMovedNothing,
   type EscrowService,
   type SentTransactionResult,
 } from "@/server/stellar/escrow";
@@ -365,12 +365,9 @@ export async function selfRefundEscrow(input: {
       encryptedSecret: wallet.encryptedSecret,
     }));
   } catch (err) {
-    // Rejected at simulation or failed on-chain: nothing moved, so the claim is
-    // dropped. Anything else may have landed and keeps the marker.
-    const nothingMoved =
-      err instanceof EscrowContractError ||
-      (err instanceof EscrowTxFailedError && err.status === "FAILED");
-    if (nothingMoved) {
+    // Nothing moved, so the claim is dropped. Anything else may have landed and
+    // keeps the marker.
+    if (escrowCallMovedNothing(err)) {
       await dropClaim(p.id);
     } else {
       captureException(err, {

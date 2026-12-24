@@ -72,7 +72,13 @@ const TREASURY_SECRET = "STREASURYSECRETXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
 
 import { PayoutNotFoundError } from "@/server/rails/provider";
 import { processSettleJob } from "./settle";
-import { escrowJobId, EscrowContractError, EscrowTxFailedError } from "@/server/stellar/escrow";
+import {
+  escrowJobId,
+  EscrowContractError,
+  EscrowNotSentError,
+  EscrowTxFailedError,
+} from "@/server/stellar/escrow";
+import { bankRefusedPayout } from "@/lib/payment-status";
 import { applyTransition, isTerminal } from "@/server/payments/state-machine";
 
 async function makeAuthorized(merchantOpts?: { payoutEmail?: string | null }) {
@@ -1222,6 +1228,27 @@ describe("processSettleJob — escrow on (ESCROW_ENABLED)", () => {
     expect(p.escrowReleaseTxHash).toBe("RELEASEHASH-F");
   });
 
+  it("does not settle when the payment was held for review while its release waited its turn", async () => {
+    escrow.deposit.mockResolvedValue({ txHash: "DEPOSITHASH-H" });
+    mockHappyRail();
+    const { payment } = await makeAuthorized();
+    escrow.release.mockImplementation(
+      async (_jobId: Buffer, stillWanted: () => Promise<boolean>) => {
+        expect(await stillWanted()).toBe(true);
+        await db.payment.update({
+          where: { id: payment.id },
+          data: { failureReason: "manual_review:test" },
+        });
+        return (await stillWanted()) ? { txHash: "RELEASEHASH-H" } : null;
+      },
+    );
+
+    const after = await drive(payment.id);
+    expect(after.status).toBe("PAYOUT_SUBMITTED");
+    expect(after.escrowReleaseTxHash).toBeNull();
+    expect(escrow.release).toHaveBeenCalledTimes(1);
+  });
+
   it("never refunds a payout another job recorded first while this one asked for it", async () => {
     escrow.deposit.mockResolvedValue({ txHash: "DEPOSITHASH-R" });
     mockHappyRail();
@@ -1321,6 +1348,36 @@ describe("processSettleJob — escrow on (ESCROW_ENABLED)", () => {
     // The XLM spent on the deposit's fees is not returned, and no XLM is credited.
     const w = await db.custodialWallet.findUniqueOrThrow({ where: { id: wallet.id } });
     expect(w.cachedXlmBalance.toFixed(7)).toBe("9.8939403");
+  });
+
+  it("retries soon when the network turns the refund away, and keeps why it was refunded", async () => {
+    escrow.deposit.mockResolvedValue({ txHash: "DEPOSITHASH-B" });
+    // Another payment's transaction from the treasury was still on its way.
+    escrow.refund.mockRejectedValueOnce(new EscrowNotSentError("refund", "TRY_AGAIN_LATER"));
+    escrow.refund.mockResolvedValue({ txHash: "ESCROWREFUND-B" });
+    mockHappyRail();
+    getPayoutStatus.mockResolvedValue({ state: "FAILED", failureCode: "INVALID_DESTINATION" });
+
+    const { wallet, payment } = await makeAuthorized();
+    const read = () => db.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    while (escrow.refund.mock.calls.length === 0) {
+      enqueueSettle.mockClear();
+      await processSettleJob({ data: { paymentId: payment.id } });
+    }
+
+    const waiting = await read();
+    expect(waiting.status).toBe("REFUND_PENDING");
+    expect(waiting.refundSubmittedAt).toBeNull(); // nothing moved, so the claim is dropped
+    expect(bankRefusedPayout(waiting.failureReason)).toBe(true);
+    expect(enqueueSettle).toHaveBeenCalledWith(payment.id, { delayMs: 30_000 });
+
+    await processSettleJob({ data: { paymentId: payment.id } });
+    const final = await read();
+    expect(final.status).toBe("REFUNDED");
+    expect(final.refundTxHash).toBe("ESCROWREFUND-B");
+    expect(
+      await db.walletTransaction.count({ where: { walletId: wallet.id, type: "REFUND_CREDIT" } }),
+    ).toBe(1);
   });
 
   it("resumes a USDC refund left unfinished, once the earlier attempt has expired", async () => {

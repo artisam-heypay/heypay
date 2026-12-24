@@ -15,10 +15,12 @@ import { Decimal } from "@/lib/money";
 import { __resetKeyringForTests, encryptSecret } from "@/server/crypto/envelope";
 import {
   EscrowContractError,
+  EscrowNotSentError,
   EscrowTxFailedError,
   __resetEscrowTokensForTests,
   __resetSorobanRpcForTests,
   createEscrowService,
+  escrowCallMovedNothing,
   escrowFor,
   escrowHoldsAsset,
   escrowJobId,
@@ -182,9 +184,7 @@ describe("EscrowService.deposit", () => {
 describe("EscrowService.release / refund", () => {
   it.each(["release", "refund"] as const)("%s is sourced and signed by the admin", async (fn) => {
     const server = fakeServer();
-    const { txHash } = await service(server)[fn](jobId);
-
-    expect(txHash).toBe(TX_HASH);
+    expect(await service(server)[fn](jobId)).toEqual({ txHash: TX_HASH });
     const sent = sentCall(server);
     expect(sent.fn).toBe(fn);
     expect(Buffer.from(sent.args[0] as Uint8Array).equals(jobId)).toBe(true);
@@ -231,12 +231,92 @@ describe("EscrowService.release / refund", () => {
     expect(server.sendTransaction).not.toHaveBeenCalled();
   });
 
-  it("rejects a send the RPC does not accept", async () => {
+  it.each(["ERROR", "TRY_AGAIN_LATER"])(
+    "says nothing moved when the network turns the send away with %s",
+    async (status) => {
+      const server = fakeServer({
+        sendTransaction: vi.fn().mockResolvedValue({ status, hash: TX_HASH }),
+      });
+      const err = await service(server)
+        .release(jobId)
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(EscrowNotSentError);
+      expect((err as Error).message).toContain(status);
+      expect(escrowCallMovedNothing(err)).toBe(true);
+      expect(server.getTransaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("sends the treasury's transactions one after another, so none is turned away", async () => {
+    // As the network does: one waiting transaction per account, then its sequence moves on.
+    let sequence = 1;
+    let waiting = false;
     const server = fakeServer({
-      sendTransaction: vi.fn().mockResolvedValue({ status: "ERROR", hash: TX_HASH }),
+      getAccount: vi.fn(async (publicKey: string) => new Account(publicKey, String(sequence))),
+      sendTransaction: vi.fn(async () => {
+        const status = waiting ? "TRY_AGAIN_LATER" : "PENDING";
+        waiting = true;
+        return { status, hash: TX_HASH };
+      }),
+      getTransaction: vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        waiting = false;
+        sequence += 1;
+        return { status: "SUCCESS" };
+      }),
     });
-    await expect(service(server).release(jobId)).rejects.toThrow(/Sending the transaction/);
-    expect(server.getTransaction).not.toHaveBeenCalled();
+
+    await Promise.all([
+      service(server).release(jobId),
+      service(server).refund(escrowJobId("payment-2")),
+      service(server).release(escrowJobId("payment-3")),
+    ]);
+
+    const sequences = server.sendTransaction.mock.calls.map(([tx]) => (tx as Transaction).sequence);
+    expect(sequences).toEqual(["2", "3", "4"]);
+  });
+
+  it("does not hold up the next treasury transaction for a call that never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      const stuck = fakeServer({ getAccount: vi.fn(() => new Promise<never>(() => {})) });
+      const next = fakeServer();
+      void service(stuck).release(jobId);
+      const sent = service(next).release(escrowJobId("payment-2"));
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(next.sendTransaction).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await expect(sent).resolves.toEqual({ txHash: TX_HASH });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks whether a release is still wanted when its turn comes, and sends nothing on a no", async () => {
+    let wanted = true;
+    const first = fakeServer({
+      getTransaction: vi.fn(async () => {
+        wanted = false; // decided while the second release waits for its turn
+        return { status: "SUCCESS" };
+      }),
+    });
+    const second = fakeServer();
+    const [, released] = await Promise.all([
+      service(first).release(jobId),
+      service(second).release(escrowJobId("payment-2"), async () => wanted),
+    ]);
+    expect(released).toBeNull();
+    expect(second.sendTransaction).not.toHaveBeenCalled();
+  });
+
+  it("goes on with the next treasury transaction after one fails", async () => {
+    const down = fakeServer({ getAccount: vi.fn().mockRejectedValue(new Error("rpc is down")) });
+    const [failed, sent] = await Promise.allSettled([
+      service(down).release(jobId),
+      service(fakeServer()).release(escrowJobId("payment-2")),
+    ]);
+    expect(failed.status).toBe("rejected");
+    expect(sent.status).toBe("fulfilled");
   });
 
   it.each([

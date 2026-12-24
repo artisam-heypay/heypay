@@ -53,6 +53,35 @@ export class EscrowTxFailedError extends Error {
   }
 }
 
+/**
+ * The network did not take the signed transaction, so it can never land.
+ * `TRY_AGAIN_LATER` is what it answers while an earlier transaction from the same
+ * account is still on its way: two payments that finish together both need the
+ * treasury to sign, and the second one is turned away.
+ */
+export class EscrowNotSentError extends Error {
+  constructor(
+    readonly method: string,
+    readonly status: string,
+  ) {
+    super(`Escrow ${method} was not taken by the network: ${status}`);
+    this.name = "EscrowNotSentError";
+  }
+}
+
+/**
+ * Whether a failed escrow call is known to have moved nothing: the contract
+ * rejected it, the network did not take it, or it failed in a ledger. Any other
+ * error leaves a transaction that may still land.
+ */
+export function escrowCallMovedNothing(err: unknown): boolean {
+  return (
+    err instanceof EscrowContractError ||
+    err instanceof EscrowNotSentError ||
+    (err instanceof EscrowTxFailedError && err.status === "FAILED")
+  );
+}
+
 export type EscrowJobStatus = "Held" | "Released" | "Refunded";
 
 export type EscrowJob = {
@@ -70,8 +99,12 @@ export interface EscrowService {
     encryptedSecret: string;
     amount: Decimal;
   }): Promise<{ txHash: string }>;
-  /** Admin: pays a held job to the treasury after a successful payout. */
-  release(jobId: Buffer): Promise<{ txHash: string }>;
+  /**
+   * Admin: pays a held job to the treasury after a successful payout. The treasury's
+   * calls take turns, so `stillWanted` is asked when this one's turn has come; on a no
+   * nothing is sent and the answer is null.
+   */
+  release(jobId: Buffer, stillWanted?: () => Promise<boolean>): Promise<{ txHash: string } | null>;
   /** Admin: returns a held job to the payer after a failed payout. */
   refund(jobId: Buffer): Promise<{ txHash: string }>;
   /**
@@ -228,15 +261,32 @@ function contractError(method: string, tx: AssembledTransaction<unknown>): Error
 }
 
 /**
- * Whether the RPC refused to take a transaction. The SDK throws `SendFailed` for
- * every answer but PENDING, and one of them, DUPLICATE, means the network already
- * has it. The answer itself is only in the message.
+ * The answer of an RPC that did not take a transaction, or null for any other
+ * error. The SDK throws `SendFailed` for every answer but PENDING, and one of them,
+ * DUPLICATE, means the network already has it. The answer is only in the message.
  */
-function wasTurnedAway(err: unknown): boolean {
-  return (
-    err instanceof SentTransaction.Errors.SendFailed &&
-    /"status":\s*"(ERROR|TRY_AGAIN_LATER)"/.test(err.message)
-  );
+function turnedAwayWith(err: unknown): string | null {
+  if (!(err instanceof SentTransaction.Errors.SendFailed)) return null;
+  return /"status":\s*"(ERROR|TRY_AGAIN_LATER)"/.exec(err.message)?.[1] ?? null;
+}
+
+/** The longest one treasury call holds up the next. Landing normally takes a ledger or two. */
+const ADMIN_TURN_MS = 30_000;
+let adminLine: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs the treasury's contract calls one after another. It signs the release or
+ * refund of every payment, and the network keeps one waiting transaction per
+ * account: of two sent together, only one lands. A call that takes longer than its
+ * turn goes on by itself, so one that never answers cannot stop the others.
+ */
+function inAdminTurn<T>(call: () => Promise<T>): Promise<T> {
+  const done = adminLine.then(call);
+  adminLine = adminLine.then(() => {
+    const turnOver = new Promise((resolve) => setTimeout(resolve, ADMIN_TURN_MS).unref());
+    return Promise.race([done.catch(() => undefined), turnOver]);
+  });
+  return done;
 }
 
 export function createEscrowService(
@@ -295,7 +345,9 @@ export function createEscrowService(
       // Never signed, or turned away by the RPC: it cannot land. Any other error (no
       // answer to the send, or none while waiting) leaves a transaction that still
       // may, so the caller gets its hash to look it up by.
-      if (!tx.signed || wasTurnedAway(err)) throw err;
+      if (!tx.signed) throw err;
+      const answer = turnedAwayWith(err);
+      if (answer) throw new EscrowNotSentError(method, answer);
       throw new EscrowTxFailedError(method, tx.signed.hash().toString("hex"), "UNKNOWN");
     });
     const txHash = sent.sendTransactionResponse?.hash ?? "";
@@ -319,15 +371,18 @@ export function createEscrowService(
       );
     },
 
-    release(jobId) {
-      return submit("release", adminSecret(), (client) =>
-        client.release({ job_id: jobId }, txOptions),
-      );
+    release(jobId, stillWanted) {
+      return inAdminTurn(async () => {
+        if (stillWanted && !(await stillWanted())) return null;
+        return submit("release", adminSecret(), (client) =>
+          client.release({ job_id: jobId }, txOptions),
+        );
+      });
     },
 
     refund(jobId) {
-      return submit("refund", adminSecret(), (client) =>
-        client.refund({ job_id: jobId }, txOptions),
+      return inAdminTurn(async () =>
+        submit("refund", adminSecret(), (client) => client.refund({ job_id: jobId }, txOptions)),
       );
     },
 
@@ -348,8 +403,10 @@ export function createEscrowService(
     },
 
     setTimeout(ledgers) {
-      return submit("set_timeout", adminSecret(), (client) =>
-        client.set_timeout({ ledgers }, txOptions),
+      return inAdminTurn(async () =>
+        submit("set_timeout", adminSecret(), (client) =>
+          client.set_timeout({ ledgers }, txOptions),
+        ),
       );
     },
 

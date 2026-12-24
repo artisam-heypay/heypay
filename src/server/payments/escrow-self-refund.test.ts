@@ -56,7 +56,7 @@ import {
   selfRefundEscrow,
 } from "./escrow-self-refund";
 import { processSettleJob } from "@/server/queue/jobs/settle";
-import { escrowJobId, EscrowContractError } from "@/server/stellar/escrow";
+import { escrowJobId, EscrowContractError, EscrowNotSentError } from "@/server/stellar/escrow";
 
 const DEADLINE = 1_000;
 
@@ -375,6 +375,20 @@ describe("selfRefundEscrow", () => {
     const after = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
     expect(after.refundSubmittedAt).toBeNull();
     expect(after.refundTxHash).toBeNull();
+    expect(await balanceOf(wallet.id)).toBe("91.6666566");
+  });
+
+  it("drops its claim when the network turns the refund away, so it can be tried again", async () => {
+    const { user, wallet, payment } = await makeEscrowed();
+    escrow.getJob.mockResolvedValue(heldJob(wallet.stellarPublicKey));
+    escrow.getLatestLedger.mockResolvedValue(DEADLINE);
+    escrow.refundAfterTimeout.mockRejectedValue(
+      new EscrowNotSentError("refund_after_timeout", "TRY_AGAIN_LATER"),
+    );
+
+    await expect(selfRefundEscrow({ id: payment.id, payerId: user.id })).rejects.toThrow();
+    const after = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect(after.refundSubmittedAt).toBeNull();
     expect(await balanceOf(wallet.id)).toBe("91.6666566");
   });
 
