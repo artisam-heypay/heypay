@@ -28,7 +28,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const config = googleConfig();
   if (!config) return seeOther(`${back}?error=google_unavailable`);
   try {
-    await rateLimit(`google:ip:${clientIp(req)}`, { limit: 30, windowSec: 900 });
+    // Google checks the person; this only stops a flood, so a crowd on one Wi-Fi fits under it.
+    await rateLimit(`google:ip:${clientIp(req)}`, { limit: 100, windowSec: 900 });
   } catch {
     return seeOther(`${back}?error=too_many_attempts`);
   }

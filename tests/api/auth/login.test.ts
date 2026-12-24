@@ -122,6 +122,36 @@ describe("POST /api/auth/login", () => {
     expect(cookieJar.get(SESSION_COOKIE)).toBeUndefined();
   });
 
+  it("lets a crowd on one Wi-Fi sign in, since a right password uses up nothing", async () => {
+    const passwordHash = await hashPassword("supersecret1");
+    const crowd = Array.from({ length: 30 }, (_, i) => `guest${i}`);
+    await db.user.createMany({
+      data: crowd.map((username) => ({ username, passwordHash, role: "PAYER" as const })),
+    });
+    for (const username of crowd) {
+      expect((await POST(mk({ username, password: "supersecret1" }), ctx)).status).toBe(200);
+    }
+  });
+
+  it("does not let right passwords buy more guesses at other accounts", async () => {
+    for (let i = 0; i < 20; i++) {
+      if (i % 5 === 0) {
+        expect((await POST(mk({ username: "alice", password: "supersecret1" }), ctx)).status).toBe(
+          200,
+        );
+      }
+      expect((await POST(mk({ username: `ghost${i}`, password: "guess" }), ctx)).status).toBe(401);
+    }
+    expect((await POST(mk({ username: "ghost99", password: "guess" }), ctx)).status).toBe(429);
+  });
+
+  it("limits how often one account can sign in", async () => {
+    const signIn = async () =>
+      (await POST(mk({ username: "alice", password: "supersecret1" }), ctx)).status;
+    for (let i = 0; i < 20; i++) expect(await signIn()).toBe(200);
+    expect(await signIn()).toBe(429);
+  });
+
   it("counts wrong passwords on the sign-in form towards the same lock", async () => {
     const form = async (password: string) => {
       const data = new FormData();

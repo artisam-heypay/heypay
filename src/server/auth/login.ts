@@ -12,7 +12,7 @@ import { findUserByLogin, normalizeEmail } from "./accounts";
 import { audit } from "./audit";
 import { DUMMY_PASSWORD_HASH, verifyPassword } from "./password";
 import { pilotLetsIn } from "./pilot";
-import { rateLimit } from "./rate-limit";
+import { rateLimit, refundRateLimit } from "./rate-limit";
 import { createSession } from "./sessions";
 
 const LOCK_SEC = 900; // 15 min backoff
@@ -24,9 +24,15 @@ const MAX_FAILS = 5;
  */
 const MAX_FAILS_ANYWHERE = 100;
 
-/** Every password attempt counts here, before anything else about it is looked at. */
+const addressKey = (ip: string) => `login:ip:${ip}`;
+
+/**
+ * Every password attempt counts here, before anything else about it is looked
+ * at. A right password is given back (signInWithPassword), so many people can
+ * sign in from one Wi-Fi and only wrong guesses run out.
+ */
 export function limitLoginAttempts(ip: string): Promise<void> {
-  return rateLimit(`login:ip:${ip}`, { limit: 20, windowSec: 900 });
+  return rateLimit(addressKey(ip), { limit: 20, windowSec: 900 });
 }
 
 /** Checks the password and opens a session. Throws an AppError whose message is for the person. */
@@ -74,6 +80,8 @@ export async function signInWithPassword(
   }
 
   for (const { key } of counters) await redis.del(`fails:${key}`);
+  await rateLimit(`login:user:${user.id}`, { limit: 20, windowSec: 900 });
+  await refundRateLimit(addressKey(ip));
   // Only once the password is right, so this never tells a stranger who has an account.
   if (!(await pilotLetsIn(user))) throw forbidden(PILOT_NOT_INVITED);
   await createSession(user.id, meta);
