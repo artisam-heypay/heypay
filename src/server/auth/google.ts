@@ -14,8 +14,10 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { db } from "@/server/db";
 import type { User } from "@/generated/prisma/client";
+import { PASSWORD_PAGES, type PasswordPage } from "@/lib/auth-redirect";
 import { requestWalletActivation } from "@/server/wallet/activation";
 import { createVerifiedAccount, normalizeEmail, type SignupRole } from "./accounts";
+import { pilotAdmits, pilotLetsIn } from "./pilot";
 
 const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -51,12 +53,27 @@ export const oauthFlowSchema = z.object({
   verifier: z.string().min(1),
   // Set when the flow started on the sign-up page; a sign-in carries none.
   role: z.enum(["PAYER", "MERCHANT"]).nullable(),
+  // Set when someone already signed in went to Google to confirm it's them,
+  // before setting a password on this page.
+  returnTo: z.enum(PASSWORD_PAGES).nullish(),
 });
 export type OAuthFlow = z.infer<typeof oauthFlowSchema>;
 
-export function newOAuthFlow(role: SignupRole | null): OAuthFlow {
+export function newOAuthFlow(
+  role: SignupRole | null,
+  returnTo: PasswordPage | null = null,
+): OAuthFlow {
   const random = () => randomBytes(32).toString("base64url");
-  return { state: random(), nonce: random(), verifier: random(), role };
+  return { state: random(), nonce: random(), verifier: random(), role, returnTo };
+}
+
+/** The page a flow started on, with an `error` code that page turns into a message. */
+export function flowErrorPath(
+  flow: Pick<OAuthFlow, "role" | "returnTo"> | null,
+  error: string,
+): string {
+  if (flow?.returnTo) return `${flow.returnTo}?error=${error}#password`;
+  return `${flow?.role ? "/signup" : "/login"}?error=${error}`;
 }
 
 export function googleAuthUrl(config: GoogleConfig, flow: OAuthFlow): string {
@@ -160,7 +177,11 @@ export type GoogleSignIn =
   | { kind: "signed_in"; user: User; created: boolean }
   /** No HeyPay account yet and no role to create one with: send them to sign-up. */
   | { kind: "no_account" }
-  | { kind: "inactive" };
+  /** Signing up as a payer with a merchant's account, or the other way round. */
+  | { kind: "other_role"; role: SignupRole }
+  | { kind: "inactive" }
+  /** The mainnet pilot does not have this person on its list. */
+  | { kind: "not_invited" };
 
 /**
  * Finds or creates the HeyPay account for a Google account whose email Google
@@ -171,26 +192,29 @@ export async function resolveGoogleAccount(
   profile: GoogleProfile,
   role: SignupRole | null,
 ): Promise<GoogleSignIn> {
-  const linked = await db.user.findUnique({ where: { googleSub: profile.sub } });
-  if (linked) {
-    return linked.isActive
-      ? { kind: "signed_in", user: linked, created: false }
-      : { kind: "inactive" };
-  }
-
-  const byEmail = await db.user.findUnique({ where: { email: profile.email } });
-  if (byEmail) {
-    if (!byEmail.isActive) return { kind: "inactive" };
+  const known =
+    (await db.user.findUnique({ where: { googleSub: profile.sub } })) ??
+    (await db.user.findUnique({ where: { email: profile.email } }));
+  if (known) {
+    if (!(await pilotLetsIn(known))) return { kind: "not_invited" };
+    if (!known.isActive) return { kind: "inactive" };
+    // Said out loud, or they would land in the wrong half of the app without
+    // knowing why. Signing up never changes an account that exists.
+    if (role && known.role !== "ADMIN" && known.role !== role) {
+      return { kind: "other_role", role: known.role };
+    }
+    if (known.googleSub === profile.sub) return { kind: "signed_in", user: known, created: false };
     // Same person on both sides: HeyPay confirmed this address with a code
     // before the account existed, and Google vouches for it now. From here on
     // the account opens with its password or with Google.
     const user = await db.user.update({
-      where: { id: byEmail.id },
+      where: { id: known.id },
       data: { googleSub: profile.sub },
     });
     return { kind: "signed_in", user, created: false };
   }
 
+  if (!pilotAdmits({ email: profile.email })) return { kind: "not_invited" };
   if (!role) return { kind: "no_account" };
   const user = await db.$transaction((tx) =>
     createVerifiedAccount(tx, { email: profile.email, role, googleSub: profile.sub }),

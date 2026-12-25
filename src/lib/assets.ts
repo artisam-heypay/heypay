@@ -19,7 +19,8 @@ import { badRequest } from "@/lib/errors";
 
 export type PaymentAsset = "XLM" | "USDC" | "USDT";
 
-const ALL_ASSETS: readonly PaymentAsset[] = ["XLM", "USDC", "USDT"];
+/** Every asset HeyPay knows, whether or not it is accepted right now. */
+export const ALL_ASSETS: readonly PaymentAsset[] = ["XLM", "USDC", "USDT"];
 const DEFAULT_ENABLED: readonly PaymentAsset[] = ["XLM"];
 
 /** Assets that exist as `code:issuer` on Stellar and therefore need a trustline. */

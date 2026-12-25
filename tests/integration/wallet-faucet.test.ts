@@ -49,6 +49,7 @@ const req = () =>
 describe("POST /api/wallet/faucet", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
+    process.env.FAUCET_ENABLED = "true";
     process.env.FAUCET_SECRET_ENC = encryptSecret("SFAUCETSECRET");
     delete process.env.FAUCET_AMOUNT_XLM;
     delete process.env.STELLAR_NETWORK_PASSPHRASE;
@@ -58,6 +59,7 @@ describe("POST /api/wallet/faucet", () => {
     await resetDb();
   });
   afterEach(() => {
+    delete process.env.FAUCET_ENABLED;
     delete process.env.FAUCET_SECRET_ENC;
     delete process.env.FAUCET_AMOUNT_XLM;
     delete process.env.STELLAR_NETWORK;
@@ -146,6 +148,15 @@ describe("POST /api/wallet/faucet", () => {
     expect(await getFaucetStatus(user.id)).toEqual({ enabled: false });
   });
 
+  it.each([undefined, "false"])("is paused unless FAUCET_ENABLED=true (%s)", async (flag) => {
+    if (flag === undefined) delete process.env.FAUCET_ENABLED;
+    else process.env.FAUCET_ENABLED = flag;
+    const { user } = await signIn();
+    expect((await postFaucet(req(), noParams)).status).toBe(404);
+    expect(fundXlm).not.toHaveBeenCalled();
+    expect(await getFaucetStatus(user.id)).toEqual({ enabled: false });
+  });
+
   it("is off on mainnet even with a faucet account configured", async () => {
     process.env.STELLAR_NETWORK = "mainnet";
     await signIn();
@@ -154,6 +165,7 @@ describe("POST /api/wallet/faucet", () => {
   });
 
   it("is off on mainnet when only the passphrase says so", async () => {
+    delete process.env.STELLAR_NETWORK;
     process.env.STELLAR_NETWORK_PASSPHRASE = Networks.PUBLIC;
     const { user } = await signIn();
     expect((await postFaucet(req(), noParams)).status).toBe(404);

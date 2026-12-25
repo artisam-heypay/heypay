@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import type { Horizon } from "@stellar/stellar-sdk";
-import { StrKey } from "@stellar/stellar-sdk";
+import { Account, StrKey } from "@stellar/stellar-sdk";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Decimal } from "@/lib/money";
 import { __resetKeyringForTests, decryptSecret } from "@/server/crypto/envelope";
-import { createWalletService } from "@/server/stellar/wallet";
+import { createWalletService, SwapOutcomeUnknownError } from "@/server/stellar/wallet";
 
 const PASSPHRASE = "Test SDF Network ; September 2015";
 
@@ -277,6 +277,43 @@ describe("WalletService.listIncomingPayments", () => {
     expect(builder.cursor).toHaveBeenCalledWith("c0");
   });
 
+  it("reports a path payment by what arrived, and never the wallet's own swap", async () => {
+    const path = (id: string, type: string, from: string) => ({
+      id,
+      type,
+      from,
+      to: "GME",
+      asset_type: "native",
+      amount: "3.0",
+      source_asset_type: "credit_alphanum4",
+      source_amount: "1.0",
+      transaction_hash: `h${id}`,
+      created_at: "2026-12-22T00:00:00Z",
+      paging_token: `c${id}`,
+    });
+    const records = [
+      path("1", "path_payment_strict_send", "GX"),
+      path("2", "path_payment_strict_receive", "GX"),
+      path("3", "path_payment_strict_send", "GME"),
+    ];
+    const builder = {
+      order: vi.fn(),
+      limit: vi.fn(),
+      cursor: vi.fn(),
+      call: vi.fn().mockResolvedValue({ records }),
+    };
+    builder.order.mockReturnValue(builder);
+    builder.limit.mockReturnValue(builder);
+    const server = fakeServer({
+      payments: vi.fn().mockReturnValue({ forAccount: vi.fn().mockReturnValue(builder) }),
+    });
+    const { items } = await createWalletService(server, PASSPHRASE).listIncomingPayments("GME");
+    expect(items.map((i) => [i.id, i.asset, i.amount.toString()])).toEqual([
+      ["1", "XLM", "3"],
+      ["2", "XLM", "3"],
+    ]);
+  });
+
   it("does not report a sponsored account's empty creation as a deposit", async () => {
     const records = [
       {
@@ -453,6 +490,79 @@ describe("WalletService.holdsOtherIssuer", () => {
       PASSPHRASE,
     );
     expect(await svc.holdsOtherIssuer("GABC", "USDC")).toBe(false);
+  });
+});
+
+describe("WalletService.swap", () => {
+  const notFound = { name: "NotFoundError", response: { status: 404 } };
+
+  /** Swaps 10 XLM against a Horizon that answers for the transaction as given. */
+  async function trySwap(opts: { submitError?: unknown; tx?: unknown; op?: unknown }) {
+    const { publicKey, encryptedSecret } = createWalletService(fakeServer(), PASSPHRASE).generate();
+    const order: string[] = [];
+    const svc = createWalletService(
+      fakeServer({
+        loadAccount: vi.fn(async () => new Account(publicKey, "1")),
+        submitTransaction: vi.fn(async () => {
+          order.push("sent");
+          if (opts.submitError) throw opts.submitError;
+        }),
+        transactions: () => ({
+          transaction: () => ({
+            call: async () => {
+              if (!opts.tx) throw notFound;
+              return opts.tx;
+            },
+          }),
+        }),
+        operations: () => ({
+          forTransaction: () => ({ call: async () => ({ records: opts.op ? [opts.op] : [] }) }),
+        }),
+      }),
+      PASSPHRASE,
+    );
+    vi.useFakeTimers();
+    try {
+      const done = svc
+        .swap({
+          encryptedSecret,
+          sendAsset: "XLM",
+          destAsset: "USDC",
+          path: [],
+          feeXlm: new Decimal("0.0001"),
+          beforeSend: async () => void order.push("written down"),
+          mode: "strict_send",
+          sendAmount: new Decimal("10"),
+          destMin: new Decimal("9"),
+        })
+        .then(
+          (result) => ({ result, error: null, order }),
+          (error: unknown) => ({ result: null, error, order }),
+        );
+      await vi.advanceTimersByTimeAsync(60_000); // the wait for Horizon to see it
+      return await done;
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+  const landed = { successful: true, fee_charged: "100" };
+
+  it("hands over its hash before it sends, and reports what the chain says moved", async () => {
+    const { result, order } = await trySwap({
+      tx: landed,
+      op: { source_amount: "10.0000000", amount: "9.4458598" },
+    });
+    expect(order).toEqual(["written down", "sent"]);
+    expect(result!.received.toFixed(7)).toBe("9.4458598");
+  });
+
+  it("does not guess what a landed swap moved", async () => {
+    expect((await trySwap({ tx: landed })).error).toBeInstanceOf(SwapOutcomeUnknownError);
+  });
+
+  it("does not call a swap Horizon has not seen failed", async () => {
+    const { error } = await trySwap({ submitError: new Error("timeout") });
+    expect(error).toBeInstanceOf(SwapOutcomeUnknownError);
   });
 });
 

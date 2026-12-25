@@ -10,7 +10,7 @@ const { sessionUser } = vi.hoisted(() => ({
   },
 }));
 vi.mock("@/server/auth/sessions", () => ({
-  requireUser: vi.fn(async () => {
+  requireRole: vi.fn(async () => {
     if (!sessionUser.current) {
       const { AppError } = await import("@/lib/errors");
       throw new AppError("UNAUTHORIZED", "no session", 401);

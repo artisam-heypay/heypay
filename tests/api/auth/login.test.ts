@@ -12,7 +12,9 @@ import { redis } from "@/server/redis";
 import { db } from "@/server/db";
 import { hashPassword } from "@/server/auth/password";
 import { SESSION_COOKIE } from "@/server/auth/sessions";
+import { loginAction } from "@/app/(auth)/actions";
 import { POST } from "@/app/api/auth/login/route";
+import { signInWithPassword } from "@/server/auth/login";
 
 const fake = redis as unknown as { _reset: () => void };
 
@@ -84,5 +86,82 @@ describe("POST /api/auth/login", () => {
     }
     const sixth = await POST(mk({ username: "alice", password: "supersecret1" }), ctx);
     expect(sixth.status).toBe(429); // locked even though the password is now correct
+  });
+
+  it("locks out the address guessing, not the owner of the account", async () => {
+    const from = (ip: string, password: string) =>
+      signInWithPassword({ username: "alice", password }, { ip }).then(
+        () => "in",
+        (e: { status: number }) => e.status,
+      );
+    for (let i = 0; i < 5; i++) expect(await from("203.0.113.9", "wrongpw")).toBe(401);
+    expect(await from("203.0.113.9", "supersecret1")).toBe(429);
+    expect(await from("198.51.100.7", "supersecret1")).toBe("in");
+  });
+
+  it("still locks an account that is guessed at from many addresses", async () => {
+    const alice = await db.user.findUniqueOrThrow({ where: { username: "alice" } });
+    await redis.set(`fails:${alice.id}`, "99");
+    const from = (ip: string, password: string) =>
+      signInWithPassword({ username: "alice", password }, { ip }).catch(
+        (e: { status: number }) => e.status,
+      );
+    expect(await from("203.0.113.100", "wrongpw")).toBe(401);
+    expect(await from("198.51.100.7", "supersecret1")).toBe(429);
+  });
+
+  it("limits how many accounts one address can try through the sign-in form", async () => {
+    const attempt = async (username: string) => {
+      const data = new FormData();
+      data.set("username", username);
+      data.set("password", "supersecret1");
+      return (await loginAction({}, data)).error;
+    };
+    for (let i = 0; i < 20; i++) expect(await attempt(`ghost${i}`)).toMatch(/Invalid/);
+    expect(await attempt("alice")).toBeTruthy();
+    expect(cookieJar.get(SESSION_COOKIE)).toBeUndefined();
+  });
+
+  it("lets a crowd on one Wi-Fi sign in, since a right password uses up nothing", async () => {
+    const passwordHash = await hashPassword("supersecret1");
+    const crowd = Array.from({ length: 30 }, (_, i) => `guest${i}`);
+    await db.user.createMany({
+      data: crowd.map((username) => ({ username, passwordHash, role: "PAYER" as const })),
+    });
+    for (const username of crowd) {
+      expect((await POST(mk({ username, password: "supersecret1" }), ctx)).status).toBe(200);
+    }
+  });
+
+  it("does not let right passwords buy more guesses at other accounts", async () => {
+    for (let i = 0; i < 20; i++) {
+      if (i % 5 === 0) {
+        expect((await POST(mk({ username: "alice", password: "supersecret1" }), ctx)).status).toBe(
+          200,
+        );
+      }
+      expect((await POST(mk({ username: `ghost${i}`, password: "guess" }), ctx)).status).toBe(401);
+    }
+    expect((await POST(mk({ username: "ghost99", password: "guess" }), ctx)).status).toBe(429);
+  });
+
+  it("limits how often one account can sign in", async () => {
+    const signIn = async () =>
+      (await POST(mk({ username: "alice", password: "supersecret1" }), ctx)).status;
+    for (let i = 0; i < 20; i++) expect(await signIn()).toBe(200);
+    expect(await signIn()).toBe(429);
+  });
+
+  it("counts wrong passwords on the sign-in form towards the same lock", async () => {
+    const form = async (password: string) => {
+      const data = new FormData();
+      data.set("username", "alice");
+      data.set("password", password);
+      return (await loginAction({}, data)).error;
+    };
+    for (let i = 0; i < 5; i++) expect(await form("wrongpw")).toMatch(/Invalid/);
+    expect(await form("supersecret1")).toMatch(/temporarily locked/);
+    expect((await POST(mk({ username: "alice", password: "supersecret1" }), ctx)).status).toBe(429);
+    expect(cookieJar.get(SESSION_COOKIE)).toBeUndefined();
   });
 });

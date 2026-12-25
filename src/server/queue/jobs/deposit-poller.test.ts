@@ -45,6 +45,68 @@ describe("syncWalletDeposits", () => {
     delete process.env.USDT_ASSET_ISSUER;
   });
 
+  const deposit = (id: string, txHash: string, amount: string) => ({
+    id,
+    asset: "XLM",
+    amount: dec(amount),
+    from: "GSENDER",
+    txHash,
+    createdAt: new Date(),
+  });
+  const balance = async (id: string) =>
+    (await db.custodialWallet.findUniqueOrThrow({ where: { id } })).cachedXlmBalance.toNumber();
+
+  it("credits every wallet, and every operation, one transaction pays", async () => {
+    // An exchange paying out several withdrawals at once does this.
+    const [a, b] = [await makePayer({ cachedXlm: "0" }), await makePayer({ cachedXlm: "0" })];
+    const paid: Record<string, unknown[]> = {
+      [a.wallet.stellarPublicKey]: [deposit("1", "BATCH", "10"), deposit("2", "BATCH", "10")],
+      [b.wallet.stellarPublicKey]: [deposit("3", "BATCH", "7")],
+    };
+    listIncomingPayments.mockImplementation(async (pk: string) => ({ items: paid[pk] }));
+    // Overlapping and repeated runs change nothing more.
+    await Promise.all([a, a, b, b].map((p) => syncWalletDeposits(p.wallet.id)));
+    await syncWalletDeposits(a.wallet.id);
+    expect([await balance(a.wallet.id), await balance(b.wallet.id)]).toEqual([20, 7]);
+  });
+
+  it("does not credit again what is recorded by its hash alone", async () => {
+    const { wallet } = await makePayer({ cachedXlm: "25" });
+    await db.walletTransaction.create({
+      data: {
+        walletId: wallet.id,
+        type: "REFUND_CREDIT",
+        amount: "25",
+        balanceAfter: "25",
+        stellarTxHash: "REFUNDHASH",
+      },
+    });
+    listIncomingPayments.mockResolvedValue({ items: [deposit("9", "REFUNDHASH", "25")] });
+    await syncWalletDeposits(wallet.id);
+    await syncWalletDeposits(wallet.id);
+    expect(await balance(wallet.id)).toBe(25);
+  });
+
+  it("matches a deposit recorded by its hash alone to the payment of the same amount", async () => {
+    // From before operations were told apart: the second of two payments in one transaction.
+    const { wallet } = await makePayer({ cachedXlm: "25" });
+    await db.walletTransaction.create({
+      data: {
+        walletId: wallet.id,
+        type: "PREFUND_DEPOSIT",
+        amount: "25",
+        balanceAfter: "25",
+        stellarTxHash: "BATCH",
+      },
+    });
+    listIncomingPayments.mockResolvedValue({
+      items: [deposit("1", "BATCH", "5"), deposit("2", "BATCH", "25")],
+    });
+    await syncWalletDeposits(wallet.id);
+    await syncWalletDeposits(wallet.id);
+    expect(await balance(wallet.id)).toBe(30);
+  });
+
   it("credits a new deposit exactly once (idempotent by stellarTxHash)", async () => {
     const { wallet } = await makePayer({ cachedXlm: "0.0000000" });
     listIncomingPayments.mockResolvedValue({

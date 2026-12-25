@@ -5,6 +5,7 @@ import { SettingsForms } from "@/components/merchant/SettingsForms";
 const merchant = {
   id: "m1",
   businessName: "Bean Co",
+  location: null,
   logoKey: null,
   status: "ACTIVE",
   qrphRaw: "RAW",
@@ -49,8 +50,32 @@ describe("SettingsForms", () => {
     );
   });
 
-  it("renders all four settings sections", () => {
+  it("saves the shop location, and says what customers see without one", async () => {
     render(<SettingsForms merchant={merchant} />);
+
+    const field = screen.getByLabelText("Shop location");
+    expect(field).toHaveValue("");
+    expect(field).toHaveAccessibleDescription(/the place in your QR code: CEBU\./);
+
+    fireEvent.change(field, { target: { value: "Cebu City" } });
+    fireEvent.click(screen.getByRole("button", { name: /Save business/i }));
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        "/api/merchant/me",
+        expect.objectContaining({
+          body: JSON.stringify({ businessName: "Bean Co", location: "Cebu City" }),
+        }),
+      ),
+    );
+  });
+
+  it("renders the shop's own sections and the ones it is given", () => {
+    render(
+      <SettingsForms merchant={merchant}>
+        <h2>Change password</h2>
+      </SettingsForms>,
+    );
 
     expect(screen.getByRole("heading", { name: /Business identity/i })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Settlement account/i })).toBeInTheDocument();

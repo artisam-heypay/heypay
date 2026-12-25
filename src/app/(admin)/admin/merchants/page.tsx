@@ -35,7 +35,7 @@ export default async function AdminMerchantsPage({
           defaultValue={sp.q ?? ""}
           placeholder="Search business name"
           aria-label="Search merchants"
-          className="flex-1 rounded-lg border border-outline-variant bg-surface-container-lowest px-stack-md py-2 text-body-md focus:ring-4 focus:ring-primary/10"
+          className="flex-1 rounded-lg border border-outline-variant bg-surface-container-lowest px-stack-md py-2 text-body-md"
         />
         <select
           name="status"
@@ -56,11 +56,14 @@ export default async function AdminMerchantsPage({
       </form>
 
       <div className="mt-stack-lg overflow-x-auto tonal-card rounded-lg">
-        <table className="w-full text-left">
+        <table className="w-full min-w-[40rem] text-left">
           <thead>
             <tr className="bg-surface-container-low">
               <th className="px-stack-md py-3 text-label-md uppercase text-outline">Business</th>
               <th className="px-stack-md py-3 text-label-md uppercase text-outline">Owner</th>
+              <th className="px-stack-md py-3 text-label-md uppercase text-outline">
+                QR code pays
+              </th>
               <th className="px-stack-md py-3 text-label-md uppercase text-outline">Settlement</th>
               <th className="px-stack-md py-3 text-label-md uppercase text-outline">
                 Status / Action
@@ -74,18 +77,27 @@ export default async function AdminMerchantsPage({
                 <td className="px-stack-md py-3 text-body-md text-on-surface-variant">
                   {m.username}
                 </td>
+                <td className="px-stack-md py-3 text-body-md text-on-surface-variant">
+                  {[m.qrphMerchantName, m.qrphMerchantCity].filter(Boolean).join(", ") || "No name"}
+                </td>
                 <td className="px-stack-md py-3 font-mono text-mono-data text-on-surface-variant">
+                  {m.accountName}
+                  <br />
                   {m.settlementBankName} ····{m.accountNumberLast4}
                 </td>
                 <td className="px-stack-md py-3">
-                  <MerchantStatusControl id={m.id} status={m.status} />
+                  <MerchantStatusControl
+                    id={m.id}
+                    status={m.status}
+                    seenAt={m.updatedAt.toISOString()}
+                  />
                 </td>
               </tr>
             ))}
             {page.items.length === 0 ? (
               <tr>
                 <td
-                  colSpan={4}
+                  colSpan={5}
                   className="px-stack-md py-stack-lg text-center text-body-md text-on-surface-variant"
                 >
                   No merchants found.

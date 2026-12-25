@@ -1,12 +1,20 @@
 // "Continue with Google". A plain link, not a form or next/link: the CSP's
 // `form-action 'self'` would block a form that ends at accounts.google.com, and
 // a prefetched link would start a sign-in nobody asked for.
-export function GoogleButton({ role }: { role?: "PAYER" | "MERCHANT" }) {
-  const href = role ? `/api/auth/google/start?role=${role}` : "/api/auth/google/start";
+export function GoogleButton({
+  role,
+  confirm,
+}: {
+  role?: "PAYER" | "MERCHANT";
+  /** Already signed in, and showing it's them again. */
+  confirm?: boolean;
+}) {
+  const query = confirm ? "?confirm=1" : role ? `?role=${role}` : "";
+  const href = `/api/auth/google/start${query}`;
   return (
     <a
       href={href}
-      className="inline-flex min-h-11 items-center justify-center gap-stack-sm rounded-full border-2 border-primary px-stack-lg py-3 font-display font-bold text-primary hover:bg-primary/5 focus:outline-none focus:ring-4 focus:ring-primary/10"
+      className="inline-flex min-h-11 items-center justify-center gap-stack-sm rounded-full border-2 border-primary px-stack-lg py-3 font-display font-bold text-primary hover:bg-primary/5"
     >
       <svg aria-hidden="true" viewBox="0 0 18 18" className="h-5 w-5">
         <path

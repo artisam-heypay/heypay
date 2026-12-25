@@ -74,6 +74,42 @@ it("rejects a QRPH whose merchant id another merchant already uses, even if the 
   expect(res.status).toBe(409);
 });
 
+it.each([
+  ["true", "PENDING_REVIEW"],
+  ["false", "ACTIVE"],
+])("a new code on a live merchant, with the review gate %s, leaves it %s", async (gate, status) => {
+  vi.stubEnv("MERCHANT_REVIEW_GATE", gate);
+  const { merchant, user } = await seedMerchantUser({ qrphRaw: "OLD", status: "ACTIVE" });
+  USER.id = user.id;
+  const { POST } = await import("@/app/api/merchant/qrph/route");
+  expect((await POST(req({ raw: RAW }), ctx)).status).toBe(200);
+  const row = await prisma.merchant.findUniqueOrThrow({ where: { id: merchant.id } });
+  expect(row.status).toBe(status);
+  vi.unstubAllEnvs();
+});
+
+it("refuses a suspended merchant, and keeps the code it had", async () => {
+  const { merchant, user } = await seedMerchantUser({ qrphRaw: "OLD", status: "SUSPENDED" });
+  USER.id = user.id;
+  const { POST } = await import("@/app/api/merchant/qrph/route");
+  expect((await POST(req({ raw: RAW }), ctx)).status).toBe(403);
+  const row = await prisma.merchant.findUniqueOrThrow({ where: { id: merchant.id } });
+  expect(row.qrphRaw).toBe("OLD");
+});
+
+it("does not write over a suspension made while the image was being checked", async () => {
+  const { verifyUploadedObject } = await import("@/server/storage/s3");
+  const { merchant, user } = await seedMerchantUser({ qrphRaw: "OLD", status: "ACTIVE" });
+  USER.id = user.id;
+  vi.mocked(verifyUploadedObject).mockImplementationOnce(async () => {
+    await prisma.merchant.update({ where: { id: merchant.id }, data: { status: "SUSPENDED" } });
+  });
+  const { POST } = await import("@/app/api/merchant/qrph/route");
+  expect((await POST(req({ raw: RAW, imageKey: "qrph/abc.png" }), ctx)).status).toBe(409);
+  const row = await prisma.merchant.findUniqueOrThrow({ where: { id: merchant.id } });
+  expect([row.status, row.qrphRaw]).toEqual(["SUSPENDED", "OLD"]);
+});
+
 it("rejects a CRC-invalid string (400)", async () => {
   const { user } = await seedMerchantUser({ qrphRaw: "" });
   USER.id = user.id;

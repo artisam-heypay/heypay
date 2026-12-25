@@ -3,6 +3,7 @@ import "server-only";
 import { PaymentStatus } from "@/generated/prisma/client";
 import { db } from "@/server/db";
 import { rail } from "@/server/rails";
+import { PaymongoResponseMismatchError } from "@/server/rails/paymongo";
 import { walletService } from "@/server/stellar/wallet";
 import { enqueueSettle } from "@/server/queue/queues";
 import { audit } from "@/server/auth/audit";
@@ -12,6 +13,17 @@ import { enabledAssets } from "@/lib/assets";
 import { isAssetConfigured } from "@/server/stellar/assets";
 import { getAssetBalances } from "@/server/wallet/balances";
 import { resolveUnconfirmedSwaps } from "@/server/payer/swap";
+import {
+  escalatePayoutManualReview,
+  isManualReviewFailureReason,
+  isPaymentUnderManualReview,
+  manualReviewReasonCode,
+  NOT_MANUAL_REVIEW_FILTER,
+  PAYOUT_AMBIGUOUS_RETRY_WINDOW_MS,
+  PAYOUT_MANUAL_REVIEW_ACTION,
+  PAYOUT_MANUAL_REVIEW_RESOLVED_ACTION,
+  tryWithPaymentLock,
+} from "@/server/queue/jobs/settle";
 
 // A settle job advances an in-flight payment within seconds; a payment sitting in
 // a mid-settlement state longer than this means its worker job was lost, or the
@@ -20,19 +32,13 @@ const STALE_MS = 2 * 60_000;
 // Cap rail calls per run so one reconcile tick can't stampede Xendit.
 const MAX_PAYMENTS_PER_RUN = 50;
 
-// A payout carries a Xendit reference we can authoritatively diff against. This
-// is also the fallback for a missed Xendit webhook.
+// A payout carries a rail reference we can authoritatively diff against. This
+// is also the fallback for a missed webhook.
 const PAYOUT_STATES: PaymentStatus[] = [PaymentStatus.PAYOUT_SUBMITTED];
-// In-flight states with no fresh rail ref to poll — a stuck one just needs the
-// worker to resume (re-enqueue drives STELLAR_CONFIRMED→payout, REFUND_PENDING→refund).
-// Escrowed payments resume the same way: a paid payout whose escrow release
-// failed stays PAYOUT_SUBMITTED, and an unfinished escrow refund stays
-// REFUND_PENDING, so the settle job retries the contract call.
-const STUCK_STATES: PaymentStatus[] = [
-  PaymentStatus.STELLAR_CONFIRMED,
-  PaymentStatus.REFUND_PENDING,
-];
-const IN_FLIGHT: PaymentStatus[] = [...PAYOUT_STATES, ...STUCK_STATES];
+// Confirmed by the payer, with the deposit still to be sent or to be seen landing.
+// If the settle job of such a payment is lost, nothing else moves it on, and the
+// payer can no longer cancel it.
+const DEPOSIT_STATES: PaymentStatus[] = [PaymentStatus.AUTHORIZED, PaymentStatus.STELLAR_SUBMITTED];
 
 export type ReconcileResult = {
   checked: number; // wallets checked (XLM leg)
@@ -118,10 +124,94 @@ async function reconcileWallets(): Promise<{ checked: number; drift: number }> {
 // is. If the rail has moved past our local status (or the payment is simply
 // stuck), flag drift to admin and re-enqueue settle to self-heal.
 async function reconcilePayments(): Promise<{ checked: number; drift: number }> {
+  const manualReviewCutoff = new Date(Date.now() - PAYOUT_AMBIGUOUS_RETRY_WINDOW_MS);
+  // Exclude payments already escalated to manual review so they cannot occupy
+  // all MAX_PAYMENTS_PER_RUN slots and starve automatic reconciliation.
+  // A payment's newest entry counts: an admin's answer ends its hold.
+  const manualReviewRows = await db.auditLog.findMany({
+    where: {
+      action: { in: [PAYOUT_MANUAL_REVIEW_ACTION, PAYOUT_MANUAL_REVIEW_RESOLVED_ACTION] },
+      target: { not: null },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { target: true, action: true },
+    distinct: ["target"],
+  });
+  const manualReviewIds = manualReviewRows
+    .filter((r) => r.action !== PAYOUT_MANUAL_REVIEW_RESOLVED_ACTION)
+    .map((r) => r.target)
+    .filter((id): id is string => typeof id === "string" && id.length > 0);
+
+  // Escalate any expired ambiguous STELLAR_CONFIRMED rows (no saved payoutRef)
+  // that lost their final settle re-queue before reaching the 20h cutoff so they
+  // never drop out silently without a manual-review alert.
+  const expiredUnescalated = await db.payment.findMany({
+    where: {
+      status: PaymentStatus.STELLAR_CONFIRMED,
+      payoutRef: null,
+      payoutRequestedAt: { lte: manualReviewCutoff },
+      ...(manualReviewIds.length > 0 ? { id: { notIn: manualReviewIds } } : {}),
+      ...NOT_MANUAL_REVIEW_FILTER,
+    },
+    select: { id: true, reference: true, payoutRequestedAt: true },
+    orderBy: { payoutRequestedAt: "asc" },
+    take: 20,
+  });
+  for (const row of expiredUnescalated) {
+    const locked = await tryWithPaymentLock(row.id, async () => {
+      // Re-read inside the per-payment lock so reconcile never places an
+      // expired-window hold on a row that another worker already advanced
+      // (e.g., saved payoutRef or moved to PAYOUT_SUBMITTED) before the lock.
+      const fresh = await db.payment.findUnique({
+        where: { id: row.id },
+        select: {
+          id: true,
+          reference: true,
+          status: true,
+          payoutRef: true,
+          payoutRequestedAt: true,
+          failureReason: true,
+        },
+      });
+      if (
+        !fresh ||
+        fresh.status !== PaymentStatus.STELLAR_CONFIRMED ||
+        fresh.payoutRef !== null ||
+        !fresh.payoutRequestedAt ||
+        fresh.payoutRequestedAt > manualReviewCutoff ||
+        isManualReviewFailureReason(fresh.failureReason)
+      ) {
+        return false;
+      }
+      return escalatePayoutManualReview(fresh, "payout_ambiguous_window_expired", {
+        payoutRequestedAt: fresh.payoutRequestedAt.toISOString(),
+        escalatedBy: "reconcile",
+      });
+    });
+    if (locked.acquired && locked.value) manualReviewIds.push(row.id);
+  }
+
   const stale = await db.payment.findMany({
     where: {
-      status: { in: IN_FLIGHT },
       updatedAt: { lt: new Date(Date.now() - STALE_MS) },
+      ...(manualReviewIds.length > 0 ? { id: { notIn: manualReviewIds } } : {}),
+      AND: [NOT_MANUAL_REVIEW_FILTER],
+      OR: [
+        { status: { in: PAYOUT_STATES } },
+        { status: PaymentStatus.REFUND_PENDING },
+        {
+          // Rows with a saved payoutRef MUST always resume to PAYOUT_SUBMITTED
+          // regardless of age; only expired ambiguous rows without a payoutRef
+          // are excluded after escalation above.
+          status: PaymentStatus.STELLAR_CONFIRMED,
+          OR: [
+            { payoutRef: { not: null } },
+            { payoutRequestedAt: null },
+            { payoutRequestedAt: { gt: manualReviewCutoff } },
+          ],
+        },
+        { status: { in: DEPOSIT_STATES } },
+      ],
     },
     orderBy: { updatedAt: "asc" },
     take: MAX_PAYMENTS_PER_RUN,
@@ -129,29 +219,43 @@ async function reconcilePayments(): Promise<{ checked: number; drift: number }> 
 
   let drift = 0;
   for (const p of stale) {
-    try {
-      const finding = await inspectPayment(p);
-      if (!finding) continue;
-      drift++;
-      await audit({
-        action: "reconcile.payment_drift",
-        target: p.id,
-        metadata: {
-          reference: p.reference,
-          localStatus: p.status,
-          asset: p.asset,
-          ...finding,
-          ...(p.escrowJobId && { escrowJobId: p.escrowJobId }),
-        },
-      });
-      await enqueueSettle(p.id); // idempotent (jobId = paymentId-status)
-    } catch (err) {
-      console.error("[reconcile] payment check failed", {
-        paymentId: p.id,
-        error: (err as Error).message,
-      });
-      captureException(err, { source: "reconcile", paymentId: p.id, status: p.status });
-    }
+    // Acquire the per-payment lock BEFORE polling PayMongo or escalating so
+    // reconcile never races an active settle worker or queues a deferred hold
+    // that another job can overtake. If another worker currently owns p.id,
+    // skip it on this sweep; the active worker handles it.
+    await tryWithPaymentLock(p.id, async () => {
+      try {
+        if (await isPaymentUnderManualReview(p.id)) return;
+        const finding = await inspectPayment(p);
+        if (!finding) return;
+        drift++;
+        await audit({
+          action: "reconcile.payment_drift",
+          target: p.id,
+          metadata: {
+            reference: p.reference,
+            localStatus: p.status,
+            asset: p.asset,
+            ...finding,
+            ...(p.escrowJobId && { escrowJobId: p.escrowJobId }),
+          },
+        });
+        await enqueueSettle(p.id); // idempotent (jobId = paymentId-status)
+      } catch (err) {
+        if (err instanceof PaymongoResponseMismatchError) {
+          await escalatePayoutManualReview(p, manualReviewReasonCode(err), {
+            escalatedBy: "reconcile",
+            payoutRef: p.payoutRef,
+          });
+          return;
+        }
+        console.error("[reconcile] payment check failed", {
+          paymentId: p.id,
+          error: (err as Error).message,
+        });
+        captureException(err, { source: "reconcile", paymentId: p.id, status: p.status });
+      }
+    });
   }
 
   return { checked: stale.length, drift };
@@ -162,12 +266,14 @@ type Finding = { railKind: "payout" | "none"; railState: string } | null;
 async function inspectPayment(p: {
   status: PaymentStatus;
   payoutRef: string | null;
+  merchantId: string | null;
 }): Promise<Finding> {
   if (p.status === PaymentStatus.PAYOUT_SUBMITTED && p.payoutRef) {
     const s = await rail.getPayoutStatus(p.payoutRef);
     // Xendit is terminal but we're still PAYOUT_SUBMITTED → local is behind.
     return s.state === "PENDING" ? null : { railKind: "payout", railState: s.state };
   }
-  // STELLAR_CONFIRMED / REFUND_PENDING with no advance: stuck job.
+  // STELLAR_CONFIRMED / REFUND_PENDING with no advance, or a deposit
+  // nobody has sent or looked for: stuck job.
   return { railKind: "none", railState: "stuck" };
 }

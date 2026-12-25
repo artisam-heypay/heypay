@@ -35,6 +35,18 @@ type Client = TxClient | typeof db;
 
 const ZERO = dec("0");
 
+/**
+ * Makes other transactions that change this wallet's balances wait for this one.
+ * Every change below reads a balance and writes the result back, so two at once (a
+ * deposit credited while a payment is debited) would otherwise lose one of them.
+ * Each takes this lock itself; a caller that checks a balance before it reserves
+ * takes it before the check. Taken after the payer's `User` row and before a
+ * `Payment` row, so that two transactions never wait on each other.
+ */
+export async function lockWallet(tx: TxClient, walletId: string): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM "CustodialWallet" WHERE id = ${walletId} FOR NO KEY UPDATE`;
+}
+
 /** Read one asset's balance. Creates no rows. */
 export async function getAssetBalance(
   client: Client,
@@ -121,6 +133,7 @@ export async function reserveAsset(
   amount: Decimal,
 ): Promise<void> {
   if (amount.lessThanOrEqualTo(0)) return;
+  await lockWallet(tx, walletId);
   const { reserved } = await getAssetBalance(tx, walletId, asset);
   await writeBalance(tx, walletId, asset, { reserved: reserved.plus(amount) });
 }
@@ -133,6 +146,7 @@ export async function releaseAsset(
   amount: Decimal,
 ): Promise<void> {
   if (amount.lessThanOrEqualTo(0)) return;
+  await lockWallet(tx, walletId);
   const { reserved } = await getAssetBalance(tx, walletId, asset);
   const next = reserved.minus(amount);
   await writeBalance(tx, walletId, asset, { reserved: next.isNegative() ? ZERO : next });
@@ -148,6 +162,7 @@ export async function debitAsset(
   asset: PaymentAsset,
   amount: Decimal,
 ): Promise<Decimal> {
+  await lockWallet(tx, walletId);
   const { cached, reserved } = await getAssetBalance(tx, walletId, asset);
   const nextCached = cached.minus(amount);
   const nextReserved = reserved.minus(amount);
@@ -158,6 +173,20 @@ export async function debitAsset(
   return nextCached;
 }
 
+/**
+ * Debit an amount nothing was held for, such as a network fee whose size is known
+ * only afterwards. What is held belongs to other payments and stays held. Returns
+ * the new cached balance.
+ */
+export async function debitUnheld(
+  tx: TxClient,
+  walletId: string,
+  asset: PaymentAsset,
+  amount: Decimal,
+): Promise<Decimal> {
+  return creditAsset(tx, walletId, asset, amount.negated());
+}
+
 /** Credit `amount` (deposit or refund). Returns the new cached balance. */
 export async function creditAsset(
   tx: TxClient,
@@ -165,6 +194,7 @@ export async function creditAsset(
   asset: PaymentAsset,
   amount: Decimal,
 ): Promise<Decimal> {
+  await lockWallet(tx, walletId);
   const { cached } = await getAssetBalance(tx, walletId, asset);
   const next = cached.plus(amount);
   await writeBalance(tx, walletId, asset, { cached: next });

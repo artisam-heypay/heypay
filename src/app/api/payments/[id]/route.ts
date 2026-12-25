@@ -3,6 +3,8 @@ import { route, json } from "@/lib/http";
 import { requireUser } from "@/server/auth/sessions";
 import { db } from "@/server/db";
 import { notFound, forbidden } from "@/lib/errors";
+import { payeeName } from "@/lib/payee";
+import { isManualReviewFailureReason } from "@/lib/payment-status";
 import { stellarTxUrl } from "@/lib/stellar-explorer";
 import { escrowSelfRefundState } from "@/server/payments/escrow-self-refund";
 
@@ -33,6 +35,11 @@ export const GET = route(async (req, ctx) => {
           select: { id: true },
         })
       : null;
+  // `networkFeeXlm` is only Stellar's base fee. What the escrow deposit really cost
+  // is known once it has landed.
+  const escrowFeeXlm = payment.events
+    .map((e) => (e.detail as { debitedEscrowFeeXlm?: string } | null)?.debitedEscrowFeeXlm)
+    .find(Boolean);
   const expired = payment.events.some(
     (e) => (e.detail as Record<string, unknown> | null)?.escrowExpired === true,
   );
@@ -54,8 +61,9 @@ export const GET = route(async (req, ctx) => {
       asset: payment.asset,
       amountAsset: payment.amountAsset.toFixed(7),
       networkFeeXlm: payment.networkFeeXlm.toFixed(7),
+      escrowFeeXlm: escrowFeeXlm ?? null,
       netSettledPhp: payment.netSettledPhp?.toFixed(2) ?? null,
-      merchantName: payment.merchant.businessName,
+      merchantName: payeeName(payment),
       stellarTxHash: payment.stellarTxHash,
       stellarTxUrl: payment.stellarTxHash ? stellarTxUrl(payment.stellarTxHash) : null,
       refundTxHash: payment.refundTxHash,
@@ -67,7 +75,12 @@ export const GET = route(async (req, ctx) => {
         ? stellarTxUrl(payment.escrowReleaseTxHash)
         : null,
       escrowRefund,
-      failureReason: payment.failureReason,
+      // The payout provider's own id for the peso transfer to the merchant.
+      payoutRef: payment.payoutRef,
+      failureReason:
+        user.role !== "ADMIN" && isManualReviewFailureReason(payment.failureReason)
+          ? null
+          : payment.failureReason,
       quoteExpiresAt: payment.quoteExpiresAt?.toISOString() ?? null,
       settledAt: payment.settledAt?.toISOString() ?? null,
       createdAt: payment.createdAt.toISOString(),

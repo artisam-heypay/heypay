@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { resetDb } from "../../../tests/helpers/db";
+import { db } from "@/server/db";
 import { withIdempotencyKey } from "./idempotency";
 import { AppError } from "@/lib/errors";
 
@@ -38,6 +39,30 @@ describe("withIdempotencyKey", () => {
     ).rejects.toMatchObject({ status: 409 });
     release();
     await expect(slow).resolves.toEqual({ done: true });
+  });
+
+  it("lets the same key be tried again when the answer could not be saved", async () => {
+    const key = randomUUID();
+    const fn = vi.fn().mockResolvedValue({ ok: true });
+    const update = vi
+      .spyOn(db.idempotencyKey, "update")
+      .mockRejectedValueOnce(new Error("connection lost"));
+    await expect(withIdempotencyKey(key, "test.scope", fn)).rejects.toThrow("connection lost");
+    update.mockRestore();
+    await expect(withIdempotencyKey(key, "test.scope", fn)).resolves.toEqual({ ok: true });
+  });
+
+  it("frees a key whose holder never came back, once it has expired", async () => {
+    const claim = (key: string, ageMs: number) =>
+      db.idempotencyKey.create({
+        data: { key: `s:${key}`, scope: "s", expiresAt: new Date(Date.now() - ageMs) },
+      });
+    await claim("old", 1_000);
+    await claim("fresh", -60_000);
+    await expect(withIdempotencyKey("old", "s", async () => 1)).resolves.toBe(1);
+    await expect(withIdempotencyKey("fresh", "s", async () => 1)).rejects.toMatchObject({
+      status: 409,
+    });
   });
 
   it("throws badRequest (400) when the key is missing", async () => {

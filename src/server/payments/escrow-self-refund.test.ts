@@ -50,9 +50,13 @@ vi.mock("@/server/queue/queues", () => ({
   enqueueSettle,
 }));
 
-import { escrowSelfRefundState, selfRefundEscrow } from "./escrow-self-refund";
+import {
+  AUTO_REFUND_GRACE_MS,
+  escrowSelfRefundState,
+  selfRefundEscrow,
+} from "./escrow-self-refund";
 import { processSettleJob } from "@/server/queue/jobs/settle";
-import { escrowJobId, EscrowContractError } from "@/server/stellar/escrow";
+import { escrowJobId, EscrowContractError, EscrowNotSentError } from "@/server/stellar/escrow";
 
 const DEADLINE = 1_000;
 
@@ -374,6 +378,20 @@ describe("selfRefundEscrow", () => {
     expect(await balanceOf(wallet.id)).toBe("91.6666566");
   });
 
+  it("drops its claim when the network turns the refund away, so it can be tried again", async () => {
+    const { user, wallet, payment } = await makeEscrowed();
+    escrow.getJob.mockResolvedValue(heldJob(wallet.stellarPublicKey));
+    escrow.getLatestLedger.mockResolvedValue(DEADLINE);
+    escrow.refundAfterTimeout.mockRejectedValue(
+      new EscrowNotSentError("refund_after_timeout", "TRY_AGAIN_LATER"),
+    );
+
+    await expect(selfRefundEscrow({ id: payment.id, payerId: user.id })).rejects.toThrow();
+    const after = await db.payment.findUniqueOrThrow({ where: { id: payment.id } });
+    expect(after.refundSubmittedAt).toBeNull();
+    expect(await balanceOf(wallet.id)).toBe("91.6666566");
+  });
+
   it("refuses while another refund of the payment is in flight", async () => {
     const { user, wallet, payment } = await makeEscrowed();
     await db.payment.update({ where: { id: payment.id }, data: { refundSubmittedAt: new Date() } });
@@ -611,6 +629,67 @@ describe("escrowSelfRefundState", () => {
     // Past the deadline the payer can take it themselves: the payout has failed.
     escrow.getLatestLedger.mockResolvedValue(DEADLINE);
     getPayoutStatus.mockResolvedValue({ state: "FAILED", failureCode: "MOCK_FAILURE" });
+    expect(await escrowSelfRefundState(payment)).toEqual({
+      available: true,
+      secondsUntilAvailable: 0,
+      waitingOnPayout: false,
+    });
+  });
+
+  it("offers nothing while HeyPay's own refund of a failed payout has just started", async () => {
+    const { wallet, payment } = await makeEscrowed("REFUND_PENDING");
+    await db.paymentEvent.create({
+      data: {
+        paymentId: payment.id,
+        fromStatus: "PAYOUT_SUBMITTED",
+        toStatus: "REFUND_PENDING",
+        detail: { failureReason: "Payout disb-1 failed: INVALID_DESTINATION" },
+      },
+    });
+    escrow.getJob.mockResolvedValue(heldJob(wallet.stellarPublicKey));
+    escrow.getLatestLedger.mockResolvedValue(DEADLINE);
+    getPayoutStatus.mockResolvedValue({ state: "FAILED", failureCode: "INVALID_DESTINATION" });
+
+    expect(await escrowSelfRefundState(payment)).toBeNull();
+    expect(escrow.getJob).not.toHaveBeenCalled(); // nothing to offer, so nothing to read
+  });
+
+  it("offers the payer's own refund once HeyPay's is taking longer than usual", async () => {
+    const { wallet, payment } = await makeEscrowed("REFUND_PENDING");
+    await db.paymentEvent.create({
+      data: {
+        paymentId: payment.id,
+        fromStatus: "PAYOUT_SUBMITTED",
+        toStatus: "REFUND_PENDING",
+        createdAt: new Date(Date.now() - AUTO_REFUND_GRACE_MS - 1000),
+      },
+    });
+    escrow.getJob.mockResolvedValue(heldJob(wallet.stellarPublicKey));
+    escrow.getLatestLedger.mockResolvedValue(DEADLINE);
+    getPayoutStatus.mockResolvedValue({ state: "FAILED", failureCode: "INVALID_DESTINATION" });
+
+    expect(await escrowSelfRefundState(payment)).toEqual({
+      available: true,
+      secondsUntilAvailable: 0,
+      waitingOnPayout: false,
+      refundDelayed: true,
+    });
+  });
+
+  it("offers the refund at once for a payment cancelled at the deadline", async () => {
+    const { wallet, payment } = await makeEscrowed("REFUND_PENDING");
+    await db.paymentEvent.create({
+      data: {
+        paymentId: payment.id,
+        fromStatus: "PAYOUT_SUBMITTED",
+        toStatus: "REFUND_PENDING",
+        detail: { awaitsPayerRefund: true },
+      },
+    });
+    escrow.getJob.mockResolvedValue(heldJob(wallet.stellarPublicKey));
+    escrow.getLatestLedger.mockResolvedValue(DEADLINE);
+    getPayoutStatus.mockResolvedValue({ state: "FAILED", failureCode: "CANCELLED" });
+
     expect(await escrowSelfRefundState(payment)).toEqual({
       available: true,
       secondsUntilAvailable: 0,

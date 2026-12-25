@@ -1,10 +1,10 @@
 import { route, json } from "@/lib/http";
-import { requireRole } from "@/server/auth/sessions";
+import { requireAdmin } from "@/server/admin/gate";
 import { getOverview } from "@/server/admin/overview";
 import { displayXlm, displayPhp } from "@/lib/money";
 
 export const GET = route(async () => {
-  await requireRole("ADMIN");
+  await requireAdmin();
   const o = await getOverview();
   return json({
     counts: o.counts,
@@ -20,6 +20,7 @@ export const GET = route(async () => {
       merchantName: f.merchantName,
       amountPhp: f.amountPhp.toFixed(2),
       failureReason: f.failureReason,
+      status: f.status,
       createdAt: f.createdAt.toISOString(),
     })),
   });

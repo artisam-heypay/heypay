@@ -8,10 +8,10 @@ export function assertSameOrigin(req: Request): void {
 
   // Preferred signal: the browser-set Sec-Fetch-Site (cannot be forged by page JS).
   const site = req.headers.get("sec-fetch-site");
-  if (site === "same-origin" || site === "same-site") return;
+  if (site === "same-origin") return;
   if (site === "cross-site") throw forbidden("Cross-origin request blocked");
 
-  // Fallback (site is null/"none"): compare Origin against APP_URL.
+  // Fallback (site is null, "none", or "same-site": another subdomain): compare Origin against APP_URL.
   const origin = req.headers.get("origin");
   if (!origin) throw forbidden("Missing Origin on state-changing request");
 

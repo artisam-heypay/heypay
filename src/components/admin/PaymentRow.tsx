@@ -4,6 +4,9 @@ import { createPortal } from "react-dom";
 import type { PaymentStatus } from "@/generated/prisma/client";
 import { StatBadge } from "@/components/admin/StatBadge";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
+import { isManualReviewFailureReason, MANUAL_REVIEW_FAILURE_PREFIX } from "@/lib/payment-status";
+
+type Action = "retry" | "refund" | "paid" | "not_paid";
 
 function Portal({ children }: { children: ReactNode }) {
   if (typeof document === "undefined") return null;
@@ -33,15 +36,19 @@ type EventItem = {
 function tone(status: PaymentStatus): "settled" | "pending" | "error" | "neutral" {
   if (status === "SETTLED") return "settled";
   if (status === "FAILED" || status === "REFUND_PENDING" || status === "REFUNDED") return "error";
-  if (status === "CREATED") return "neutral";
+  if (status === "CREATED" || status === "CANCELLED") return "neutral";
   return "pending";
 }
 
 export function PaymentRow({ row }: { row: PaymentRowData }) {
   const [open, setOpen] = useState(false);
   const [events, setEvents] = useState<EventItem[] | null>(null);
-  const [dialog, setDialog] = useState<null | "retry" | "refund">(null);
+  const [dialog, setDialog] = useState<Action | null>(null);
   const [status, setStatus] = useState<PaymentStatus>(row.status);
+  const [held, setHeld] = useState(isManualReviewFailureReason(row.failureReason));
+  const [payoutRef, setPayoutRef] = useState("");
+  const [paidPhp, setPaidPhp] = useState("");
+  const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
   async function loadTimeline() {
@@ -52,15 +59,28 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
     setOpen((v) => !v);
   }
 
-  function act(kind: "retry" | "refund") {
+  function act(kind: Action) {
+    const resolving = kind === "paid" || kind === "not_paid";
+    const body = resolving
+      ? {
+          outcome: kind,
+          ...(kind === "paid" && payoutRef.trim() && { payoutRef: payoutRef.trim() }),
+          ...(kind === "paid" && paidPhp.trim() && { paidPhp: paidPhp.trim() }),
+        }
+      : {};
     start(async () => {
-      const res = await fetch(`/api/admin/payments/${row.id}/${kind}`, {
+      const res = await fetch(`/api/admin/payments/${row.id}/${resolving ? "resolve" : kind}`, {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: "{}",
+        body: JSON.stringify(body),
       });
-      if (res.ok) setStatus((await res.json()).status as PaymentStatus);
+      const answer = await res.json().catch(() => null);
+      if (res.ok) {
+        setStatus(answer.status as PaymentStatus);
+        if (resolving) setHeld(false);
+      }
+      setError(res.ok ? null : (answer?.error?.message ?? "That did not work. Try again."));
       setDialog(null);
     });
   }
@@ -82,6 +102,12 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
         </td>
         <td className="px-stack-md py-3">
           <StatBadge tone={tone(status)}>{status.replace(/_/g, " ")}</StatBadge>
+          {held ? (
+            <p className="mt-1 text-body-sm text-error">
+              On hold:{" "}
+              {row.failureReason?.slice(MANUAL_REVIEW_FAILURE_PREFIX.length).replace(/_/g, " ")}
+            </p>
+          ) : null}
         </td>
         <td className="px-stack-md py-3">
           <div className="flex flex-wrap gap-stack-sm">
@@ -96,21 +122,26 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
             </button>
             <button
               type="button"
-              onClick={() => setDialog("retry")}
-              aria-label="Retry payment"
+              onClick={() => setDialog(held ? "paid" : "retry")}
+              aria-label={held ? undefined : "Retry payment"}
               className="rounded-lg bg-primary/10 px-stack-md py-2 text-label-md uppercase text-primary hover:bg-primary/20"
             >
-              Retry
+              {held ? "Merchant was paid" : "Retry"}
             </button>
             <button
               type="button"
-              onClick={() => setDialog("refund")}
-              aria-label="Refund payment"
+              onClick={() => setDialog(held ? "not_paid" : "refund")}
+              aria-label={held ? undefined : "Refund payment"}
               className="rounded-lg bg-secondary/10 px-stack-md py-2 text-label-md uppercase text-secondary hover:bg-secondary/20"
             >
-              Refund
+              {held ? "Merchant was not paid" : "Refund"}
             </button>
           </div>
+          {error ? (
+            <p role="alert" className="mt-1 text-body-sm text-error">
+              {error}
+            </p>
+          ) : null}
         </td>
       </tr>
       {open && events ? (
@@ -163,6 +194,48 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
           body={`Send the payer's crypto back from the HeyPay treasury for ${row.reference}? Only possible before the merchant payout starts.`}
           onCancel={() => setDialog(null)}
           onConfirm={() => act("refund")}
+        />
+      </Portal>
+      <Portal>
+        <ConfirmDialog
+          open={dialog === "paid"}
+          tone="primary"
+          pending={pending}
+          title="Merchant was paid"
+          confirmLabel="Confirm paid"
+          body={`Find the transfer for ${row.reference} in the PayMongo dashboard and enter its id. HeyPay checks it before finishing the payment.`}
+          onCancel={() => setDialog(null)}
+          onConfirm={() => act("paid")}
+        >
+          <label className="mt-stack-md block text-body-md text-on-surface">
+            Transfer id (starts with tr_). Leave blank to check the one on record.
+            <input
+              value={payoutRef}
+              onChange={(e) => setPayoutRef(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-outline-variant bg-surface px-stack-md py-2 font-mono text-mono-data"
+            />
+          </label>
+          <label className="mt-stack-md block text-body-md text-on-surface">
+            Pesos the merchant got, only if it was not ₱{row.amountPhp}.
+            <input
+              value={paidPhp}
+              onChange={(e) => setPaidPhp(e.target.value)}
+              inputMode="decimal"
+              className="mt-1 w-full rounded-lg border border-outline-variant bg-surface px-stack-md py-2 font-mono text-mono-data"
+            />
+          </label>
+        </ConfirmDialog>
+      </Portal>
+      <Portal>
+        <ConfirmDialog
+          open={dialog === "not_paid"}
+          tone="error"
+          pending={pending}
+          title="Merchant was not paid"
+          confirmLabel="Confirm and refund"
+          body={`Only confirm after checking the PayMongo dashboard: no transfer for ${row.reference} succeeded or is still pending. The payer gets their crypto back, and this cannot be undone.`}
+          onCancel={() => setDialog(null)}
+          onConfirm={() => act("not_paid")}
         />
       </Portal>
     </>

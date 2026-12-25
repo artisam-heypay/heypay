@@ -26,4 +26,19 @@ describe("UserActiveToggle", () => {
       expect(screen.getByRole("button", { name: /activate/i })).toBeInTheDocument(),
     );
   });
+
+  it("says why the server refused", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ error: { message: "You cannot deactivate your own account." } }),
+        { status: 400 },
+      ),
+    );
+    render(<UserActiveToggle id="u1" isActive={true} username="alice" />);
+    fireEvent.click(screen.getByRole("button", { name: /deactivate/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "You cannot deactivate your own account.",
+    );
+    expect(screen.getByRole("button", { name: "Deactivate alice" })).toBeInTheDocument();
+  });
 });

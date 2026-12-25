@@ -1,18 +1,17 @@
 // src/app/api/payments/[id]/stream/route.ts
+import { NextResponse } from "next/server";
+import { route } from "@/lib/http";
 import { requireUser } from "@/server/auth/sessions";
 import { db } from "@/server/db";
 import { isTerminal } from "@/server/payments/state-machine";
 
 // SSE: emit the payment status until it reaches a terminal state. Polls the DB every 1.5s.
-export async function GET(
-  _req: Request,
-  ctx: { params: Promise<{ id: string }> },
-): Promise<Response> {
-  const { id } = await ctx.params;
+export const GET = route(async (_req, ctx) => {
+  const id = ctx.params.id!;
   const user = await requireUser();
   const payment = await db.payment.findUnique({ where: { id }, select: { payerId: true } });
   if (!payment || (payment.payerId !== user.id && user.role !== "ADMIN")) {
-    return new Response("event: error\ndata: forbidden\n\n", {
+    return new NextResponse("event: error\ndata: forbidden\n\n", {
       status: 403,
       headers: { "content-type": "text/event-stream" },
     });
@@ -37,11 +36,11 @@ export async function GET(
       controller.close();
     },
   });
-  return new Response(stream, {
+  return new NextResponse(stream, {
     headers: {
       "content-type": "text/event-stream",
       "cache-control": "no-cache, no-transform",
       connection: "keep-alive",
     },
   });
-}
+});

@@ -11,7 +11,7 @@ import { serializeMerchant, getMerchantForUserOrNull } from "@/server/merchant/s
 export const POST = route(async (req) => {
   assertSameOrigin(req);
   const user = await requireRole("MERCHANT");
-  const { businessName } = await parseBody(req, createMerchantSchema);
+  const { businessName, location } = await parseBody(req, createMerchantSchema);
 
   if (await getMerchantForUserOrNull(user.id)) {
     throw conflict("Merchant profile already exists");
@@ -21,6 +21,7 @@ export const POST = route(async (req) => {
     data: {
       userId: user.id,
       businessName,
+      location,
       status: "DRAFT",
       qrphRaw: "",
       settlementBankCode: "",

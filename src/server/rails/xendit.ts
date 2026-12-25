@@ -17,6 +17,7 @@ import { withRetry } from "@/lib/retry";
 import { liveRates, type LiveRates } from "@/server/rates/live";
 import { xenditChannelFor } from "@/server/rails/xendit-channels";
 import {
+  PayoutNotFoundError,
   treasuryAddress,
   type PaymentRailProvider,
   type PayoutStatus,
@@ -154,7 +155,8 @@ export function createXenditProvider(
       };
     },
 
-    async createPayout({ ref, phpAmount, bank, receiptEmail }) {
+    async createPayout({ ref, phpAmount, bank, receiptEmail, onlyExisting }) {
+      if (onlyExisting) throw new PayoutNotFoundError(ref);
       const channelCode = xenditChannelFor(bank.bankCode);
       if (!channelCode) throw new Error(`Xendit cannot pay out to bank code ${bank.bankCode}`);
       const cc = receiptCc();

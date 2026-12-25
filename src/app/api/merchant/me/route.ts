@@ -27,6 +27,7 @@ export const PATCH = route(async (req) => {
     where: { id: existing.id },
     data: {
       ...(patch.businessName !== undefined ? { businessName: patch.businessName } : {}),
+      ...(patch.location !== undefined ? { location: patch.location } : {}),
       ...(patch.logoKey !== undefined ? { logoKey: patch.logoKey } : {}),
     },
   });
@@ -34,6 +35,7 @@ export const PATCH = route(async (req) => {
   captureUserEvent("merchant_profile_updated", user, {
     merchant_id: merchant.id,
     changed_business_name: patch.businessName !== undefined,
+    changed_location: patch.location !== undefined,
     changed_logo: patch.logoKey !== undefined,
   });
   return json({ merchant: serializeMerchant(merchant), setup: merchantSetupState(merchant) });

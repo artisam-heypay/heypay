@@ -21,5 +21,5 @@ const CHANNELS: Readonly<Record<string, string>> = {
 
 /** The Xendit channel for a HeyPay bank code, or null when Xendit cannot pay it. */
 export function xenditChannelFor(bankCode: string): string | null {
-  return CHANNELS[bankCode] ?? null;
+  return Object.hasOwn(CHANNELS, bankCode) ? CHANNELS[bankCode]! : null;
 }

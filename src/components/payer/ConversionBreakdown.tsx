@@ -20,7 +20,9 @@ export function ConversionBreakdown({
   // The Stellar fee is always XLM. It only adds to the deduction when XLM is also
   // the funding asset; otherwise it is charged separately against the XLM balance.
   const isXlm = asset === "XLM";
-  const total = isXlm ? amountAsset.plus(networkFeeXlm).plus(escrowFeeXlm ?? 0) : amountAsset;
+  const fees = networkFeeXlm.plus(escrowFeeXlm ?? 0);
+  const total = isXlm ? amountAsset.plus(fees) : amountAsset;
+  const totalPhp = isXlm ? amountPhp.plus(fees.times(quotedRate)) : amountPhp;
   return (
     <Card>
       <p className="text-label-md uppercase text-on-surface-variant">You pay</p>
@@ -45,10 +47,10 @@ export function ConversionBreakdown({
         )}
         <div className="flex items-center justify-between py-stack-sm">
           <dt className="font-display text-body-md font-bold">
-            {escrowFeeXlm ? "Maximum deduction" : "Total deduction"}
+            {escrowFeeXlm ? "Most taken from your wallet" : "Taken from your wallet"}
           </dt>
           <dd>
-            <MoneyAmount xlm={total} asset={asset} php={amountPhp} size="row" />
+            <MoneyAmount xlm={total} asset={asset} php={totalPhp} size="row" />
           </dd>
         </div>
       </dl>

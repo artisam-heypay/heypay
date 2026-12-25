@@ -1,0 +1,42 @@
+==> Building the escrow contract
+ℹ️  CARGO_BUILD_RUSTFLAGS=--remap-path-prefix=/Users/ronaldajusan/.cargo/registry/src= SOROBAN_SDK_BUILD_SYSTEM_SUPPORTS_SPEC_SHAKING_V2=1 STELLAR_CLI_VERSION=28.1.0 cargo rustc --manifest-path=contracts/escrow/Cargo.toml --crate-type=cdylib --target=wasm32v1-none --release
+    Finished `release` profile [optimized] target(s) in 0.21s
+ℹ️  Build Summary:
+    Wasm File: target/wasm32v1-none/release/escrow.wasm (7881 bytes optimized (original size was 9069 bytes))
+    Wasm Hash: f3ccfe37fa39403a82bc835f18f0b68c83d1503a5d058ec02ae5878143872f60
+    Wasm Size: 7881 bytes optimized (original size was 9069 bytes)
+    Exported Functions: 10 found
+      • admin
+      • deposit
+      • get_job
+      • initialize
+      • refund
+      • refund_after_timeout
+      • release
+      • set_timeout
+      • timeout
+      • token
+✅ Build Complete
+
+==> Built target/wasm32v1-none/release/escrow.wasm (sha256=f3ccfe37fa39403a82bc835f18f0b68c83d1503a5d058ec02ae5878143872f60)
+==> Deploying target/wasm32v1-none/release/escrow.wasm to mainnet
+ℹ️  Uploading contract WASM…
+ℹ️  Skipping install because wasm already installed
+ℹ️  Deploying contract using wasm hash f3ccfe37fa39403a82bc835f18f0b68c83d1503a5d058ec02ae5878143872f60
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: c1d366fb175741b533c8c7db3a26cca61b05ff8ff88bb62caaf1222640a1cd9b
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/public/tx/c1d366fb175741b533c8c7db3a26cca61b05ff8ff88bb62caaf1222640a1cd9b
+🔗 https://lab.stellar.org/r/mainnet/contract/CA76AZJWNPYXQ2SRQKZBPJNV6Q6EBI5AAZN4N25PJJJYPVNEH6ISZEXU
+✅ Deployed!
+==> Initializing: admin=GDZ2BQPZQLLXTBFVKJX6UVZQAIZCIC4HDGT4XDLH5JOWO7WWP2KLIN37 token=CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75
+ℹ️  Simulating transaction…
+ℹ️  Signing transaction: a6769f1ebf7fe2f58b375b1f98ec9f4599935f5ca09636b6c1f4f60f553f9264
+🌎 Sending transaction…
+✅ Transaction submitted successfully!
+🔗 https://stellar.expert/explorer/public/tx/a6769f1ebf7fe2f58b375b1f98ec9f4599935f5ca09636b6c1f4f60f553f9264
+==> Checking the deployed admin and token
+ESCROW_CONTRACT_ID_USDC=CA76AZJWNPYXQ2SRQKZBPJNV6Q6EBI5AAZN4N25PJJJYPVNEH6ISZEXU
+ESCROW_WASM_SHA256=f3ccfe37fa39403a82bc835f18f0b68c83d1503a5d058ec02ae5878143872f60
+https://stellar.expert/explorer/public/contract/CA76AZJWNPYXQ2SRQKZBPJNV6Q6EBI5AAZN4N25PJJJYPVNEH6ISZEXU

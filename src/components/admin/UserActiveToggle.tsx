@@ -24,7 +24,10 @@ export function UserActiveToggle({
         body: JSON.stringify({ isActive: !active }),
       });
       if (!res.ok) {
-        setError("Update failed");
+        const refused = (await res.json().catch(() => null)) as {
+          error?: { message?: string };
+        } | null;
+        setError(refused?.error?.message ?? "Update failed");
         return;
       }
       const body = await res.json();

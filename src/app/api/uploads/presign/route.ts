@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { route, json, parseBody } from "@/lib/http";
-import { requireUser } from "@/server/auth/sessions";
+import { assertSameOrigin } from "@/server/auth/csrf";
+import { requireRole } from "@/server/auth/sessions";
 import { presignUpload, verifyUploadedObject } from "@/server/storage/s3";
 
 const MAX_BYTES = 5 * 1024 * 1024; // 5 MiB
@@ -20,7 +21,8 @@ const BodySchema = z.discriminatedUnion("action", [
 ]);
 
 export const POST = route(async (req) => {
-  await requireUser();
+  assertSameOrigin(req);
+  await requireRole("MERCHANT");
   const body = await parseBody(req, BodySchema);
 
   if (body.action === "presign") {

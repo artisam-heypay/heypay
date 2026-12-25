@@ -7,6 +7,7 @@ import {
   bullConnection,
   depositPollQueue,
   reconcileQueue,
+  type SettleJobData,
 } from "@/server/queue/queues";
 import { processSettleJob } from "@/server/queue/jobs/settle";
 import { processDepositPollJob } from "@/server/queue/jobs/deposit-poller";
@@ -30,7 +31,7 @@ async function main() {
   const settleWorker = new Worker(
     QUEUE_NAMES.settle,
     async (job) => {
-      await processSettleJob({ data: job.data as { paymentId: string } });
+      await processSettleJob({ data: job.data as SettleJobData });
     },
     { connection: bullConnection, concurrency: 5 },
   );

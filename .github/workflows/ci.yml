@@ -60,7 +60,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # Same Node as the Dockerfile base image and package.json engines.
+          node-version: 22.24.0
           cache: pnpm
 
       - name: Install (frozen lockfile)

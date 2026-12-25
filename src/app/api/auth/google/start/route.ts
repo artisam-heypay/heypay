@@ -1,14 +1,18 @@
-// GET /api/auth/google/start[?role=PAYER|MERCHANT]
+// GET /api/auth/google/start[?role=PAYER|MERCHANT | ?confirm=1]
 //
 // Sends the browser to Google's account chooser. The sign-up page passes the
-// role the person picked; the sign-in page passes none. Reached by a plain link
+// role the person picked; the sign-in page passes none. `confirm` is for someone
+// already signed in, who has to show it's them again. Reached by a plain link
 // rather than a form, because the CSP's `form-action 'self'` would block a form
 // that ends up at accounts.google.com.
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { passwordPage } from "@/lib/auth-redirect";
 import { clientIp } from "@/lib/net";
 import { rateLimit } from "@/server/auth/rate-limit";
+import { getSessionUser } from "@/server/auth/sessions";
 import {
+  flowErrorPath,
   googleAuthUrl,
   googleConfig,
   newOAuthFlow,
@@ -23,17 +27,18 @@ const seeOther = (location: string) =>
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const roleParam = req.nextUrl.searchParams.get("role");
   const role = roleParam === "PAYER" || roleParam === "MERCHANT" ? roleParam : null;
-  const back = role ? "/signup" : "/login";
+  const me = req.nextUrl.searchParams.has("confirm") ? await getSessionUser() : null;
+  const flow = newOAuthFlow(role, me && passwordPage(me.role));
 
   const config = googleConfig();
-  if (!config) return seeOther(`${back}?error=google_unavailable`);
+  if (!config) return seeOther(flowErrorPath(flow, "google_unavailable"));
   try {
-    await rateLimit(`google:ip:${clientIp(req)}`, { limit: 30, windowSec: 900 });
+    // Google checks the person; this only stops a flood, so a crowd on one Wi-Fi fits under it.
+    await rateLimit(`google:ip:${clientIp(req)}`, { limit: 100, windowSec: 900 });
   } catch {
-    return seeOther(`${back}?error=too_many_attempts`);
+    return seeOther(flowErrorPath(flow, "too_many_attempts"));
   }
 
-  const flow = newOAuthFlow(role);
   // Lax, so the cookie comes back on the top-level redirect from Google.
   (await cookies()).set(OAUTH_COOKIE, JSON.stringify(flow), {
     httpOnly: true,

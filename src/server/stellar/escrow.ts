@@ -1,18 +1,20 @@
 import "server-only";
 import { createHash } from "node:crypto";
-import { Keypair, rpc } from "@stellar/stellar-sdk";
+import { Keypair, rpc, type Transaction } from "@stellar/stellar-sdk";
 import {
   basicNodeSigner,
+  SentTransaction,
   type AssembledTransaction,
   type Result,
 } from "@stellar/stellar-sdk/contract";
 import { Decimal } from "@/lib/money";
 import type { PaymentAsset } from "@/lib/assets";
+import { withRetry } from "@/lib/retry";
 import { decryptSecret } from "@/server/crypto/envelope";
 import { Client, Error as ContractErrors, type Job } from "./escrow-bindings";
 import { resolveStellarAsset } from "./assets";
 import { escrowContractEnvKey, escrowContractId } from "./escrow-config";
-import { getNetworkPassphrase } from "./horizon";
+import { getNetworkPassphrase, isMainnet } from "./horizon";
 
 /** The escrow contract's `Error` enum, by name. */
 export type EscrowErrorCode =
@@ -40,7 +42,7 @@ export class EscrowContractError extends Error {
   }
 }
 
-/** The transaction was sent but did not succeed on-chain. */
+/** The transaction was signed and did not succeed, or (`UNKNOWN`) was not seen to. */
 export class EscrowTxFailedError extends Error {
   constructor(
     readonly method: string,
@@ -50,6 +52,35 @@ export class EscrowTxFailedError extends Error {
     super(`Escrow ${method} transaction ${txHash} ended with status ${status}`);
     this.name = "EscrowTxFailedError";
   }
+}
+
+/**
+ * The network did not take the signed transaction, so it can never land.
+ * `TRY_AGAIN_LATER` is what it answers while an earlier transaction from the same
+ * account is still on its way: two payments that finish together both need the
+ * treasury to sign, and the second one is turned away.
+ */
+export class EscrowNotSentError extends Error {
+  constructor(
+    readonly method: string,
+    readonly status: string,
+  ) {
+    super(`Escrow ${method} was not taken by the network: ${status}`);
+    this.name = "EscrowNotSentError";
+  }
+}
+
+/**
+ * Whether a failed escrow call is known to have moved nothing: the contract
+ * rejected it, the network did not take it, or it failed in a ledger. Any other
+ * error leaves a transaction that may still land.
+ */
+export function escrowCallMovedNothing(err: unknown): boolean {
+  return (
+    err instanceof EscrowContractError ||
+    err instanceof EscrowNotSentError ||
+    (err instanceof EscrowTxFailedError && err.status === "FAILED")
+  );
 }
 
 export type EscrowJobStatus = "Held" | "Released" | "Refunded";
@@ -69,8 +100,12 @@ export interface EscrowService {
     encryptedSecret: string;
     amount: Decimal;
   }): Promise<{ txHash: string }>;
-  /** Admin: pays a held job to the treasury after a successful payout. */
-  release(jobId: Buffer): Promise<{ txHash: string }>;
+  /**
+   * Admin: pays a held job to the treasury after a successful payout. The treasury's
+   * calls take turns, so `stillWanted` is asked when this one's turn has come; on a no
+   * nothing is sent and the answer is null.
+   */
+  release(jobId: Buffer, stillWanted?: () => Promise<boolean>): Promise<{ txHash: string } | null>;
   /** Admin: returns a held job to the payer after a failed payout. */
   refund(jobId: Buffer): Promise<{ txHash: string }>;
   /**
@@ -81,8 +116,12 @@ export interface EscrowService {
     jobId: Buffer;
     encryptedSecret: string;
   }): Promise<{ txHash: string }>;
-  /** The job as stored on-chain, or null if it was never deposited. */
-  getJob(jobId: Buffer): Promise<EscrowJob | null>;
+  /**
+   * The job as stored on-chain, or null if it was never deposited. With `asOf`, a
+   * missing job read from a ledger older than that one is an error, not null: the
+   * RPC server that answered is behind, and the job may be in a later ledger.
+   */
+  getJob(jobId: Buffer, opts?: { asOf: number }): Promise<EscrowJob | null>;
   /** The contract address of the one token this instance holds. */
   getToken(): Promise<string>;
   /** The payer self-refund window new deposits get, in ledgers. */
@@ -91,6 +130,8 @@ export interface EscrowService {
   setTimeout(ledgers: number): Promise<{ txHash: string }>;
   /** The network's latest ledger, to compare with a job's deadline ledger. */
   getLatestLedger(): Promise<number>;
+  /** The newest ledger the RPC server knows of, and when it closed. */
+  getLastClosedLedger(): Promise<{ sequence: number; closedAt: Date }>;
   /**
    * The XLM fee a successful escrow transaction actually charged its source
    * (Soroban resource fee included, after the refund of unused resources), or
@@ -101,7 +142,7 @@ export interface EscrowService {
 
 // Matches the wallet's transaction lifetime; also bounds how long we poll
 // getTransaction after sending.
-const TX_TIMEOUT_SECONDS = 180;
+export const TX_TIMEOUT_SECONDS = 180;
 const STROOPS_PER_UNIT = new Decimal(10_000_000);
 
 /** A payment's escrow job id: `sha256(payment.id)`, the contract's `BytesN<32>`. */
@@ -132,7 +173,21 @@ let defaultServer: rpc.Server | null = null;
 
 function getSorobanRpc(): rpc.Server {
   if (!defaultServer) {
-    const url = requireEnv("SOROBAN_RPC_URL");
+    const url = requireEnv("SOROBAN_RPC_URL").trim();
+    if (isMainnet()) {
+      if (!url.startsWith("https://")) {
+        throw new Error("SOROBAN_RPC_URL must use https:// on Stellar mainnet");
+      }
+      let host = "";
+      try {
+        host = new URL(url).hostname.toLowerCase();
+      } catch {
+        throw new Error("SOROBAN_RPC_URL is not a valid URL");
+      }
+      if (host.includes("testnet") || host.includes("futurenet")) {
+        throw new Error(`SOROBAN_RPC_URL (${host}) points to a test network on Stellar mainnet`);
+      }
+    }
     defaultServer = new rpc.Server(url, { allowHttp: url.startsWith("http://") });
   }
   return defaultServer;
@@ -140,6 +195,53 @@ function getSorobanRpc(): rpc.Server {
 
 export function __resetSorobanRpcForTests(): void {
   defaultServer = null;
+}
+
+/**
+ * What the network said to a transaction it was handed: `accepted` (queued, or
+ * already known), `rejected` with the network's result code (it will not run as
+ * it is, and nothing moved), or `busy` (not taken for now; ask again).
+ */
+export type SendOutcome =
+  { status: "accepted" } | { status: "rejected"; code: string } | { status: "busy" };
+
+/**
+ * Hands the network a transaction someone else signed: the escrow deposit of a
+ * payer who signs with their own wallet. No key of HeyPay's is involved, and
+ * the transaction is sent exactly as it came.
+ */
+export async function sendSignedTransaction(
+  tx: Transaction,
+  server: rpc.Server = getSorobanRpc(),
+): Promise<SendOutcome> {
+  const sent = await server.sendTransaction(tx);
+  if (sent.status === "PENDING" || sent.status === "DUPLICATE") return { status: "accepted" };
+  if (sent.status === "TRY_AGAIN_LATER") return { status: "busy" };
+  return { status: "rejected", code: sent.errorResult?.result().switch().name ?? "unknown" };
+}
+
+/** How a transaction the network accepted ended, or that it has no result for it. */
+export type SentTransactionResult = "SUCCESS" | "FAILED" | "NOT_FOUND";
+
+const RESULT_POLL_MS = 1000;
+
+/**
+ * Waits for a transaction the network accepted to end, asking about once a
+ * second until `giveUpAt` (ms). Pass a moment after the transaction's last
+ * valid second: one the network still has no result for by then never ran.
+ */
+export async function awaitSentTransaction(
+  txHash: string,
+  giveUpAt: number,
+  server: rpc.Server = getSorobanRpc(),
+): Promise<SentTransactionResult> {
+  for (;;) {
+    const { status } = await server.getTransaction(txHash);
+    if (status === rpc.Api.GetTransactionStatus.SUCCESS) return "SUCCESS";
+    if (status === rpc.Api.GetTransactionStatus.FAILED) return "FAILED";
+    if (Date.now() >= giveUpAt) return "NOT_FOUND";
+    await new Promise((resolve) => setTimeout(resolve, RESULT_POLL_MS));
+  }
 }
 
 const CONTRACT_ERROR_PATTERN = /Error\(Contract, #(\d+)\)/;
@@ -157,6 +259,51 @@ function contractError(method: string, tx: AssembledTransaction<unknown>): Error
   return code
     ? new EscrowContractError(method, code as EscrowErrorCode)
     : new Error(`Escrow ${method} failed: ${raw || "unknown contract error"}`);
+}
+
+/**
+ * The answer of an RPC that did not take a transaction, or null for any other
+ * error. The SDK throws `SendFailed` for every answer but PENDING, and one of them,
+ * DUPLICATE, means the network already has it. The answer is only in the message.
+ */
+function turnedAwayWith(err: unknown): string | null {
+  if (!(err instanceof SentTransaction.Errors.SendFailed)) return null;
+  return /"status":\s*"(ERROR|TRY_AGAIN_LATER)"/.exec(err.message)?.[1] ?? null;
+}
+
+/**
+ * Asks the RPC to build and simulate a call. Nothing is sent by that, so one that
+ * is busy or does not answer is asked again. The SDK throws a JSON-RPC error as a
+ * plain object; it becomes an Error here, so what the RPC said is not lost.
+ */
+function askRpc<T>(ask: () => Promise<T>): Promise<T> {
+  return withRetry(
+    () =>
+      ask().catch((err: unknown) => {
+        if (err instanceof Error) throw err;
+        throw new Error(`Stellar RPC: ${(err as { message?: string } | null)?.message ?? err}`);
+      }),
+    { baseMs: 500, label: "escrow.askRpc" },
+  );
+}
+
+/** The longest one treasury call holds up the next. Landing normally takes a ledger or two. */
+const ADMIN_TURN_MS = 30_000;
+let adminLine: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs the treasury's contract calls one after another. It signs the release or
+ * refund of every payment, and the network keeps one waiting transaction per
+ * account: of two sent together, only one lands. A call that takes longer than its
+ * turn goes on by itself, so one that never answers cannot stop the others.
+ */
+function inAdminTurn<T>(call: () => Promise<T>): Promise<T> {
+  const done = adminLine.then(call);
+  adminLine = adminLine.then(() => {
+    const turnOver = new Promise((resolve) => setTimeout(resolve, ADMIN_TURN_MS).unref());
+    return Promise.race([done.catch(() => undefined), turnOver]);
+  });
+  return done;
 }
 
 export function createEscrowService(
@@ -205,13 +352,21 @@ export function createEscrowService(
   ): Promise<{ txHash: string }> {
     // Decrypt only here, in-memory; the secret never leaves this scope.
     const keypair = Keypair.fromSecret(decryptSecret(encryptedSecret));
-    const tx = await build(clientFor(keypair));
+    const tx = await askRpc(() => build(clientFor(keypair)));
     if (tx.result.isErr()) {
       throw contractError(method, tx);
     }
     // force: every escrow write is a state change; never let the client skip
     // sending because it misjudged the call as read-only.
-    const sent = await tx.signAndSend({ force: true });
+    const sent = await tx.signAndSend({ force: true }).catch((err: unknown) => {
+      // Never signed, or turned away by the RPC: it cannot land. Any other error (no
+      // answer to the send, or none while waiting) leaves a transaction that still
+      // may, so the caller gets its hash to look it up by.
+      if (!tx.signed) throw err;
+      const answer = turnedAwayWith(err);
+      if (answer) throw new EscrowNotSentError(method, answer);
+      throw new EscrowTxFailedError(method, tx.signed.hash().toString("hex"), "UNKNOWN");
+    });
     const txHash = sent.sendTransactionResponse?.hash ?? "";
     const status = sent.getTransactionResponse?.status ?? "UNKNOWN";
     if (status !== rpc.Api.GetTransactionStatus.SUCCESS) {
@@ -233,15 +388,18 @@ export function createEscrowService(
       );
     },
 
-    release(jobId) {
-      return submit("release", adminSecret(), (client) =>
-        client.release({ job_id: jobId }, txOptions),
-      );
+    release(jobId, stillWanted) {
+      return inAdminTurn(async () => {
+        if (stillWanted && !(await stillWanted())) return null;
+        return submit("release", adminSecret(), (client) =>
+          client.release({ job_id: jobId }, txOptions),
+        );
+      });
     },
 
     refund(jobId) {
-      return submit("refund", adminSecret(), (client) =>
-        client.refund({ job_id: jobId }, txOptions),
+      return inAdminTurn(async () =>
+        submit("refund", adminSecret(), (client) => client.refund({ job_id: jobId }, txOptions)),
       );
     },
 
@@ -258,12 +416,14 @@ export function createEscrowService(
     },
 
     async getTimeout() {
-      return (await clientFor(null).timeout()).result;
+      return (await askRpc(() => clientFor(null).timeout())).result;
     },
 
     setTimeout(ledgers) {
-      return submit("set_timeout", adminSecret(), (client) =>
-        client.set_timeout({ ledgers }, txOptions),
+      return inAdminTurn(async () =>
+        submit("set_timeout", adminSecret(), (client) =>
+          client.set_timeout({ ledgers }, txOptions),
+        ),
       );
     },
 
@@ -271,12 +431,23 @@ export function createEscrowService(
       return (await server().getLatestLedger()).sequence;
     },
 
-    async getJob(jobId) {
+    async getLastClosedLedger() {
+      const { sequence, closeTime } = await server().getLatestLedger();
+      const closedAt = new Date(Number(closeTime) * 1000);
+      if (Number.isNaN(closedAt.getTime())) throw new Error("the latest ledger has no close time");
+      return { sequence, closedAt };
+    },
+
+    async getJob(jobId, opts) {
       const tx = await clientFor(null).get_job({ job_id: jobId });
       if (tx.result.isErr()) {
         const err = contractError("get_job", tx);
-        if (err instanceof EscrowContractError && err.code === "JobNotFound") return null;
-        throw err;
+        if (!(err instanceof EscrowContractError && err.code === "JobNotFound")) throw err;
+        const readAt = tx.simulation?.latestLedger;
+        if (opts && !(readAt !== undefined && readAt >= opts.asOf)) {
+          throw new Error(`Escrow job was read at ledger ${readAt}, before ledger ${opts.asOf}`);
+        }
+        return null;
       }
       const job: Job = tx.result.unwrap();
       return {

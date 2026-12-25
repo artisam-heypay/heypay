@@ -126,7 +126,8 @@ export interface WalletService {
    * one path payment to itself. Throws when the transaction never reached a
    * ledger, so nothing moved and no fee was charged; a transaction the network
    * took and failed comes back with `ok: false`. Throws
-   * {@link SwapOutcomeUnknownError} when it was sent and cannot be found out.
+   * {@link SwapOutcomeUnknownError} when it was sent and what became of it, or how
+   * much it moved, cannot be read yet.
    */
   swap(
     input: {
@@ -136,6 +137,8 @@ export interface WalletService {
       path: Asset[];
       /** The fee the transaction bids, and so the most it can be charged. */
       feeXlm: Decimal;
+      /** Called with the signed transaction's hash; the swap is sent once it resolves. */
+      beforeSend: (txHash: string) => Promise<void>;
     } & SwapLeg,
   ): Promise<SwapResult>;
   /**
@@ -218,6 +221,12 @@ type HorizonPaymentRecord = {
   created_at: string;
   paging_token: string;
 };
+
+const INCOMING_TYPES = new Set([
+  "payment",
+  "path_payment_strict_send",
+  "path_payment_strict_receive",
+]);
 
 const TX_TIMEOUT_SECONDS = 180;
 // A swap is quoted seconds before it is sent, so it is not left valid for long.
@@ -482,7 +491,7 @@ export function createWalletService(
       return { txHash };
     },
 
-    async swap({ encryptedSecret, sendAsset, destAsset, path, feeXlm, ...leg }) {
+    async swap({ encryptedSecret, sendAsset, destAsset, path, feeXlm, beforeSend, ...leg }) {
       const keypair = Keypair.fromSecret(decryptSecret(encryptedSecret));
       const self = keypair.publicKey();
       const from = resolveStellarAsset(sendAsset);
@@ -515,6 +524,7 @@ export function createWalletService(
         .build();
       tx.sign(keypair);
       const txHash = tx.hash().toString("hex");
+      await beforeSend(txHash);
 
       let failure: string | null = null;
       let ok = true;
@@ -535,28 +545,24 @@ export function createWalletService(
           const landed = await findTx(txHash).catch((lookupErr) => {
             throw new SwapOutcomeUnknownError(txHash, lookupErr);
           });
-          if (!landed) throw e; // expired unseen: it can no longer go through
+          // Horizon may be behind the network, so not seen is not yet expired.
+          if (!landed) throw new SwapOutcomeUnknownError(txHash, e);
           ok = landed.successful;
         }
       }
 
-      // Past this point the transaction is in a ledger, so nothing below may throw.
+      // Past this point the transaction is in a ledger.
       const charged = (await findTx(txHash, 1).catch(() => null))?.feeCharged ?? feeXlm;
       if (!ok) {
         return { txHash, ok, sent: dec(0), received: dec(0), feeXlm: charged, failure };
       }
       // What moved is the chain's to say: a strict send can deliver more than
       // its minimum and a strict receive can spend less than its maximum. If it
-      // cannot be read, the bounds are the amounts that are certain.
+      // cannot be read now, it is read later rather than guessed.
       const moved = await readPathPayment(txHash);
-      return {
-        txHash,
-        ok,
-        sent: moved?.sent ?? (leg.mode === "strict_send" ? leg.sendAmount : leg.sendMax),
-        received: moved?.received ?? (leg.mode === "strict_send" ? leg.destMin : leg.destAmount),
-        feeXlm: charged,
-        failure: null,
-      };
+      if (!moved)
+        throw new SwapOutcomeUnknownError(txHash, new Error("its amounts are unreadable"));
+      return { txHash, ok, ...moved, feeXlm: charged, failure: null };
     },
 
     async swapOutcome(txHash, sentBy) {
@@ -750,8 +756,11 @@ export function createWalletService(
           });
           continue;
         }
-        if (rec.type !== "payment") continue;
-        if (rec.to !== publicKey) continue;
+        // A sender whose wallet converts on the way (a path payment) delivers `asset`
+        // and `amount` here like any payment. HeyPay's own swaps are path payments
+        // from the wallet to itself, and are recorded by the swap.
+        if (!INCOMING_TYPES.has(rec.type)) continue;
+        if (rec.to !== publicKey || rec.from === publicKey) continue;
         // Assets we don't accept (including a same-code asset from a different,
         // untrusted issuer) are ignored rather than credited.
         const asset = matchPaymentAsset(rec, assets);

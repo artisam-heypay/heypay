@@ -15,8 +15,6 @@ export const GET = route(async () => {
     margin: 1,
     errorCorrectionLevel: "M",
   });
-  const base = process.env.APP_URL ?? "";
-  const paymentLink = `${base}/pay?m=${merchant.id}`;
   captureUserEvent("merchant_qr_viewed", user, { merchant_id: merchant.id });
-  return json({ qrphRaw: merchant.qrphRaw, qrSvg, paymentLink });
+  return json({ qrphRaw: merchant.qrphRaw, qrSvg });
 });

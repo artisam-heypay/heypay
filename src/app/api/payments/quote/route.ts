@@ -4,19 +4,23 @@ import { route, json, parseBody } from "@/lib/http";
 import { requireRole } from "@/server/auth/sessions";
 import { assertSameOrigin } from "@/server/auth/csrf";
 import { rateLimit } from "@/server/auth/rate-limit";
-import { dec } from "@/lib/money";
-import { createQuote } from "@/server/payments/quote";
+import { phpAmountSchema } from "@/lib/schemas/amount";
+import { payableCheckout } from "@/server/merchant/checkouts";
+import { createQuote, payableAssets } from "@/server/payments/quote";
 import { captureUserEvent } from "@/server/observability/analytics";
 
-const bodySchema = z.object({
-  merchantId: z.string().min(1),
-  amountPhp: z
-    .union([z.string(), z.number()])
-    .transform((v) => dec(v))
-    .refine((d) => d.greaterThan(0), "amount must be > 0"),
+const options = {
   // Optional; defaults to XLM. USDC/USDT are gated by PAYMENT_ASSETS (SPEC §1/§4).
   asset: z.enum(["XLM", "USDC", "USDT"]).optional(),
-});
+  // With no asset given: start in the one asset the wallet can pay with, or,
+  // when several can, lock no price and answer with them so the payer picks.
+  chooseAsset: z.boolean().optional(),
+};
+const bodySchema = z.union([
+  // A store's checkout already says who is paid and how much.
+  z.object({ checkoutId: z.string().min(1), ...options }),
+  z.object({ merchantId: z.string().min(1), amountPhp: phpAmountSchema, ...options }),
+]);
 
 const ZERO_XLM = "0.0000000";
 
@@ -24,13 +28,37 @@ export const POST = route(async (req) => {
   assertSameOrigin(req);
   const user = await requireRole("PAYER");
   await rateLimit(`quote:user:${user.id}`, { limit: 30, windowSec: 60 });
-  const { merchantId, amountPhp, asset } = await parseBody(req, bodySchema);
+  const body = await parseBody(req, bodySchema);
+  const checkoutId = "checkoutId" in body ? body.checkoutId : undefined;
+  const { merchantId, amountPhp } =
+    "checkoutId" in body ? await payableCheckout(body.checkoutId) : body;
+  let asset = body.asset;
 
   let q: Awaited<ReturnType<typeof createQuote>>;
   try {
-    q = await createQuote({ payerId: user.id, merchantId, amountPhp, asset });
+    if (!asset && body.chooseAsset) {
+      const payable = await payableAssets(user.id, amountPhp);
+      if (payable.length > 1) {
+        return json({
+          choose: payable.map((o) => ({
+            asset: o.asset,
+            amountAsset: o.amountAsset.toFixed(7),
+            available: o.available.toFixed(7),
+          })),
+        });
+      }
+      // None can pay: XLM, as before, and its refusal says what to do.
+      asset = payable[0]?.asset;
+    }
+    q = await createQuote({
+      payerId: user.id,
+      merchantId,
+      amountPhp,
+      asset,
+      checkoutId,
+    });
   } catch (err) {
-    // Refused quotes (low balance, disabled asset, rate unavailable) are the
+    // Refused quotes (low balance, pilot limit, disabled asset, rate unavailable) are the
     // first place a payer drops out, so they are tracked with the reason.
     captureUserEvent("payment_quote_failed", user, {
       merchant_id: merchantId,

@@ -1,6 +1,6 @@
-import { it, expect, beforeEach, vi } from "vitest";
+import { it, expect, beforeEach, afterEach, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { resetDb } from "../../helpers/db";
+import { prisma, resetDb } from "../../helpers/db";
 import { mockSession, seedMerchantUser } from "../../helpers/merchant";
 
 vi.mock("@/server/qrph/decode", () => ({
@@ -26,6 +26,28 @@ const ctx = { params: Promise.resolve({}) };
 beforeEach(async () => {
   await resetDb();
   delete process.env.MERCHANT_REVIEW_GATE;
+});
+
+afterEach(() => vi.unstubAllEnvs());
+
+it("does not let a suspended merchant put itself back live", async () => {
+  const { user } = await seedMerchantUser({ status: "SUSPENDED" });
+  USER.id = user.id;
+  const { POST } = await import("@/app/api/merchant/go-live/route");
+  expect((await POST(req(), ctx)).status).toBe(403);
+  const row = await prisma.merchant.findUniqueOrThrow({ where: { userId: user.id } });
+  expect(row.status).toBe("SUSPENDED");
+});
+
+it("asks for a review on mainnet unless the gate is turned off", async () => {
+  vi.stubEnv("STELLAR_NETWORK", "mainnet");
+  vi.stubEnv("STELLAR_NETWORK_PASSPHRASE", undefined);
+  const { POST } = await import("@/app/api/merchant/go-live/route");
+  const { user } = await seedMerchantUser({ status: "DRAFT" });
+  USER.id = user.id;
+  expect((await (await POST(req(), ctx)).json()).merchant.status).toBe("PENDING_REVIEW");
+  vi.stubEnv("MERCHANT_REVIEW_GATE", "false");
+  expect((await (await POST(req(), ctx)).json()).merchant.status).toBe("ACTIVE");
 });
 
 it("activates a fully-configured merchant", async () => {

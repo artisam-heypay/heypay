@@ -1,0 +1,28 @@
+// src/server/rails/paymongo-channels.ts
+//
+// HeyPay's settlement bank codes (src/server/merchant/banks.ts) → the BIC
+// PayMongo expects as `destination_account.bic` on an InstaPay transfer.
+// Checked against `GET /v1/wallets/receiving_institutions?provider=instapay`
+// on the live account (2026-12-21); the name after each code is PayMongo's.
+// GCash and Maya are e-wallets: their account number is the registered mobile
+// number.
+import "server-only";
+
+const INSTAPAY_BICS: Readonly<Record<string, string>> = {
+  GCASH: "GXCHPHM2XXX", // G-Xchange, Inc.
+  MAYA: "PAPHPHM1XXX", // Maya Philippines, Inc.
+  BPI: "BOPIPHMMXXX", // Bank of the Philippine Islands / BPI Family
+  BDO: "BNORPHMMXXX", // BDO Unibank, Inc.
+  UBP: "UBPHPHMMXXX", // Union Bank of the Philippines
+  METROBANK: "MBTCPHMMXXX", // Metropolitan Bank and Trust Company
+  LANDBANK: "TLBPPHMMXXX", // Land Bank of The Philippines
+  PNB: "PNBMPHMMTOD", // Philippine National Bank
+  SECURITYBANK: "SETCPHMMXXX", // Security Bank Corporation
+  CTBC: "CTCBPHMMXXX", // CTBC Bank (Philippines) Corporation
+  RCBC: "RCBCPHMMXXX", // Rizal Commercial Banking Corporation
+};
+
+/** The InstaPay BIC for a HeyPay bank code, or null when PayMongo cannot pay it. */
+export function paymongoBicFor(bankCode: string): string | null {
+  return Object.hasOwn(INSTAPAY_BICS, bankCode) ? INSTAPAY_BICS[bankCode]! : null;
+}

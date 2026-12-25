@@ -75,8 +75,11 @@ export async function createVerifiedAccount(
   return user;
 }
 
-/** A payer's custodial wallet. Other roles have none. */
-export async function createWalletFor(tx: Prisma.TransactionClient, user: User): Promise<void> {
+/** A payer's custodial wallet. Other roles are given none. */
+export async function createWalletFor(
+  tx: Prisma.TransactionClient,
+  user: Pick<User, "id" | "role">,
+): Promise<void> {
   if (user.role !== "PAYER") return;
   const wallet = walletService.generate();
   await tx.custodialWallet.create({

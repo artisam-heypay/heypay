@@ -16,7 +16,17 @@ const LABEL: Record<MerchantStatus, string> = {
   DRAFT: "Draft",
 };
 
-export function MerchantStatusControl({ id, status }: { id: string; status: MerchantStatus }) {
+export function MerchantStatusControl({
+  id,
+  status,
+  seenAt: shownAt,
+}: {
+  id: string;
+  status: MerchantStatus;
+  /** When the merchant shown was last changed. */
+  seenAt: string;
+}) {
+  const [seenAt, setSeenAt] = useState(shownAt);
   const [current, setCurrent] = useState<MerchantStatus>(status);
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -28,14 +38,16 @@ export function MerchantStatusControl({ id, status }: { id: string; status: Merc
         method: "PATCH",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: next }),
+        body: JSON.stringify({ status: next, seenAt }),
       });
       if (!res.ok) {
-        setError("Update failed");
+        const answer = await res.json().catch(() => null);
+        setError(answer?.error?.message ?? "Update failed");
         return;
       }
       const body = await res.json();
       setCurrent(body.status as MerchantStatus);
+      setSeenAt(body.updatedAt as string);
     });
   }
 

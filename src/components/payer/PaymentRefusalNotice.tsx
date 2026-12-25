@@ -4,7 +4,26 @@ import { Button } from "@/components/ui";
 import type { RefusedRequest } from "@/lib/payment-refusal";
 import { TurnOnAsset } from "./TurnOnAsset";
 
-const linkClass = "rounded underline focus:outline-none focus:ring-4 focus:ring-primary/10";
+const linkClass = "rounded underline";
+
+/**
+ * What the payer reads when they tapped another asset and it was turned down.
+ * The payment on screen is still in `currentAsset`, so the server's message,
+ * which may offer that very asset ("pay with USDC"), would read as nonsense.
+ */
+function otherAssetMessage(refused: RefusedRequest, currentAsset: string): string {
+  const { refusal, message } = refused;
+  if (!refusal || refusal.asset === currentAsset) return message;
+  const still = `You're still paying with ${currentAsset}.`;
+  switch (refusal.reason) {
+    case "insufficient_balance":
+      return `Not enough ${refusal.asset} for this payment. ${still}`;
+    case "asset_mismatch":
+      return `${refusal.asset} can't be used here. ${still}`;
+    default:
+      return message;
+  }
+}
 
 /**
  * A refused payment on the confirm screen: what went wrong, then the one thing
@@ -24,7 +43,8 @@ export function PaymentRefusalNotice({
   /** Re-quotes the payment in `asset`. */
   onPayWith: (asset: string) => void;
 }) {
-  const { message, refusal } = refused;
+  const { refusal } = refused;
+  const message = otherAssetMessage(refused, currentAsset);
   // Offered only when it would change something: not for the asset already chosen.
   const payWith = refusal?.payWith && refusal.payWith !== currentAsset ? refusal.payWith : null;
   const short =

@@ -1,11 +1,11 @@
 import { route, json } from "@/lib/http";
-import { requireUser } from "@/server/auth/sessions";
+import { requireRole } from "@/server/auth/sessions";
 import { displayPhp } from "@/lib/money";
 import { getHoldings } from "@/server/payer/holdings";
 import { notFound } from "@/lib/errors";
 
 export const GET = route(async () => {
-  const user = await requireUser();
+  const user = await requireRole("PAYER");
   const holdings = await getHoldings(user.id);
   if (!holdings) throw notFound("wallet not found");
 

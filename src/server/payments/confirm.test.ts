@@ -15,6 +15,7 @@ vi.mock("@/server/stellar/wallet", () => ({
   walletService: { lockedXlm: (pk: string) => lockedXlm(pk) },
 }));
 
+import { reserveAsset } from "@/server/wallet/balances";
 import { confirmPayment } from "./confirm";
 
 /** A quoted USDC payment of 1.6039 USDC, with the payer's balances as given. */
@@ -86,6 +87,23 @@ describe("confirmPayment", () => {
       await db.paymentEvent.count({ where: { paymentId: payment.id, toStatus: "AUTHORIZED" } }),
     ).toBe(1);
     expect(enqueueSettle).toHaveBeenCalledWith(payment.id);
+  });
+
+  it("does not spend what a swap is setting aside at the same moment", async () => {
+    const { user, wallet, payment } = await makeQuoted({ cachedXlm: "100" });
+    const confirming = await db.$transaction(async (tx) => {
+      await reserveAsset(tx, wallet.id, "XLM", dec("95"));
+      const result = confirmPayment({
+        paymentId: payment.id,
+        payerId: user.id,
+        idemKey: randomUUID(),
+      }).catch((err: unknown) => err);
+      await new Promise((resolve) => setTimeout(resolve, 300)); // let it reach the balance
+      return { result };
+    });
+    expect(await confirming.result).toMatchObject({ status: 409 });
+    const w = await db.custodialWallet.findUniqueOrThrow({ where: { id: wallet.id } });
+    expect(w.reservedXlm.toFixed(7)).toBe("95.0000000");
   });
 
   it("rejects an expired quote with conflict (409) and reserves nothing", async () => {
@@ -294,12 +312,60 @@ describe("confirmPayment", () => {
     expect(res.status).toBe("AUTHORIZED");
   });
 
-  it("does not ask the chain what is locked for an XLM payment", async () => {
+  it("refuses a merchant suspended since the quote, and holds nothing", async () => {
+    const { user, wallet, payment } = await makeQuoted();
+    await db.merchant.update({ where: { id: payment.merchantId! }, data: { status: "SUSPENDED" } });
+    await expect(
+      confirmPayment({ paymentId: payment.id, payerId: user.id, idemKey: randomUUID() }),
+    ).rejects.toMatchObject({ status: 409 });
+    const w = await db.custodialWallet.findUniqueOrThrow({ where: { id: wallet.id } });
+    expect(w.reservedXlm.toFixed(7)).toBe("0.0000000");
+  });
+
+  it("refuses a merchant suspended while the confirmation runs, and holds nothing", async () => {
+    const { user, wallet, payment } = await makeQuoted();
+    lockedXlm.mockImplementationOnce(async () => {
+      await db.merchant.update({
+        where: { id: payment.merchantId! },
+        data: { status: "SUSPENDED" },
+      });
+      return dec("0");
+    });
+    await expect(
+      confirmPayment({ paymentId: payment.id, payerId: user.id, idemKey: randomUUID() }),
+    ).rejects.toMatchObject({ status: 409 });
+    const w = await db.custodialWallet.findUniqueOrThrow({ where: { id: wallet.id } });
+    expect(w.reservedXlm.toFixed(7)).toBe("0.0000000");
+  });
+
+  it("does not spend the XLM the network keeps locked in the account", async () => {
+    lockedXlm.mockResolvedValue(dec("1.5"));
+    const { user, payment } = await makeQuoted({ cachedXlm: "9" }); // needs 8.3333434
+    await expect(
+      confirmPayment({ paymentId: payment.id, payerId: user.id, idemKey: randomUUID() }),
+    ).rejects.toMatchObject({ status: 409, details: { reason: "insufficient_balance" } });
+  });
+
+  it("never answers for another payment that used the same key", async () => {
+    const idemKey = randomUUID();
+    const a = await makeQuoted();
+    const b = await makeQuoted();
+    for (const { user, payment } of [a, b]) {
+      expect(await confirmPayment({ paymentId: payment.id, payerId: user.id, idemKey })).toEqual({
+        paymentId: payment.id,
+        status: "AUTHORIZED",
+      });
+    }
+  });
+
+  it("can be tried again with the same key after a failure, and queues the job then", async () => {
     const { user, payment } = await makeQuoted();
-
-    await confirmPayment({ paymentId: payment.id, payerId: user.id, idemKey: randomUUID() });
-
-    expect(lockedXlm).not.toHaveBeenCalled();
+    const input = { paymentId: payment.id, payerId: user.id, idemKey: randomUUID() };
+    enqueueSettle.mockRejectedValueOnce(new Error("redis down"));
+    await expect(confirmPayment(input)).rejects.toThrow("redis down");
+    enqueueSettle.mockClear();
+    expect(await confirmPayment(input)).toMatchObject({ status: "AUTHORIZED" });
+    expect(enqueueSettle).toHaveBeenCalledWith(payment.id);
   });
 
   it("insufficient balance: refuses a USDC payment with a reason and a next step", async () => {

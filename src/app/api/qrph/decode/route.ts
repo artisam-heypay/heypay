@@ -5,6 +5,7 @@ import { requireRole } from "@/server/auth/sessions";
 import { assertSameOrigin } from "@/server/auth/csrf";
 import { decodeQrph, decodeQrphImage, type QrphDecoded } from "@/server/qrph/decode";
 import { resolveMerchant } from "@/server/qrph/resolve";
+import { db } from "@/server/db";
 import { badRequest } from "@/lib/errors";
 import { captureUserEvent } from "@/server/observability/analytics";
 
@@ -28,7 +29,14 @@ export const POST = route(async (req) => {
     throw err;
   }
 
-  const merchant = await resolveMerchant(decoded);
+  // Only the exact code HeyPay made for a checkout leads to it.
+  const checkout = decoded.checkoutId
+    ? await db.checkout.findFirst({
+        where: { id: decoded.checkoutId, qrPayload: decoded.raw },
+        select: { id: true, merchant: true },
+      })
+    : null;
+  const merchant = checkout?.merchant ?? (await resolveMerchant(decoded));
   // merchant_found=false means a valid QRPH that is not a HeyPay merchant.
   captureUserEvent("qr_scanned", user, {
     source,
@@ -36,9 +44,11 @@ export const POST = route(async (req) => {
     merchant_found: Boolean(merchant),
     merchant_id: merchant?.id ?? null,
     has_amount: decoded.amountPhp != null,
+    checkout_id: checkout?.id ?? null,
   });
   return json({
     decoded,
+    checkoutId: checkout?.id ?? null,
     merchant: merchant
       ? {
           id: merchant.id,

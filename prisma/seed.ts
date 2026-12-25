@@ -9,6 +9,15 @@ if (!connectionString) throw new Error("DATABASE_URL is not set");
 const adapter = new PrismaPg({ connectionString });
 const prisma = new PrismaClient({ adapter });
 
+const MAINNET_PASSPHRASE = "Public Global Stellar Network ; September 2015";
+
+function isMainnetEnv(): boolean {
+  return (
+    process.env.STELLAR_NETWORK?.trim().toLowerCase() === "mainnet" ||
+    process.env.STELLAR_NETWORK_PASSPHRASE?.trim() === MAINNET_PASSPHRASE
+  );
+}
+
 // Minimal inline argon2id hash so the seed is self-contained (Phase 2 centralizes this).
 async function hashPassword(plain: string): Promise<string> {
   return argon2.hash(plain, { type: argon2.argon2id });
@@ -45,6 +54,10 @@ async function seedAdmin(): Promise<void> {
 }
 
 async function seedDemo(): Promise<void> {
+  if (isMainnetEnv()) {
+    console.log("[seed] Stellar mainnet detected; refusing to seed demo data.");
+    return;
+  }
   if (process.env.SEED_DEMO !== "true") {
     console.log("[seed] SEED_DEMO != 'true'; skipping demo data.");
     return;
@@ -99,6 +112,16 @@ async function seedDemo(): Promise<void> {
 // is a fresh MERCHANT with no profile yet, so first login lands on onboarding,
 // where the Security Bank settlement notice guides the whitelisted payout account.
 async function seedTestAccounts(): Promise<void> {
+  if (isMainnetEnv()) {
+    console.log("[seed] Stellar mainnet detected; refusing to seed known-password UAT accounts.");
+    return;
+  }
+  if (process.env.SEED_DEMO !== "true" && process.env.SEED_TEST_ACCOUNTS !== "true") {
+    console.log(
+      "[seed] SEED_DEMO != 'true' and SEED_TEST_ACCOUNTS != 'true'; skipping UAT accounts.",
+    );
+    return;
+  }
   const testPassword = "12345678";
 
   const payerHash = await hashPassword(testPassword);

@@ -4,6 +4,7 @@ import { Decimal, dec, phpToAsset } from "@/lib/money";
 import type { PaymentAsset } from "@/lib/assets";
 import { badRequest } from "@/lib/errors";
 import {
+  PayoutNotFoundError,
   treasuryAddress,
   type PaymentRailProvider,
   type PayoutResult,
@@ -81,9 +82,10 @@ export function createMockProvider(
       };
     },
 
-    async createPayout({ ref, phpAmount }): Promise<PayoutResult> {
+    async createPayout({ ref, phpAmount, onlyExisting }): Promise<PayoutResult> {
       await sleep(delayMs);
       const payoutRef = `MOCK-PAYOUT-${ref}`;
+      if (onlyExisting && !payouts.has(payoutRef)) throw new PayoutNotFoundError(ref);
       if (!payouts.has(payoutRef)) payouts.set(payoutRef, { ref, phpAmount, polls: 0 });
       return { payoutRef };
     },

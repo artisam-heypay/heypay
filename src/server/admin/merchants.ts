@@ -2,7 +2,8 @@ import "server-only";
 import { prisma } from "@/server/db";
 import { MerchantStatus } from "@/generated/prisma/client";
 import { audit } from "@/server/auth/audit";
-import { notFound } from "@/lib/errors";
+import { badRequest, notFound } from "@/lib/errors";
+import { unlessChanged } from "@/server/merchant/review";
 import { encodeCursor, decodeCursor, type Page } from "./pagination";
 
 export type AdminMerchantRow = {
@@ -12,7 +13,12 @@ export type AdminMerchantRow = {
   username: string;
   accountNumberLast4: string;
   settlementBankName: string;
+  accountName: string;
+  /** Who the linked QR Ph code says it pays. */
+  qrphMerchantName: string | null;
+  qrphMerchantCity: string | null;
   createdAt: Date;
+  updatedAt: Date;
 };
 
 function toRow(m: {
@@ -21,7 +27,11 @@ function toRow(m: {
   status: MerchantStatus;
   accountNumberLast4: string;
   settlementBankName: string;
+  accountName: string;
+  qrphMerchantName: string | null;
+  qrphMerchantCity: string | null;
   createdAt: Date;
+  updatedAt: Date;
   user: { username: string };
 }): AdminMerchantRow {
   return {
@@ -31,7 +41,11 @@ function toRow(m: {
     username: m.user.username,
     accountNumberLast4: m.accountNumberLast4,
     settlementBankName: m.settlementBankName,
+    accountName: m.accountName,
+    qrphMerchantName: m.qrphMerchantName,
+    qrphMerchantCity: m.qrphMerchantCity,
     createdAt: m.createdAt,
+    updatedAt: m.updatedAt,
   };
 }
 
@@ -67,18 +81,28 @@ export async function setMerchantStatus(input: {
   id: string;
   status: MerchantStatus;
   actorId: string;
+  /** `updatedAt` of the merchant the admin was looking at, so an approval covers only that. */
+  seenAt?: Date;
   ip?: string;
 }): Promise<AdminMerchantRow> {
-  const existing = await prisma.merchant.findUnique({
-    where: { id: input.id },
-    select: { id: true },
-  });
+  const existing = await prisma.merchant.findUnique({ where: { id: input.id } });
   if (!existing) throw notFound("Merchant not found");
-  const merchant = await prisma.merchant.update({
-    where: { id: input.id },
-    data: { status: input.status },
-    include: INCLUDE,
-  });
+  // Payers can pay an active merchant, so it needs an account to be paid into.
+  if (input.status === "ACTIVE" && !(existing.accountNumberLast4 && existing.qrphRaw)) {
+    throw badRequest("This merchant has not finished setting up: no bank account or QR code yet.");
+  }
+  const merchant = await unlessChanged(
+    prisma.merchant.update({
+      where: {
+        id: input.id,
+        // Any other change, a suspension above all, must land however often the
+        // merchant saves something in the meantime.
+        updatedAt: input.status === "ACTIVE" ? input.seenAt : undefined,
+      },
+      data: { status: input.status },
+      include: INCLUDE,
+    }),
+  );
   await audit({
     actorId: input.actorId,
     action: "admin.merchant.status",

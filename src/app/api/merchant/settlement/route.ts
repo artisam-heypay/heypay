@@ -5,15 +5,17 @@ import { audit } from "@/server/auth/audit";
 import { captureUserEvent } from "@/server/observability/analytics";
 import { badRequest } from "@/lib/errors";
 import { prisma } from "@/server/db";
-import { encryptSecret } from "@/server/crypto/envelope";
+import { decryptSecret, encryptSecret } from "@/server/crypto/envelope";
 import { settlementSchema } from "@/lib/schemas/merchant";
 import { getBankName } from "@/server/merchant/banks";
+import { assertNotSuspended, reviewAgain, unlessChanged } from "@/server/merchant/review";
 import { serializeMerchant, getMerchantForUser } from "@/server/merchant/service";
 
 export const POST = route(async (req) => {
   assertSameOrigin(req);
   const user = await requireRole("MERCHANT");
   const existing = await getMerchantForUser(user.id);
+  assertNotSuspended(existing);
   const { bankCode, accountName, accountNumber, payoutEmail } = await parseBody(
     req,
     settlementSchema,
@@ -22,17 +24,26 @@ export const POST = route(async (req) => {
   const bankName = getBankName(bankCode);
   if (!bankName) throw badRequest("Unsupported bank code");
 
-  const merchant = await prisma.merchant.update({
-    where: { id: existing.id },
-    data: {
-      settlementBankCode: bankCode,
-      settlementBankName: bankName,
-      accountName,
-      accountNumber: encryptSecret(accountNumber),
-      accountNumberLast4: accountNumber.slice(-4),
-      payoutEmail,
-    },
-  });
+  const sameAccount =
+    existing.settlementBankCode === bankCode &&
+    existing.accountName === accountName &&
+    existing.accountNumber !== "" &&
+    decryptSecret(existing.accountNumber) === accountNumber;
+
+  const merchant = await unlessChanged(
+    prisma.merchant.update({
+      where: { id: existing.id, updatedAt: existing.updatedAt },
+      data: {
+        settlementBankCode: bankCode,
+        settlementBankName: bankName,
+        accountName,
+        accountNumber: encryptSecret(accountNumber),
+        accountNumberLast4: accountNumber.slice(-4),
+        payoutEmail,
+        ...(sameAccount ? {} : reviewAgain(existing.status)),
+      },
+    }),
+  );
   await audit({ actorId: user.id, action: "merchant.settlement.set", target: merchant.id });
   // Bank code only: never the account name, number or payout email.
   captureUserEvent("merchant_settlement_saved", user, {

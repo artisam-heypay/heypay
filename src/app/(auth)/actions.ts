@@ -3,10 +3,9 @@ import { z } from "zod";
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { AppError } from "@/lib/errors";
-import { verifyPassword, DUMMY_PASSWORD_HASH } from "@/server/auth/password";
-import { findUserByLogin } from "@/server/auth/accounts";
-import { createSession, destroySession, getSessionUser } from "@/server/auth/sessions";
-import { rateLimit } from "@/server/auth/rate-limit";
+import type { User } from "@/generated/prisma/client";
+import { limitLoginAttempts, signInWithPassword } from "@/server/auth/login";
+import { destroySession, getSessionUser } from "@/server/auth/sessions";
 import { audit } from "@/server/auth/audit";
 import {
   resendSignupCode,
@@ -16,9 +15,16 @@ import {
   verifySignup,
 } from "@/server/auth/signup";
 import { captureUserEvent } from "@/server/observability/analytics";
-import { dashboardPath } from "@/lib/auth-redirect";
+import { afterSignInPath } from "@/server/auth/after-sign-in";
 
-export type AuthState = { error?: string; notice?: string };
+export type AuthState = {
+  error?: string;
+  notice?: string;
+  /** The code could not be emailed, which trying again right away may not change. */
+  emailFailed?: boolean;
+  /** What was typed into a refused form, so it can be shown again. Never the password. */
+  typed?: { email?: string; username?: string };
+};
 
 // `username` also takes the account's email (see findUserByLogin).
 const loginSchema = z.object({
@@ -29,7 +35,9 @@ const loginSchema = z.object({
 // The sign-up service refuses with an AppError whose message is written for
 // the person signing up. Anything else is a fault and goes to the error page.
 function refusal(err: unknown): AuthState {
-  if (err instanceof AppError) return { error: err.message };
+  if (err instanceof AppError) {
+    return { error: err.message, emailFailed: err.code === "EMAIL_NOT_SENT" };
+  }
   throw err;
 }
 
@@ -45,38 +53,18 @@ export async function loginAction(_prev: AuthState, formData: FormData): Promise
     username: formData.get("username"),
     password: formData.get("password"),
   });
-  if (!parsed.success) return { error: "Enter your email or username, and your password." };
+  const typed = { username: String(formData.get("username") ?? "") };
+  if (!parsed.success) return { error: "Enter your email or username, and your password.", typed };
 
-  const { ip, userAgent } = await requestMeta();
+  let user: User;
   try {
-    await rateLimit(`login:ip:${ip}`, { limit: 20, windowSec: 900 });
-  } catch {
-    return { error: "Too many attempts. Please wait a moment and try again." };
+    const meta = await requestMeta();
+    await limitLoginAttempts(meta.ip);
+    user = await signInWithPassword(parsed.data, meta);
+  } catch (err) {
+    return { ...refusal(err), typed };
   }
-
-  const user = await findUserByLogin(parsed.data.username);
-  const ok =
-    !!user?.passwordHash &&
-    user.isActive &&
-    (await verifyPassword(user.passwordHash, parsed.data.password));
-  // Timing equalization: unknown users and Google-only accounts (no password) verify too.
-  if (!user?.passwordHash) await verifyPassword(DUMMY_PASSWORD_HASH, parsed.data.password);
-
-  if (!ok) {
-    await audit({
-      actorId: user?.id ?? null,
-      action: "auth.login.failed",
-      target: parsed.data.username,
-      ip,
-    });
-    if (user) captureUserEvent("user_login_failed", user, { active: user.isActive });
-    return { error: "Invalid email, username or password." };
-  }
-
-  await createSession(user.id, { ip, userAgent });
-  await audit({ actorId: user.id, action: "auth.login", target: user.id, ip });
-  captureUserEvent("user_logged_in", user);
-  redirect(dashboardPath(user.role)); // throws NEXT_REDIRECT — must be outside try/catch
+  redirect(await afterSignInPath(user.role)); // throws NEXT_REDIRECT — must be outside try/catch
 }
 
 // Step one of email sign-up: emails a 6-digit code, then shows the page that asks for it.
@@ -87,13 +75,20 @@ export async function signupAction(_prev: AuthState, formData: FormData): Promis
     password: formData.get("password"),
     role: formData.get("role"),
   });
+  const typed = {
+    email: String(formData.get("email") ?? ""),
+    username: String(formData.get("username") ?? ""),
+  };
   if (!parsed.success)
-    return { error: parsed.error.issues[0]?.message ?? "Check your details and try again." };
+    return {
+      error: parsed.error.issues[0]?.message ?? "Check your details and try again.",
+      typed,
+    };
 
   try {
     await startSignup(parsed.data, await requestMeta());
   } catch (err) {
-    return refusal(err);
+    return { ...refusal(err), typed };
   }
   redirect("/signup/verify"); // throws NEXT_REDIRECT — must be outside try/catch
 }
@@ -109,7 +104,7 @@ export async function verifySignupAction(_prev: AuthState, formData: FormData): 
   } catch (err) {
     return refusal(err);
   }
-  redirect(dashboardPath(user.role));
+  redirect(await afterSignInPath(user.role));
 }
 
 export async function resendSignupCodeAction(): Promise<AuthState> {

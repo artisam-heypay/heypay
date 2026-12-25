@@ -14,12 +14,18 @@ beforeEach(() => {
 
 describe("MerchantStatusControl", () => {
   it("activates a PENDING_REVIEW merchant via PATCH and reflects the new badge", async () => {
-    render(<MerchantStatusControl id="m1" status="PENDING_REVIEW" />);
+    render(
+      <MerchantStatusControl id="m1" status="PENDING_REVIEW" seenAt="2026-12-22T00:00:00.000Z" />,
+    );
     fireEvent.click(screen.getByRole("button", { name: /activate/i }));
     await waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(
         "/api/admin/merchants/m1",
-        expect.objectContaining({ method: "PATCH", credentials: "same-origin" }),
+        expect.objectContaining({
+          method: "PATCH",
+          credentials: "same-origin",
+          body: JSON.stringify({ status: "ACTIVE", seenAt: "2026-12-22T00:00:00.000Z" }),
+        }),
       ),
     );
     await waitFor(() => expect(screen.getByText(/active/i)).toBeInTheDocument());

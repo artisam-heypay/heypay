@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { resetDb, makePayer, makeMerchant } from "../helpers/db";
 
@@ -46,6 +46,7 @@ describe("POST /api/qrph/decode", () => {
     sessionUser.current = null;
     await resetDb();
   });
+  afterEach(() => vi.unstubAllEnvs());
 
   it("decodes raw and returns the resolved merchant", async () => {
     const { user } = await makePayer();

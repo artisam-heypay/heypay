@@ -18,6 +18,20 @@
 4. **No secrets or private keys in client code, logs, git, or the browser.**
 5. **Type-safe end to end.** TypeScript `strict`, Zod at every boundary, Prisma types.
 6. **Provider abstraction for external rails** so dev/demo runs without real money.
+7. **One deliverable per week.** Each week, work on exactly one deliverable —
+   the one assigned for that week. Do not start, pre-build, or bundle in any
+   other deliverable, even if it looks related or quick. Finish, verify, and
+   ship the current week's deliverable only.
+8. **Only today's assigned issues.** Within the week's deliverable, work only on
+   the issues assigned to today — nothing more. Do not pull other days' issues
+   forward. Each day's issues end in their own commit(s), so the history shows
+   commits every day.
+9. **Screenshot evidence for every feature and fix.** In every conversation,
+   capture screenshot evidence for every feature or fix we build and save it in
+   a dedicated evidence directory under `evidence/` (e.g.,
+   `evidence/<date>-<slug>/`) — never embed or store screenshots inside
+   `AGENT.md`. Keep evidence files clear, dated, and linked in the final summary
+   or issue comment.
 
 ---
 

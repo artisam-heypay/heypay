@@ -36,6 +36,9 @@ enum PaymentStatus {
   FAILED
   REFUND_PENDING
   REFUNDED
+  // The payer called it off before any crypto was sent. Not a failure, so it is
+  // kept apart from FAILED.
+  CANCELLED
 }
 
 enum WalletTxType {
@@ -50,6 +53,11 @@ enum FaucetClaimStatus {
   PENDING
   SENT
   FAILED
+}
+
+enum WalletMode {
+  CUSTODIAL
+  EXTERNAL
 }
 
 enum MerchantStatus {
@@ -73,6 +81,14 @@ model User {
   passwordHash String?                     // argon2id; null for a Google-only account
   role         Role
   isActive     Boolean  @default(true)
+  // Who signs this payer's escrow deposits. An EXTERNAL payer signs in their own
+  // wallet (Freighter) and HeyPay never holds that key; everyone else keeps the
+  // custodial wallet. Only offered while NONCUSTODIAL_ENABLED is on.
+  walletMode        WalletMode @default(CUSTODIAL)
+  // The payer's own account (G...), as their wallet reported it on connecting.
+  // No signature proves it: a key its payer cannot sign for only ever yields
+  // transactions that payer cannot send.
+  externalPublicKey String?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -168,6 +184,10 @@ model WalletTransaction {
   amount        Decimal      @map("amountXlm") @db.Decimal(20, 7)
   balanceAfter  Decimal      @db.Decimal(20, 7)  // of `asset`, after this entry
   stellarTxHash String?      @unique
+  // Horizon's id of the operation a deposit came from. One transaction can pay
+  // several wallets, or one wallet several times; only the first of those entries
+  // carries its hash.
+  stellarOpId   String?      @unique
   paymentId     String?
   memo          String?
   createdAt     DateTime     @default(now())
@@ -175,9 +195,9 @@ model WalletTransaction {
   @@index([walletId, asset, createdAt])
 }
 
-/// A swap that was sent and that Horizon could not then confirm or rule out.
-/// Its amount and fee stay on hold in the wallet; the reconcile job looks the
-/// hash up again and either records the swap or frees the holds.
+/// A swap, written down just before it is sent, with its amount and fee on hold in
+/// the wallet. The request that sends it normally ends it. If that request cannot,
+/// the reconcile job looks the hash up and either records the swap or frees the holds.
 model UnconfirmedSwap {
   id         String          @id @default(cuid())
   walletId   String
@@ -202,6 +222,8 @@ model Merchant {
   user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   businessName      String
   logoKey           String?                        // S3 object key
+  // Where the shop is, as its owner typed it. Payers see qrphMerchantCity without it.
+  location          String?
   status            MerchantStatus @default(DRAFT)
 
   // QRPH
@@ -227,7 +249,47 @@ model Merchant {
   updatedAt         DateTime       @updatedAt
 
   payments          Payment[]
+  apiKeys           MerchantApiKey[]
+  checkouts         Checkout[]
   @@index([status])
+}
+
+enum ApiMode {
+  TEST
+  LIVE
+}
+
+// A key a merchant's own website or POS calls the /v1 API with. The key itself
+// is shown once and never stored: only its hash, and enough of it to recognise.
+model MerchantApiKey {
+  id          String    @id @default(cuid())
+  merchantId  String
+  merchant    Merchant  @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  mode        ApiMode
+  keyHash     String    @unique         // sha256 of the whole key, hex
+  last4       String
+  createdAt   DateTime  @default(now())
+  lastUsedAt  DateTime?
+  revokedAt   DateTime?
+  @@index([merchantId, createdAt])
+}
+
+// A payment a merchant asked for through the API. Its status is worked out from
+// its payments and its expiry (server/merchant/checkouts.ts), never stored.
+model Checkout {
+  id             String    @id           // chk_ + 20 characters; also sits in the QR code
+  merchantId     String
+  merchant       Merchant  @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  mode           ApiMode
+  orderRef       String                  // the merchant's own order number
+  amountPhp      Decimal   @db.Decimal(14, 2)
+  qrPayload      String                  // the merchant's QR Ph code with the amount filled in
+  idempotencyKey String?
+  expiresAt      DateTime
+  createdAt      DateTime  @default(now())
+  payments       Payment[]
+  @@unique([merchantId, mode, idempotencyKey])
+  @@index([merchantId, orderRef])
 }
 
 model ExchangeRateSnapshot {
@@ -244,8 +306,16 @@ model Payment {
   reference         String        @unique         // human-facing TXN-XXXX
   payerId           String
   payer             User          @relation("PayerPayments", fields: [payerId], references: [id])
-  merchantId        String
-  merchant          Merchant      @relation(fields: [merchantId], references: [id])
+  // Null when the payer scanned a QR Ph code no HeyPay merchant owns; the three
+  // columns below then say who is paid.
+  merchantId        String?
+  merchant          Merchant?     @relation(fields: [merchantId], references: [id], onDelete: Restrict)
+  // Set when the payment pays a checkout made through the merchant API.
+  checkoutId        String?
+  checkout          Checkout?     @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
+  qrphRaw           String?                              // the code the payout is sent to
+  payeeName         String?                              // tag 59, often partly masked
+  payeeCity         String?                              // tag 60
 
   asset             PaymentAsset  @default(XLM)          // payer's funding asset
   amountPhp         Decimal       @db.Decimal(14, 2)   // requested PHP amount
@@ -270,7 +340,7 @@ model Payment {
 
   // external references
   stellarTxHash     String?       @unique
-  payoutRef         String?       @unique         // Xendit payout id (disb-...)
+  payoutRef         String?       @unique         // the rail's payout id (Xendit disb-..., PayMongo tr_...)
   // Set just *before* the payout request is sent. From then on the rail may hold a
   // payout for this payment, so a refund is only allowed once the rail confirms
   // it will not be paid. The refund's own claim (`refundSubmittedAt`) and this one
@@ -286,6 +356,12 @@ model Payment {
   // escrowed, so release/refund go through the contract instead of the treasury.
   escrowJobId         String?     @unique
   escrowReleaseTxHash String?     @unique
+  // Set when the payer signed the escrow deposit with their own wallet: the
+  // account it was paid from. HeyPay holds no key to that account and keeps no
+  // balance for it, so nothing is reserved, debited or credited for the
+  // payment, and a refund from the escrow lands in this account. Null when the
+  // custodial wallet paid.
+  externalPublicKey   String?
 
   quoteExpiresAt    DateTime?
   createdAt         DateTime      @default(now())
@@ -295,6 +371,7 @@ model Payment {
   events            PaymentEvent[]
   @@index([payerId, createdAt])
   @@index([merchantId, createdAt])
+  @@index([checkoutId])
   @@index([status])
 }
 

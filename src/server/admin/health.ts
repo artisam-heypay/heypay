@@ -2,9 +2,12 @@ import "server-only";
 import { Queue } from "bullmq";
 import { redis } from "@/server/redis";
 import { QUEUE_NAMES } from "@/server/queue/queues";
+import { pingStorage } from "@/server/storage/s3";
+import { assertPaymongoConfig } from "@/server/rails/paymongo";
+import { getNetworkPassphrase, isMainnet } from "@/server/stellar/horizon";
 
 export type ComponentHealth = {
-  name: "stellar" | "payouts" | "rates" | "redis" | "queue";
+  name: "stellar" | "payouts" | "rates" | "redis" | "queue" | "storage";
   status: "ok" | "degraded" | "down";
   detail: string;
   latencyMs?: number;
@@ -24,69 +27,186 @@ async function timed<T>(fn: () => Promise<T>): Promise<{ value: T; ms: number }>
   return { value, ms: Date.now() - t0 };
 }
 
-async function fetchWithTimeout(url: string, ms: number): Promise<Response> {
+// Reachability probes read only the status (or root JSON for Horizon). Asking
+// for an uncompressed body keeps Node's Brotli decoder out of it
+// (CVE-2026-111497): fetch feeds a `br` response to the decoder even when the
+// body is never read. Horizon answers HEAD with 405, so keep GET and keep the
+// timeout active until the caller finishes consuming or cancelling the body.
+async function withFetchTimeout<T>(
+  url: string,
+  ms: number,
+  consume: (res: Response) => Promise<T>,
+  headers: Record<string, string> = {},
+): Promise<T> {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), ms);
   try {
-    return await fetch(url, { signal: ctrl.signal, method: "GET" });
+    const res = await fetch(url, {
+      signal: ctrl.signal,
+      method: "GET",
+      headers: { "accept-encoding": "identity", ...headers },
+    });
+    return await consume(res);
   } finally {
     clearTimeout(t);
   }
 }
 
+function normalizeRail(raw?: string): string {
+  return (raw ?? "")
+    .trim()
+    .replace(/^["']+|["']+$/g, "")
+    .toLowerCase();
+}
+
 async function checkStellar(): Promise<ComponentHealth> {
-  const url = process.env.STELLAR_HORIZON_URL ?? "https://horizon-testnet.stellar.org";
+  const url =
+    process.env.STELLAR_HORIZON_URL?.trim() ||
+    (isMainnet() ? "" : "https://horizon-testnet.stellar.org");
+  if (!url) {
+    return { name: "stellar", status: "down", detail: "STELLAR_HORIZON_URL unset on mainnet" };
+  }
+  if (isMainnet()) {
+    if (!url.startsWith("https://")) {
+      return { name: "stellar", status: "down", detail: "STELLAR_HORIZON_URL must use https://" };
+    }
+    try {
+      const host = new URL(url).hostname.toLowerCase();
+      if (host.includes("testnet") || host.includes("futurenet")) {
+        return {
+          name: "stellar",
+          status: "down",
+          detail: `STELLAR_HORIZON_URL (${host}) points to a test network`,
+        };
+      }
+    } catch {
+      return { name: "stellar", status: "down", detail: "STELLAR_HORIZON_URL invalid" };
+    }
+  }
   try {
-    const { value: res, ms } = await timed(() => fetchWithTimeout(url, 3000));
-    return res.ok
-      ? { name: "stellar", status: "ok", detail: `Horizon ${res.status}`, latencyMs: ms }
-      : { name: "stellar", status: "degraded", detail: `Horizon ${res.status}`, latencyMs: ms };
+    const { value: result, ms } = await timed(() =>
+      withFetchTimeout(url, 3000, async (res) => {
+        if (!res.ok) {
+          await res.body?.cancel().catch(() => undefined);
+          return {
+            status: "degraded" as const,
+            detail: `Horizon ${res.status}`,
+          };
+        }
+        const body = (await res.json().catch(() => null)) as {
+          network_passphrase?: unknown;
+        } | null;
+        const passphrase =
+          typeof body?.network_passphrase === "string" ? body.network_passphrase : null;
+        if (isMainnet() && passphrase !== getNetworkPassphrase()) {
+          return {
+            status: "down" as const,
+            detail: passphrase
+              ? "Horizon network passphrase mismatch"
+              : "Horizon response missing network_passphrase",
+          };
+        }
+        if (passphrase && passphrase !== getNetworkPassphrase()) {
+          return {
+            status: "down" as const,
+            detail: "Horizon network passphrase mismatch",
+          };
+        }
+        return { status: "ok" as const, detail: `Horizon ${res.status}` };
+      }),
+    );
+    return { name: "stellar", ...result, latencyMs: ms };
   } catch {
     return { name: "stellar", status: "down", detail: "Horizon unreachable" };
   }
 }
 
 async function checkPayouts(): Promise<ComponentHealth> {
-  if ((process.env.PAYMENT_RAIL ?? "mock").trim().toLowerCase() !== "xendit") {
+  const railName = normalizeRail(process.env.PAYMENT_RAIL);
+  if (railName === "paymongo") {
+    try {
+      assertPaymongoConfig();
+    } catch (err) {
+      return {
+        name: "payouts",
+        status: "down",
+        detail: err instanceof Error ? err.message : "PayMongo configuration invalid",
+      };
+    }
+    const key = process.env.PAYMONGO_SECRET_KEY!.trim();
+    try {
+      const { value: result, ms } = await timed(() =>
+        withFetchTimeout(
+          "https://api.paymongo.com/v2/wallets",
+          3000,
+          async (res) => {
+            await res.body?.cancel().catch(() => undefined);
+            if (res.status === 401 || res.status === 403) {
+              return { status: "down" as const, detail: `PayMongo auth rejected (${res.status})` };
+            }
+            return res.ok
+              ? { status: "ok" as const, detail: `PayMongo ${res.status}` }
+              : { status: "degraded" as const, detail: `PayMongo ${res.status}` };
+          },
+          { Authorization: `Basic ${Buffer.from(`${key}:`).toString("base64")}` },
+        ),
+      );
+      return { name: "payouts", ...result, latencyMs: ms };
+    } catch {
+      return { name: "payouts", status: "down", detail: "PayMongo unreachable" };
+    }
+  }
+  if (isMainnet()) {
+    return {
+      name: "payouts",
+      status: "down",
+      detail: `PAYMENT_RAIL=${railName || "(unset)"} is not permitted on mainnet (paymongo required)`,
+    };
+  }
+  if (railName !== "xendit") {
     return { name: "payouts", status: "ok", detail: "mock rail" };
   }
   const key = process.env.XENDIT_SECRET_KEY?.trim();
   if (!key) return { name: "payouts", status: "down", detail: "XENDIT_SECRET_KEY unset" };
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), 3000);
   try {
     // The PHP balance is what every merchant payout is paid from, so it is the
     // number worth watching here, not just reachability.
-    const { value: res, ms } = await timed(() =>
-      fetch("https://api.xendit.co/balance", {
-        signal: ctrl.signal,
-        headers: { Authorization: `Basic ${Buffer.from(`${key}:`).toString("base64")}` },
-      }),
+    const { value: result, ms } = await timed(() =>
+      withFetchTimeout(
+        "https://api.xendit.co/balance",
+        3000,
+        async (res) => {
+          if (!res.ok) {
+            await res.body?.cancel().catch(() => undefined);
+            return { status: "degraded" as const, detail: `Xendit ${res.status}` };
+          }
+          const body = (await res.json()) as { balance?: number };
+          return {
+            status: "ok" as const,
+            detail: `Xendit balance ₱${Number(body.balance ?? 0).toLocaleString("en-PH")}`,
+          };
+        },
+        { Authorization: `Basic ${Buffer.from(`${key}:`).toString("base64")}` },
+      ),
     );
-    if (!res.ok) {
-      return { name: "payouts", status: "degraded", detail: `Xendit ${res.status}`, latencyMs: ms };
-    }
-    const body = (await res.json()) as { balance?: number };
-    return {
-      name: "payouts",
-      status: "ok",
-      detail: `Xendit balance ₱${Number(body.balance ?? 0).toLocaleString("en-PH")}`,
-      latencyMs: ms,
-    };
+    return { name: "payouts", ...result, latencyMs: ms };
   } catch {
     return { name: "payouts", status: "down", detail: "Xendit unreachable" };
-  } finally {
-    clearTimeout(t);
   }
 }
 
 async function checkRates(): Promise<ComponentHealth> {
   const url = "https://api.pro.coins.ph/openapi/quote/v1/ticker/bookTicker?symbol=XLMPHP";
   try {
-    const { value: res, ms } = await timed(() => fetchWithTimeout(url, 3000));
-    return res.ok
-      ? { name: "rates", status: "ok", detail: `Coins.ph ${res.status}`, latencyMs: ms }
-      : { name: "rates", status: "degraded", detail: `Coins.ph ${res.status}`, latencyMs: ms };
+    const { value: result, ms } = await timed(() =>
+      withFetchTimeout(url, 3000, async (res) => {
+        await res.body?.cancel().catch(() => undefined);
+        return res.ok
+          ? { status: "ok" as const, detail: `Coins.ph ${res.status}` }
+          : { status: "degraded" as const, detail: `Coins.ph ${res.status}` };
+      }),
+    );
+    return { name: "rates", ...result, latencyMs: ms };
   } catch {
     // CoinMarketCap still backs quotes when Coins.ph is down.
     return { name: "rates", status: "degraded", detail: "Coins.ph unreachable" };
@@ -125,6 +245,21 @@ async function checkQueue(): Promise<ComponentHealth> {
   }
 }
 
+// Merchant logos and QRPH photos are uploaded here. With it down, onboarding
+// still links a QRPH (the photo is kept only when it uploads) and payments are
+// unaffected, so it degrades the system rather than taking it down.
+async function checkStorage(): Promise<ComponentHealth> {
+  if (!process.env.S3_BUCKET) {
+    return { name: "storage", status: "degraded", detail: "S3_BUCKET unset" };
+  }
+  try {
+    const { ms } = await timed(() => pingStorage(3000));
+    return { name: "storage", status: "ok", detail: "Bucket reachable", latencyMs: ms };
+  } catch {
+    return { name: "storage", status: "degraded", detail: "Storage unreachable" };
+  }
+}
+
 export async function checkHealth(): Promise<SystemHealth> {
   const components = await Promise.all([
     checkStellar(),
@@ -132,6 +267,7 @@ export async function checkHealth(): Promise<SystemHealth> {
     checkRates(),
     checkRedis(),
     checkQueue(),
+    checkStorage(),
   ]);
   const anyDown = components.some((c) => c.status === "down");
   const anyDegraded = components.some((c) => c.status === "degraded");

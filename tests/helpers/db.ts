@@ -11,6 +11,7 @@ export async function resetDb(): Promise<void> {
   await db.paymentEvent.deleteMany();
   await db.walletTransaction.deleteMany();
   await db.payment.deleteMany();
+  await db.checkout.deleteMany();
   await db.idempotencyKey.deleteMany();
   await db.exchangeRateSnapshot.deleteMany();
   await db.auditLog.deleteMany();

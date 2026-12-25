@@ -11,7 +11,7 @@ export default async function MerchantQrPage() {
   if (!merchant.qrphRaw) {
     return (
       <div className="tonal-card mx-auto max-w-lg rounded-xl p-margin-desktop text-center">
-        <p className="text-headline-md">No QRPH linked yet</p>
+        <p className="font-display text-headline-md">No QRPH linked yet</p>
         <Link href="/merchant/onboarding" className="mt-stack-md inline-block text-primary">
           Link your QRPH
         </Link>
@@ -24,9 +24,6 @@ export default async function MerchantQrPage() {
     margin: 1,
     errorCorrectionLevel: "M",
   });
-  const paymentLink = `${process.env.APP_URL ?? ""}/pay?m=${merchant.id}`;
 
-  return (
-    <BusinessQrCard qrSvg={qrSvg} paymentLink={paymentLink} businessName={merchant.businessName} />
-  );
+  return <BusinessQrCard qrSvg={qrSvg} businessName={merchant.businessName} />;
 }

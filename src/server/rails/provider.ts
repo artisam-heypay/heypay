@@ -14,8 +14,9 @@ export type Quote = {
 };
 export type BankPayout = { bankCode: string; accountName: string; accountNumber: string };
 /**
- * The rail's own response, unredacted (full account number and receipt emails
- * included), kept for logs and analytics. Never used to decide anything.
+ * The rail's own response, kept only for internal logging/redacted analytics.
+ * Never used to decide settlement state, and redacted to an allowlist before
+ * reaching external telemetry.
  */
 export type RailPayload = Record<string, unknown>;
 export type PayoutResult = { payoutRef: string; raw?: RailPayload };
@@ -27,8 +28,18 @@ export type PayoutStatus = {
   failureCode?: string;
   /** The rail's own status string, e.g. Xendit's `ACCEPTED` or `SUCCEEDED`. */
   railStatus?: string;
+  /** The payment reference the rail holds for this payout, when it says one. */
+  madeFor?: string;
   raw?: RailPayload;
 };
+
+/** The rail has no payout under this reference, and was asked not to create one. */
+export class PayoutNotFoundError extends Error {
+  constructor(ref: string) {
+    super(`The rail has no payout for ${ref}, and a new one may no longer be sent`);
+    this.name = "PayoutNotFoundError";
+  }
+}
 
 /**
  * Where settlement sends the payer's crypto. `memo` is an address tag the
@@ -59,6 +70,14 @@ export interface PaymentRailProvider {
     phpAmount: Decimal;
     bank: BankPayout;
     receiptEmail: string | null;
+    /** True when a prior worker already claimed this payout; run reference recovery before POSTing. */
+    isRetry?: boolean;
+    /**
+     * Return a payout the rail already has for `ref`, and throw a
+     * PayoutNotFoundError rather than create one. A rail that cannot look one up
+     * by `ref` always throws it.
+     */
+    onlyExisting?: boolean;
   }): Promise<PayoutResult>;
   getPayoutStatus(payoutRef: string): Promise<PayoutStatus>;
   /**

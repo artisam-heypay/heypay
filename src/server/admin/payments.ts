@@ -4,8 +4,14 @@ import { PaymentStatus } from "@/generated/prisma/client";
 import { dec, Decimal } from "@/lib/money";
 import type { PaymentAsset } from "@/lib/assets";
 import { enqueueSettle } from "@/server/queue/queues";
+import {
+  isPaymentUnderManualReview,
+  resolvePayoutManualReview,
+  type HeldPaymentAnswer,
+} from "@/server/queue/jobs/settle";
 import { audit } from "@/server/auth/audit";
 import { conflict, notFound } from "@/lib/errors";
+import { payeeName } from "@/lib/payee";
 import { encodeCursor, decodeCursor, type Page } from "./pagination";
 
 export type AdminPaymentRow = {
@@ -50,14 +56,15 @@ function toRow(p: {
   failureReason: string | null;
   createdAt: Date;
   payer: { username: string };
-  merchant: { businessName: string };
+  merchant: { businessName: string } | null;
+  payeeName: string | null;
 }): AdminPaymentRow {
   return {
     id: p.id,
     reference: p.reference,
     status: p.status,
     payerUsername: p.payer.username,
-    merchantName: p.merchant.businessName,
+    merchantName: payeeName(p),
     amountPhp: dec(String(p.amountPhp)),
     asset: p.asset,
     amountAsset: dec(String(p.amountAsset)),
@@ -120,8 +127,8 @@ export async function getAdminPayment(id: string): Promise<AdminPaymentDetail | 
   };
 }
 
-// Statuses from which a retry makes no sense (already done / refund track).
-const NON_RETRYABLE: PaymentStatus[] = ["SETTLED", "REFUND_PENDING", "REFUNDED"];
+// Statuses from which a retry makes no sense (already done / refund track / called off).
+const NON_RETRYABLE: PaymentStatus[] = ["SETTLED", "REFUND_PENDING", "REFUNDED", "CANCELLED"];
 
 export async function retryPayment(input: {
   id: string;
@@ -135,6 +142,9 @@ export async function retryPayment(input: {
   if (!p) throw notFound("Payment not found");
   if (NON_RETRYABLE.includes(p.status)) {
     throw conflict(`Cannot retry a ${p.status} payment`, { status: p.status });
+  }
+  if (await isPaymentUnderManualReview(p.id)) {
+    throw conflict("This payment is on hold. Say whether the merchant was paid.");
   }
   await prisma.paymentEvent.create({
     data: {
@@ -205,4 +215,23 @@ export async function refundPayment(input: {
     ip: input.ip,
   });
   return { id: p.id, status: "REFUND_PENDING" };
+}
+
+/** Ends a manual-review hold with what the admin found at the payout provider. */
+export async function resolveHeldPayment(input: {
+  id: string;
+  actorId: string;
+  answer: HeldPaymentAnswer;
+  ip?: string;
+}): Promise<{ id: string; status: PaymentStatus }> {
+  const exists = await prisma.payment.findUnique({
+    where: { id: input.id },
+    select: { id: true },
+  });
+  if (!exists) throw notFound("Payment not found");
+  const status = await resolvePayoutManualReview(input.id, input.answer, {
+    id: input.actorId,
+    ip: input.ip,
+  });
+  return { id: input.id, status };
 }
