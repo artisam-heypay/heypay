@@ -253,6 +253,42 @@ describe("payments API", () => {
     expect(res.status).toBe(403);
   });
 
+  it("says what the escrow deposit cost once it has landed", async () => {
+    const { user } = await makePayer();
+    const { merchant } = await makeMerchant();
+    const p = await db.payment.create({
+      data: {
+        reference: "TXN-ESCROWFEE",
+        payerId: user.id,
+        merchantId: merchant.id,
+        amountPhp: "100.00",
+        quotedRate: "12.00000000",
+        amountAsset: "8.3333334",
+        networkFeeXlm: "0.0000100",
+        status: "STELLAR_SUBMITTED",
+        events: { create: { fromStatus: "AUTHORIZED", toStatus: "STELLAR_SUBMITTED" } },
+      },
+    });
+    sessionUser.current = { id: user.id, username: user.username, role: "PAYER", isActive: true };
+    const escrowFee = async () => {
+      const res = await getPayment(new NextRequest(`http://localhost/api/payments/${p.id}`), {
+        params: Promise.resolve({ id: p.id }),
+      });
+      return (await res.json()).payment.escrowFeeXlm;
+    };
+    expect(await escrowFee()).toBeNull();
+
+    await db.paymentEvent.create({
+      data: {
+        paymentId: p.id,
+        fromStatus: "STELLAR_SUBMITTED",
+        toStatus: "STELLAR_CONFIRMED",
+        detail: { debitedAsset: "8.3333434", debitedEscrowFeeXlm: "0.0503879" },
+      },
+    });
+    expect(await escrowFee()).toBe("0.0503879");
+  });
+
   it("cancels a quote, and nothing once it is confirmed", async () => {
     const { user } = await makePayer();
     sessionUser.current = { id: user.id, username: user.username, role: "PAYER", isActive: true };

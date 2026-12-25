@@ -35,6 +35,11 @@ export const GET = route(async (req, ctx) => {
           select: { id: true },
         })
       : null;
+  // `networkFeeXlm` is only Stellar's base fee. What the escrow deposit really cost
+  // is known once it has landed.
+  const escrowFeeXlm = payment.events
+    .map((e) => (e.detail as { debitedEscrowFeeXlm?: string } | null)?.debitedEscrowFeeXlm)
+    .find(Boolean);
   const expired = payment.events.some(
     (e) => (e.detail as Record<string, unknown> | null)?.escrowExpired === true,
   );
@@ -56,6 +61,7 @@ export const GET = route(async (req, ctx) => {
       asset: payment.asset,
       amountAsset: payment.amountAsset.toFixed(7),
       networkFeeXlm: payment.networkFeeXlm.toFixed(7),
+      escrowFeeXlm: escrowFeeXlm ?? null,
       netSettledPhp: payment.netSettledPhp?.toFixed(2) ?? null,
       merchantName: payeeName(payment),
       stellarTxHash: payment.stellarTxHash,

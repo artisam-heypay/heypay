@@ -27,6 +27,7 @@ type PaymentDetail = {
     asset: string;
     amountAsset: string;
     networkFeeXlm: string;
+    escrowFeeXlm?: string | null;
     merchantName: string;
     stellarTxHash: string | null;
     stellarTxUrl: string | null;
@@ -160,6 +161,15 @@ export function TransactionDrawer({
                 value={`${data.payment.amountAsset} ${data.payment.asset}`}
               />
               <Row label="Network fee" value={`${data.payment.networkFeeXlm} XLM`} />
+              {data.payment.escrowFeeXlm && (
+                <Row
+                  // The network keeps it, whatever happens to the payment.
+                  label={
+                    data.payment.status === "REFUNDED" ? "Escrow fee (not refunded)" : "Escrow fee"
+                  }
+                  value={`${data.payment.escrowFeeXlm} XLM`}
+                />
+              )}
               {data.payment.stellarTxHash && data.payment.stellarTxUrl && (
                 <TxLinkRow
                   label={data.payment.escrowed ? "Escrow deposit on Stellar" : "Payment on Stellar"}

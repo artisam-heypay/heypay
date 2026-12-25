@@ -9,6 +9,7 @@ function mockPayment(
   status: string,
   stellarTxHash: string | null = null,
   payoutRef: string | null = null,
+  escrowFeeXlm: string | null = null,
 ) {
   vi.mocked(fetch).mockResolvedValue({
     ok: true,
@@ -21,6 +22,7 @@ function mockPayment(
         asset: "USDC",
         amountAsset: "1.5926103",
         networkFeeXlm: "0.0000100",
+        escrowFeeXlm,
         merchantName: "HeyPay Test Shop",
         stellarTxHash,
         stellarTxUrl: stellarTxHash ? `https://stellar.expert/tx/${stellarTxHash}` : null,
@@ -114,5 +116,23 @@ describe("TransactionDrawer", () => {
     expect(screen.getByText("USDC refunded")).toBeInTheDocument();
     expect(screen.queryByText("USDC debited")).not.toBeInTheDocument();
     expect(screen.getByText("1 USDC = ₱62.79")).toBeInTheDocument();
+  });
+
+  it("shows what the escrow deposit cost, once it is known", async () => {
+    mockPayment("STELLAR_SUBMITTED", STELLAR_TX);
+    await openDrawer();
+    expect(screen.queryByText(/Escrow fee/)).not.toBeInTheDocument();
+
+    mockPayment("SETTLED", STELLAR_TX, "tr_abc123", "0.0503879");
+    await nextPoll();
+    expect(screen.getByText("Escrow fee")).toBeInTheDocument();
+    expect(screen.getByText("0.0503879 XLM")).toBeInTheDocument();
+  });
+
+  it("says a refund does not bring the escrow fee back", async () => {
+    mockPayment("REFUNDED", STELLAR_TX, "tr_abc123", "0.0503879");
+    await openDrawer();
+
+    expect(screen.getByText("Escrow fee (not refunded)")).toBeInTheDocument();
   });
 });
