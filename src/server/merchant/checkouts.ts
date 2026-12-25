@@ -10,6 +10,7 @@ import QRCode from "qrcode";
 import { Prisma, type ApiMode, type Checkout, type PaymentStatus } from "@/generated/prisma/client";
 import { badRequest, conflict, notFound, serverError } from "@/lib/errors";
 import { dec, displayPhp, type Decimal } from "@/lib/money";
+import { shopPlace } from "@/lib/payee";
 import { NEVER_PAID } from "@/lib/payment-status";
 import { phpAmountSchema } from "@/lib/schemas/amount";
 import { db } from "@/server/db";
@@ -239,13 +240,16 @@ export function checkoutRefusal(checkout: {
 export async function checkoutForPayer(id: string) {
   const c = await db.checkout.findUnique({
     where: { id },
-    include: { ...ATTEMPTS, merchant: { select: { businessName: true, qrphMerchantCity: true } } },
+    include: {
+      ...ATTEMPTS,
+      merchant: { select: { businessName: true, location: true, qrphMerchantCity: true } },
+    },
   });
   if (!c) return null;
   return {
     id: c.id,
     merchantName: c.merchant.businessName,
-    merchantCity: c.merchant.qrphMerchantCity,
+    merchantCity: shopPlace(c.merchant),
     orderRef: c.orderRef,
     amountPhp: dec(c.amountPhp.toString()),
     refusal: checkoutRefusal(c),

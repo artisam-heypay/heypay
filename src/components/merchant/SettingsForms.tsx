@@ -50,11 +50,13 @@ export function SettingsForms({
 }) {
   const qrInputRef = useRef<HTMLInputElement>(null);
   const [businessName, setBusinessName] = useState(merchant.businessName);
+  const [location, setLocation] = useState(merchant.location ?? "");
   const [bankCode, setBankCode] = useState(merchant.settlementBankCode);
   const [accountName, setAccountName] = useState(merchant.accountName);
   const [accountNumber, setAccountNumber] = useState("");
   const [payoutEmail, setPayoutEmail] = useState(merchant.payoutEmail ?? "");
   const [qrName, setQrName] = useState(merchant.qrphMerchantName ?? "");
+  const [qrCity, setQrCity] = useState(merchant.qrphMerchantCity ?? "");
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [note, setNote] = useState<Record<string, { kind: "ok" | "err"; text: string } | null>>({});
 
@@ -74,7 +76,7 @@ export function SettingsForms({
   };
 
   const saveBusiness = guard("biz", async () => {
-    await call("/api/merchant/me", "PATCH", { businessName });
+    await call("/api/merchant/me", "PATCH", { businessName, location });
   });
   const onLogo = (f: File) =>
     guard("logo", async () => {
@@ -100,6 +102,7 @@ export function SettingsForms({
       }
       const data = await call("/api/merchant/qrph", "POST", { raw, imageKey });
       setQrName(data.merchant.qrphMerchantName ?? "");
+      setQrCity(data.merchant.qrphMerchantCity ?? "");
     });
     run().finally(() => {
       if (qrInputRef.current) qrInputRef.current.value = "";
@@ -115,6 +118,20 @@ export function SettingsForms({
           value={businessName}
           onChange={(e) => setBusinessName(e.target.value)}
         />
+        <div className="flex flex-col gap-stack-sm">
+          <FloatingInput
+            id="location"
+            label="Shop location"
+            value={location}
+            onChange={(e) => setLocation(e.target.value)}
+            maxLength={40}
+            aria-describedby="location-hint"
+          />
+          <p id="location-hint" className="text-body-sm text-on-surface-variant">
+            Customers see this under your shop&apos;s name.
+            {qrCity ? ` Leave it blank to show the place in your QR code: ${qrCity}.` : ""}
+          </p>
+        </div>
         <label className="flex min-h-11 cursor-pointer items-center gap-stack-md rounded-lg border border-outline-variant px-stack-md py-stack-sm text-body-md text-on-surface-variant">
           <span className="material-symbols-outlined text-primary">image</span>
           {merchant.logoKey ? "Replace logo" : "Upload logo"}

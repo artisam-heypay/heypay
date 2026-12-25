@@ -37,7 +37,9 @@ export default async function ConfirmPaymentPage({
 
   const payment = await db.payment.findUnique({
     where: { id: paymentId },
-    include: { merchant: { select: { businessName: true, qrphMerchantCity: true } } },
+    include: {
+      merchant: { select: { businessName: true, location: true, qrphMerchantCity: true } },
+    },
   });
   // A page has no API wrapper to turn an AppError into a status, so a thrown one
   // renders the 500 error page. Someone else's payment reads as missing too, so

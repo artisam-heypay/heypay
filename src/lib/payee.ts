@@ -12,9 +12,19 @@ export function payeeName(p: {
   return p.merchant?.businessName ?? p.payeeName ?? UNNAMED_PAYEE;
 }
 
+type ShopPlace = { location: string | null; qrphMerchantCity: string | null };
+
+/**
+ * Where a shop is: as its owner typed it, or as its QR Ph code says. A code has room
+ * for 15 characters and GCash stops at 14, so "Barangay San Isidro" is cut in there.
+ */
+export function shopPlace(m: ShopPlace): string | null {
+  return m.location ?? m.qrphMerchantCity;
+}
+
 export function payeeCity(p: {
-  merchant: { qrphMerchantCity: string | null } | null;
+  merchant: ShopPlace | null;
   payeeCity: string | null;
 }): string | null {
-  return p.merchant ? p.merchant.qrphMerchantCity : p.payeeCity;
+  return p.merchant ? shopPlace(p.merchant) : p.payeeCity;
 }

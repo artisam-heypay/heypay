@@ -222,6 +222,8 @@ model Merchant {
   user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   businessName      String
   logoKey           String?                        // S3 object key
+  // Where the shop is, as its owner typed it. Payers see qrphMerchantCity without it.
+  location          String?
   status            MerchantStatus @default(DRAFT)
 
   // QRPH

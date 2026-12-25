@@ -107,6 +107,7 @@ export function OnboardingWizard({
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
   const [businessName, setBusinessName] = useState(initial?.businessName ?? "");
+  const [location, setLocation] = useState(initial?.location ?? "");
   const [hasMerchant, setHasMerchant] = useState(Boolean(initial));
   const [bankCode, setBankCode] = useState(initial?.settlementBankCode ?? "");
   const [accountName, setAccountName] = useState(initial?.accountName ?? "");
@@ -138,10 +139,11 @@ export function OnboardingWizard({
 
   const submitStep1 = () =>
     run(async () => {
-      validate(createMerchantSchema, { businessName });
-      if (hasMerchant) await callApi("/api/merchant/me", "PATCH", { businessName });
+      const business = { businessName, location };
+      validate(createMerchantSchema, business);
+      if (hasMerchant) await callApi("/api/merchant/me", "PATCH", business);
       else {
-        await callApi("/api/merchant", "POST", { businessName });
+        await callApi("/api/merchant", "POST", business);
         setHasMerchant(true);
       }
       saved();
@@ -242,6 +244,20 @@ export function OnboardingWizard({
                 autoComplete="organization"
                 error={fieldErrors.businessName}
               />
+              <div className="flex flex-col gap-stack-sm">
+                <FloatingInput
+                  id="location"
+                  label="Shop location (optional)"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  maxLength={40}
+                  aria-describedby="location-hint"
+                />
+                <p id="location-hint" className="text-body-sm text-on-surface-variant">
+                  Customers see this under your shop&apos;s name. Leave it blank to show the place
+                  in your QR code.
+                </p>
+              </div>
             </>
           )}
 
@@ -447,7 +463,7 @@ export function OnboardingWizard({
       </div>
 
       <div className="hidden lg:block">
-        <PhonePreview businessName={businessName} city={qrCity} bankLast4={last4} />
+        <PhonePreview businessName={businessName} city={location || qrCity} bankLast4={last4} />
       </div>
     </div>
   );

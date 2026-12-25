@@ -49,7 +49,9 @@ export async function getRecentPayments(payerId: string, limit = 5): Promise<Rec
     where: { payerId, status: { notIn: NEVER_PAID } },
     orderBy: { createdAt: "desc" },
     take: limit,
-    include: { merchant: { select: { businessName: true, qrphMerchantCity: true } } },
+    include: {
+      merchant: { select: { businessName: true, location: true, qrphMerchantCity: true } },
+    },
   });
   return rows.map((p) => ({
     id: p.id,
@@ -85,7 +87,9 @@ export async function getPayerPayments(
     orderBy: { createdAt: "desc" },
     take: opts.limit + 1,
     ...(opts.cursor ? { cursor: { id: opts.cursor }, skip: 1 } : {}),
-    include: { merchant: { select: { businessName: true, qrphMerchantCity: true } } },
+    include: {
+      merchant: { select: { businessName: true, location: true, qrphMerchantCity: true } },
+    },
   });
   const hasMore = rows.length > opts.limit;
   const page = hasMore ? rows.slice(0, opts.limit) : rows;

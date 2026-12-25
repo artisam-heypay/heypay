@@ -50,3 +50,20 @@ it("GET /api/merchant/me returns merchant + setup; PATCH updates name", async ()
   const patched = await me.PATCH(req("PATCH", { businessName: "Bean Co" }), ctx);
   expect((await patched.json()).merchant.businessName).toBe("Bean Co");
 });
+
+it("keeps the shop location its owner typed, and none once it is cleared", async () => {
+  const { POST } = await import("@/app/api/merchant/route");
+  const me = await import("@/app/api/merchant/me/route");
+  const save = async (location: string) =>
+    (await (await me.PATCH(req("PATCH", { location }), ctx)).json()).merchant?.location;
+
+  const made = await POST(
+    req("POST", { businessName: "Coffee Co", location: " Barangay San Isidro " }),
+    ctx,
+  );
+  expect((await made.json()).merchant.location).toBe("Barangay San Isidro");
+  expect(await save("Quezon City")).toBe("Quezon City");
+  expect(await save("  ")).toBeNull();
+  expect((await me.PATCH(req("PATCH", { location: "x".repeat(41) }), ctx)).status).toBe(400);
+  expect((await me.PATCH(req("PATCH", {}), ctx)).status).toBe(400);
+});

@@ -22,16 +22,25 @@ const businessName = z
   .min(2, "Enter your business name (at least 2 characters)")
   .max(120, "Keep the business name under 120 characters");
 
+// Blank means none: payers then see the place in the shop's QR code.
+const location = z
+  .string()
+  .trim()
+  .max(40, "Keep the location to 40 characters")
+  .transform((v) => v || null);
+
 export const createMerchantSchema = z.object({
   businessName,
+  location: location.optional(),
 });
 
 export const patchMerchantSchema = z
   .object({
     businessName: businessName.optional(),
+    location: location.optional(),
     logoKey: z.string().trim().min(1).max(256).optional(),
   })
-  .refine((v) => v.businessName !== undefined || v.logoKey !== undefined, {
+  .refine((v) => Object.values(v).some((field) => field !== undefined), {
     message: "No fields to update",
   });
 

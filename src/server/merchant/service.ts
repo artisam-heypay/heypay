@@ -13,6 +13,7 @@ import { NEVER_PAID } from "@/lib/payment-status";
 export type MerchantDto = {
   id: string;
   businessName: string;
+  location: string | null;
   logoKey: string | null;
   status: MerchantStatus;
   qrphRaw: string;
@@ -86,6 +87,7 @@ export function serializeMerchant(m: Merchant): MerchantDto {
   return {
     id: m.id,
     businessName: m.businessName,
+    location: m.location,
     logoKey: m.logoKey,
     status: m.status,
     qrphRaw: m.qrphRaw,

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { route } from "@/lib/http";
 import { badRequest } from "@/lib/errors";
+import { shopPlace } from "@/lib/payee";
 import { requireRole } from "@/server/auth/sessions";
 import { getMerchantForUser } from "@/server/merchant/service";
 import { qrFileName, qrPng, qrStandeePdf } from "@/server/merchant/qr-print";
@@ -22,7 +23,7 @@ export const GET = route(async (req) => {
       : qrStandeePdf({
           raw: merchant.qrphRaw,
           businessName: merchant.businessName,
-          city: merchant.qrphMerchantCity,
+          city: shopPlace(merchant),
         });
   captureUserEvent("merchant_qr_downloaded", user, { merchant_id: merchant.id, format });
   return new NextResponse(new Uint8Array(file), {

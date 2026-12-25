@@ -12,6 +12,7 @@ vi.mock("@/lib/client/upload", () => ({ presignAndUpload: async () => "qrph/key.
 const initial = {
   id: "m1",
   businessName: "Bean Co",
+  location: null,
   logoKey: null,
   status: "DRAFT",
   qrphRaw: "OLD-QRPH-RAW-PAYLOAD-1234567890",
@@ -118,4 +119,28 @@ describe("OnboardingWizard, linking a QRPH", () => {
     await screen.findByText(/Detected: NEW SHOP/);
     expect(screen.getByLabelText(/Or paste raw QRPH text/i)).toHaveValue("");
   });
+});
+
+it("saves the shop location with the name, and previews it as customers see it", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(JSON.stringify({ merchant: { id: "m1" } }), { status: 200 })),
+  );
+  render(<OnboardingWizard initial={initial} testMode />);
+  expect(screen.getByText("MANILA, PH")).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText(/Shop location/i), {
+    target: { value: "Barangay San Isidro" },
+  });
+  expect(screen.getByText("Barangay San Isidro, PH")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
+  await screen.findByRole("heading", { name: "Settlement account" });
+
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/merchant/me",
+    expect.objectContaining({
+      method: "PATCH",
+      body: JSON.stringify({ businessName: "Bean Co", location: "Barangay San Isidro" }),
+    }),
+  );
 });
