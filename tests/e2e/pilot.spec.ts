@@ -27,15 +27,23 @@ function payerWithEmail(email: string) {
 test.describe("the invite-only pilot", () => {
   test.use({ baseURL: `http://localhost:${PILOT_PORT}` });
 
-  test("turns an uninvited person away at sign-up", async ({ page }) => {
+  test("turns an uninvited person away at sign-up, with the role they picked still picked", async ({
+    page,
+  }) => {
     await page.goto("/signup");
-    await page.getByText("Payer", { exact: true }).click();
+    const merchant = page.getByRole("radio", { name: /^Merchant/ });
+    await expect(merchant).not.toBeChecked();
+    await expect(page.getByRole("radio", { name: /^Payer/ })).not.toBeChecked();
+    await expect(page.getByLabel("Email")).toHaveCount(0);
+
+    await page.getByText("Merchant", { exact: true }).click();
     await page.getByLabel("Email").fill("stranger@e2e.test");
     await page.getByLabel("Username").fill("stranger");
     await page.getByLabel(/^Password/).fill("Sup3r-Secret-Pw!");
     await page.getByRole("button", { name: /create account|sign up|continue/i }).click();
     await expect(page.getByText(NOT_INVITED)).toBeVisible();
     await expect(page).toHaveURL(/\/signup$/);
+    await expect(merchant).toBeChecked();
   });
 
   test("turns an uninvited account away at sign-in", async ({ page }) => {

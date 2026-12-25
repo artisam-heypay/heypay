@@ -1,7 +1,7 @@
 // src/app/api/wallet/transactions/route.ts
 import { z } from "zod";
 import { route, json, parseQuery } from "@/lib/http";
-import { requireUser } from "@/server/auth/sessions";
+import { requireRole } from "@/server/auth/sessions";
 import { db } from "@/server/db";
 import { notFound } from "@/lib/errors";
 
@@ -11,7 +11,7 @@ const querySchema = z.object({
 });
 
 export const GET = route(async (req) => {
-  const user = await requireUser();
+  const user = await requireRole("PAYER");
   const wallet = await db.custodialWallet.findUnique({ where: { userId: user.id } });
   if (!wallet) throw notFound("wallet not found");
   const { cursor, limit } = parseQuery(req, querySchema);

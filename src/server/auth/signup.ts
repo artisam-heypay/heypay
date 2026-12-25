@@ -117,9 +117,10 @@ async function currentPending() {
   return db.pendingSignup.findUnique({ where: { tokenHash: sha256(token) } });
 }
 
-/** The address this browser's sign-up is waiting on, for the "enter your code" page. */
-export async function pendingSignupEmail(): Promise<string | null> {
-  return (await currentPending())?.email ?? null;
+/** What this browser's sign-up is waiting to make, for the "enter your code" page. */
+export async function pendingSignup(): Promise<{ email: string; role: SignupRole } | null> {
+  const pending = await currentPending();
+  return pending && { email: pending.email, role: pending.role as SignupRole };
 }
 
 /**

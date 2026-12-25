@@ -2,7 +2,7 @@
 import QRCode from "qrcode";
 import { z } from "zod";
 import { route, json, parseQuery } from "@/lib/http";
-import { requireUser } from "@/server/auth/sessions";
+import { requireRole } from "@/server/auth/sessions";
 import { db } from "@/server/db";
 import { assertAssetEnabled, isIssuedAsset } from "@/lib/assets";
 import { assetIssuer } from "@/server/stellar/assets";
@@ -13,7 +13,7 @@ import { captureUserEvent } from "@/server/observability/analytics";
 const querySchema = z.object({ asset: z.enum(["XLM", "USDC", "USDT"]).default("XLM") });
 
 export const GET = route(async (req) => {
-  const user = await requireUser();
+  const user = await requireRole("PAYER");
   const { asset } = parseQuery(req, querySchema);
   assertAssetEnabled(asset);
 

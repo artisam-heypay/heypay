@@ -309,4 +309,45 @@ describe("Google sign-in", () => {
       expect(res.headers.get("location")).toBe("/payer/dashboard");
     });
   });
+
+  describe("signing up again as the other kind", () => {
+    /** Comes back from Google having picked this role on the sign-up page, or none at sign-in. */
+    async function comeBackAs(role: "PAYER" | "MERCHANT" | null) {
+      cookieJar.clear();
+      startedFlow(role);
+      googleAnswers();
+      return (await callback()).headers.get("location");
+    }
+
+    it.each([
+      ["PAYER", "MERCHANT", "google_is_payer", "/payer/dashboard"],
+      ["MERCHANT", "PAYER", "google_is_merchant", "/merchant/dashboard"],
+    ] as const)(
+      "leaves a %s as it is when %s is picked, and says so",
+      async (is, picked, error, home) => {
+        await comeBackAs(is);
+        const before = await db.user.findMany({ include: { wallet: true } });
+        expect(await comeBackAs(picked)).toBe(`/signup?error=${error}`);
+        expect(cookieJar.get(SESSION_COOKIE)).toBeUndefined();
+        expect(await db.user.findMany({ include: { wallet: true } })).toEqual(before);
+
+        expect(await comeBackAs(null)).toBe(home);
+        expect(await comeBackAs(is)).toBe(home);
+      },
+    );
+
+    it("treats an account that signed up by email the same", async () => {
+      await comeBackAs("PAYER");
+      await db.user.updateMany({ data: { googleSub: null, passwordHash: "x" } });
+      expect(await comeBackAs("MERCHANT")).toBe("/signup?error=google_is_payer");
+      expect(await db.user.findMany()).toMatchObject([{ role: "PAYER", googleSub: null }]);
+    });
+
+    it("tells someone off the invite list only that", async () => {
+      await comeBackAs("PAYER");
+      vi.stubEnv("PILOT_INVITE_ONLY", "true");
+      vi.stubEnv("PILOT_ALLOWED_EMAILS", "ben@example.com");
+      expect(await comeBackAs("MERCHANT")).toBe("/signup?error=not_invited");
+    });
+  });
 });

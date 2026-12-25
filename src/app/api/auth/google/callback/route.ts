@@ -98,6 +98,10 @@ async function finish(
   if (result.kind === "no_account") return seeOther("/signup?error=google_no_account");
   if (result.kind === "inactive") return seeOther("/login?error=account_inactive");
   if (result.kind === "not_invited") return seeOther(flowErrorPath(flow, "not_invited"));
+  if (result.kind === "other_role") {
+    const error = result.role === "PAYER" ? "google_is_payer" : "google_is_merchant";
+    return seeOther(flowErrorPath(flow, error));
+  }
 
   const { user, created } = result;
   await createSession(user.id, { ip, userAgent: req.headers.get("user-agent") ?? undefined });

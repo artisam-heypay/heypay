@@ -2,6 +2,7 @@ import Link from "next/link";
 import { listUsers } from "@/server/admin/users";
 import { StatBadge } from "@/components/admin/StatBadge";
 import { UserActiveToggle } from "@/components/admin/UserActiveToggle";
+import { UserRoleControl } from "@/components/admin/UserRoleControl";
 
 export const dynamic = "force-dynamic";
 
@@ -65,7 +66,12 @@ export default async function AdminUsersPage({
                   {u.createdAt.toISOString().slice(0, 10)}
                 </td>
                 <td className="px-stack-md py-3">
-                  <UserActiveToggle id={u.id} isActive={u.isActive} username={u.username} />
+                  <div className="flex flex-wrap items-center gap-stack-sm">
+                    <UserActiveToggle id={u.id} isActive={u.isActive} username={u.username} />
+                    {u.canChangeRole && u.role !== "ADMIN" ? (
+                      <UserRoleControl id={u.id} role={u.role} username={u.username} />
+                    ) : null}
+                  </div>
                 </td>
               </tr>
             ))}

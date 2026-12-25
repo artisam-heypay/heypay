@@ -3,7 +3,7 @@ import { useActionState } from "react";
 import { resendSignupCodeAction, verifySignupAction, type AuthState } from "@/app/(auth)/actions";
 import { FloatingInput } from "@/components/auth/FloatingInput";
 
-export function VerifyCodeForm({ email }: { email: string }) {
+export function VerifyCodeForm({ email, role }: { email: string; role: "PAYER" | "MERCHANT" }) {
   const [state, verifyAction, verifying] = useActionState<AuthState, FormData>(
     verifySignupAction,
     {},
@@ -17,7 +17,8 @@ export function VerifyCodeForm({ email }: { email: string }) {
       <h1 className="text-headline-lg font-display text-primary">Check your email</h1>
       <p className="text-body-md text-on-surface">
         We sent a 6-digit code to <strong className="break-all">{email}</strong>. Enter it to finish
-        creating your account. The code works for 10 minutes.
+        creating your <strong>{role === "PAYER" ? "Payer" : "Merchant"}</strong> account. The code
+        works for 10 minutes.
       </p>
       <form action={verifyAction} className="flex flex-col gap-gutter">
         <FloatingInput
@@ -63,7 +64,7 @@ export function VerifyCodeForm({ email }: { email: string }) {
         ) : null}
       </form>
       <a href="/signup" className="text-center text-body-sm text-primary">
-        Use a different email
+        Change my details
       </a>
     </main>
   );

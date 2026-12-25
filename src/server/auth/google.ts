@@ -177,6 +177,8 @@ export type GoogleSignIn =
   | { kind: "signed_in"; user: User; created: boolean }
   /** No HeyPay account yet and no role to create one with: send them to sign-up. */
   | { kind: "no_account" }
+  /** Signing up as a payer with a merchant's account, or the other way round. */
+  | { kind: "other_role"; role: SignupRole }
   | { kind: "inactive" }
   /** The mainnet pilot does not have this person on its list. */
   | { kind: "not_invited" };
@@ -190,23 +192,23 @@ export async function resolveGoogleAccount(
   profile: GoogleProfile,
   role: SignupRole | null,
 ): Promise<GoogleSignIn> {
-  const linked = await db.user.findUnique({ where: { googleSub: profile.sub } });
-  if (linked) {
-    if (!(await pilotLetsIn(linked))) return { kind: "not_invited" };
-    return linked.isActive
-      ? { kind: "signed_in", user: linked, created: false }
-      : { kind: "inactive" };
-  }
-
-  const byEmail = await db.user.findUnique({ where: { email: profile.email } });
-  if (byEmail) {
-    if (!(await pilotLetsIn(byEmail))) return { kind: "not_invited" };
-    if (!byEmail.isActive) return { kind: "inactive" };
+  const known =
+    (await db.user.findUnique({ where: { googleSub: profile.sub } })) ??
+    (await db.user.findUnique({ where: { email: profile.email } }));
+  if (known) {
+    if (!(await pilotLetsIn(known))) return { kind: "not_invited" };
+    if (!known.isActive) return { kind: "inactive" };
+    // Said out loud, or they would land in the wrong half of the app without
+    // knowing why. Signing up never changes an account that exists.
+    if (role && known.role !== "ADMIN" && known.role !== role) {
+      return { kind: "other_role", role: known.role };
+    }
+    if (known.googleSub === profile.sub) return { kind: "signed_in", user: known, created: false };
     // Same person on both sides: HeyPay confirmed this address with a code
     // before the account existed, and Google vouches for it now. From here on
     // the account opens with its password or with Google.
     const user = await db.user.update({
-      where: { id: byEmail.id },
+      where: { id: known.id },
       data: { googleSub: profile.sub },
     });
     return { kind: "signed_in", user, created: false };
