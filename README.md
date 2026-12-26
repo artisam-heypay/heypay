@@ -83,7 +83,7 @@ Everything below is implemented and running:
 **Testing & deployment**
 
 - 94 unit/integration/component test files (Vitest + Testing Library) plus a 4-spec Playwright e2e suite (`tests/e2e/{payer-happy-path,merchant-go-live,merchant-qr,admin-retry-refund}.spec.ts`) covering signup → prefund → scan → pay → settle, merchant onboarding → go-live, the business QR page, and admin retry/refund — all wired into `.github/workflows/ci.yml`.
-- Railway deployment config: `railway.json` (Dockerfile builder, `pnpm prisma migrate deploy && pnpm prisma db seed` as the `preDeployCommand`, separate `web`/`worker` service definitions with healthchecks) and a 3-stage `Dockerfile` supporting both `pnpm start` and `pnpm worker:start` from one image.
+- Railway deployment config: `railway.json` (Dockerfile builder, `pnpm prisma migrate deploy && pnpm invites:copy && pnpm prisma db seed` as the `preDeployCommand`, separate `web`/`worker` service definitions with healthchecks) and a 3-stage `Dockerfile` supporting both `pnpm start` and `pnpm worker:start` from one image.
 
 Where it runs:
 
@@ -385,7 +385,7 @@ HeyPay touches Stellar through custodial wallets, the payer's own Freighter wall
 **CI / Deployment**
 
 - GitHub Actions (`.github/workflows/ci.yml`): install → Prisma generate/migrate → typecheck → lint → format check → `pnpm audit --prod` → unit/integration tests (Vitest) → build → Playwright install + e2e → report upload.
-- Railway (`railway.json` + `Dockerfile`): Dockerfile-based build, `pnpm prisma migrate deploy && pnpm prisma db seed` as the pre-deploy command, separate `web` (`pnpm start`, `/api/health` healthcheck) and `worker` (`pnpm worker:start`, always-restart) services from one image.
+- Railway (`railway.json` + `Dockerfile`): Dockerfile-based build, `pnpm prisma migrate deploy && pnpm invites:copy && pnpm prisma db seed` as the pre-deploy command, separate `web` (`pnpm start`, `/api/health` healthcheck) and `worker` (`pnpm worker:start`, always-restart) services from one image.
 
 ## How to Run Locally
 

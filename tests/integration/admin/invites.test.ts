@@ -10,6 +10,12 @@ import type { InviteItem } from "@/server/admin/invites";
 import { deleteInvite, inviteEmails, removeInvite } from "@/server/admin/invites";
 import { db } from "@/server/db";
 
+const { captureUserEvent } = vi.hoisted(() => ({ captureUserEvent: vi.fn() }));
+vi.mock("@/server/observability/analytics", async (original) => ({
+  ...(await original<typeof import("@/server/observability/analytics")>()),
+  captureUserEvent,
+}));
+
 const ENDED = new Date(Date.now() - 1000);
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -79,7 +85,8 @@ describe("inviting people", () => {
   it("renews an invite that ended, and one that was removed, on the same row", async () => {
     const admin = await asAdmin();
     const ended = await invite("ana@example.com", { expiresAt: ENDED });
-    const removed = await invite("ben@example.com", { removedAt: ENDED });
+    const removed = await invite("ben@example.com");
+    await remove(removed.id);
     await account("ben@example.com");
     await db.pilotInvite.updateMany({ data: { note: "Week 1 tester" } });
     expect((await list()).map((i) => i.status).sort()).toEqual(["EXPIRED", "REMOVED"]);
@@ -146,6 +153,7 @@ describe("removing someone", () => {
 describe("deleting an invite", () => {
   it("erases one that ended unused, and leaves its address nowhere", async () => {
     const admin = await asAdmin();
+    captureUserEvent.mockClear();
     await add({ emails: ["ana@example.com"] });
     const { id } = await db.pilotInvite.findFirstOrThrow();
     await db.pilotInvite.updateMany({ data: { expiresAt: ENDED } });
@@ -156,7 +164,10 @@ describe("deleting an invite", () => {
       actorId: admin.id,
       target: id,
     });
-    expect(JSON.stringify(await db.auditLog.findMany())).not.toContain("ana");
+    // Not in the audit log, and not in PostHog, which hears of both changes.
+    expect(captureUserEvent).toHaveBeenCalledTimes(2);
+    const kept = [await db.auditLog.findMany(), captureUserEvent.mock.calls];
+    expect(JSON.stringify(kept)).not.toContain("ana");
   });
 
   it.each([
@@ -206,6 +217,14 @@ describe("who may do this", () => {
     await nothingChanged();
   });
 
+  it("no admin who has yet to change the password they were given", async () => {
+    await asAdmin();
+    vi.stubEnv("NODE_ENV", "production");
+    expect(await all()).toEqual([403, 403, 403]);
+    vi.unstubAllEnvs();
+    await nothingChanged();
+  });
+
   it("no admin who signed in more than 10 minutes ago, though they can read the list", async () => {
     await asAdmin();
     await signedInMinutesAgo(11);
@@ -231,8 +250,9 @@ describe("a change that cannot be recorded", () => {
     const failures = await Promise.allSettled([
       inviteEmails({ emails: ["ben@example.com", "cara@example.com"], ...by }),
       removeInvite({ id: waiting.id, ...by }),
+      deleteInvite({ id: ended.id, ...by }),
     ]);
-    expect(failures.map((f) => f.status)).toEqual(["rejected", "rejected"]);
+    expect(failures.map((f) => f.status)).toEqual(["rejected", "rejected", "rejected"]);
     expect(await db.pilotInvite.findMany({ orderBy: { email: "asc" } })).toEqual([waiting, ended]);
     // Nor by the server log, which also goes to PostHog.
     expect((await add({ emails: ["dan@example.com"], note: "\u0000" })).status).toBe(500);

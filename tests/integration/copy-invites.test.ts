@@ -1,7 +1,7 @@
 // Runs the deploy step itself (prisma/copy-invites.ts), as railway.json does.
 import { execFile } from "node:child_process";
 import { beforeEach, describe, expect, it } from "vitest";
-import { resetDb } from "../helpers/db";
+import { invite, resetDb } from "../helpers/db";
 import { db } from "@/server/db";
 
 function deploy(list: string, env: Record<string, string> = {}) {
@@ -59,6 +59,28 @@ describe("moving the invite list to the database", () => {
     expect((await deploy("")).code).toBe(0);
     expect((await deploy("ana@example.com")).code).toBe(0);
     expect(await listed()).toEqual(["ana@example.com"]);
+  });
+
+  it("leaves a list that an admin has already begun as it is", async () => {
+    await invite("cara@example.com");
+    expect((await deploy("ana@example.com")).code).toBe(0);
+    expect(await listed()).toEqual(["cara@example.com"]);
+  });
+
+  it("prints no address, not even one the database says when it refuses the copy", async () => {
+    await db.$executeRaw`CREATE FUNCTION refuse_copy() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'refused %', (SELECT email FROM "PilotInvite" LIMIT 1); END $$`;
+    try {
+      await db.$executeRaw`CREATE TRIGGER refuse_copy BEFORE INSERT ON "AuditLog"
+        FOR EACH ROW EXECUTE FUNCTION refuse_copy()`;
+      const { code, output } = await deploy("ana@example.com");
+      expect(code).toBe(1);
+      expect(output).toContain("failed");
+      expect(output).not.toContain("ana@");
+      expect(await listed()).toEqual([]);
+    } finally {
+      await db.$executeRaw`DROP FUNCTION refuse_copy() CASCADE`;
+    }
   });
 
   it("stops the deploy when the database cannot be reached, without printing an address", async () => {

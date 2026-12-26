@@ -13,9 +13,16 @@
  * goes too, with its step in railway.json.
  */
 import "dotenv/config";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "@/generated/prisma/client";
 import { inviteExpiry } from "@/lib/invites";
 import { readEmails } from "@/lib/schemas/email";
-import { db } from "@/server/db";
+
+// Not the app's client, which logs what the database says: that can hold an address.
+const db = new PrismaClient({
+  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+  log: [],
+});
 
 const COPIED = "admin.invite.copy";
 
@@ -51,7 +58,7 @@ copyInvites((process.env.PILOT_ALLOWED_EMAILS ?? "").trim().replace(/^["']+|["']
     if (!ok) process.exitCode = 1;
   })
   .catch((err: { name?: string; code?: string }) => {
-    // Its name only: what a database says about a row can hold the address.
+    // Its name only: its message is what the database said.
     console.error("[invites] failed, nothing was copied:", err.name, err.code ?? "");
     process.exitCode = 1;
   })
