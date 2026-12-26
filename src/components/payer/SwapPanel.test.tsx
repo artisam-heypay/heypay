@@ -7,6 +7,7 @@ const refresh = vi.fn();
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 
 const BALANCES = { XLM: "100.0000000", USDC: "2.0000000" };
+const RATES = { XLM: "12.50000000", USDC: "58.00000000" };
 const TX_URL = "https://stellar.expert/explorer/testnet/tx/abc123";
 
 const ok = (body: unknown) => ({ ok: true, json: async () => body }) as Response;
@@ -20,17 +21,17 @@ afterEach(() => {
 
 describe("SwapPanel", () => {
   it("asks the payer to turn on USDC before showing the form", () => {
-    render(<SwapPanel balances={BALANCES} usdcOn={false} />);
+    render(<SwapPanel balances={BALANCES} rates={RATES} usdcOn={false} />);
     expect(screen.getByRole("button", { name: /Turn on USDC/ })).toBeInTheDocument();
     expect(screen.queryByLabelText(/Amount in/)).not.toBeInTheDocument();
   });
 
   it("says on Testnet that the prices are not market prices, and nowhere else", () => {
-    const { unmount } = render(<SwapPanel balances={BALANCES} usdcOn testnet />);
+    const { unmount } = render(<SwapPanel balances={BALANCES} rates={RATES} usdcOn testnet />);
     expect(screen.getByText(/Testnet prices do not reflect market prices/)).toBeInTheDocument();
     unmount();
 
-    render(<SwapPanel balances={BALANCES} usdcOn />);
+    render(<SwapPanel balances={BALANCES} rates={RATES} usdcOn />);
     expect(
       screen.queryByText(/Testnet prices do not reflect market prices/),
     ).not.toBeInTheDocument();
@@ -63,7 +64,7 @@ describe("SwapPanel", () => {
       });
     });
 
-    render(<SwapPanel balances={BALANCES} usdcOn />);
+    render(<SwapPanel balances={BALANCES} rates={RATES} usdcOn />);
     const swap = screen.getByRole("button", { name: "Swap to USDC" });
     expect(swap).toBeDisabled();
 
@@ -92,7 +93,7 @@ describe("SwapPanel", () => {
         minReceived: "6.9056371",
       }),
     );
-    render(<SwapPanel balances={BALANCES} usdcOn />);
+    render(<SwapPanel balances={BALANCES} rates={RATES} usdcOn />);
     await userEvent.click(screen.getByRole("radio", { name: /USDC/ }));
     await userEvent.type(screen.getByLabelText("Amount in USDC"), "1");
 
@@ -102,11 +103,90 @@ describe("SwapPanel", () => {
     expect(screen.getByRole("button", { name: "Swap to XLM" })).toBeEnabled();
   });
 
+  it("shows what the balances and the quote are worth in pesos, at the quote's own prices", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      ok({
+        from: "XLM",
+        to: "USDC",
+        mode: "strict_send",
+        php: null,
+        amount: "10.0000000",
+        estimated: "2.1000000",
+        minReceived: "2.0790000",
+        rates: { XLM: "13.00000000", USDC: "60.00000000" },
+      }),
+    );
+    render(<SwapPanel balances={BALANCES} rates={RATES} usdcOn />);
+    expect(screen.getByRole("radio", { name: /100.0000000 XLM/ })).toHaveTextContent("≈ ₱1,250.00");
+    expect(screen.getByRole("radio", { name: /2.0000000 USDC/ })).toHaveTextContent("≈ ₱116.00");
+
+    await userEvent.type(screen.getByLabelText("Amount in XLM"), "10");
+    const row = async (label: string) => (await screen.findByText(label)).parentElement;
+    expect(await row("You pay")).toHaveTextContent("10.0000000 XLM≈ ₱130.00");
+    expect(await row("You get about")).toHaveTextContent("2.1000000 USDC≈ ₱126.00");
+    expect(await row("You get at least")).toHaveTextContent("2.0790000 USDC≈ ₱124.74");
+  });
+
+  it("takes the amount in pesos and swaps the coins they are worth, never that many coins", async () => {
+    const asked: string[] = [];
+    const sent: unknown[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      if (String(url).startsWith("/api/wallet/swap/quote")) {
+        asked.push(String(url));
+        return ok({
+          from: "XLM",
+          to: "USDC",
+          mode: "strict_send",
+          php: "100",
+          amount: "8.0000000",
+          estimated: "1.7000000",
+          minReceived: "1.6830000",
+          rates: RATES,
+        });
+      }
+      sent.push(JSON.parse(String(init?.body)));
+      return refusedWith("The price changed. Check the new amount and swap again.");
+    });
+
+    render(<SwapPanel balances={BALANCES} rates={RATES} usdcOn />);
+    await userEvent.click(screen.getByRole("radio", { name: "PHP" }));
+    await userEvent.type(screen.getByLabelText("Amount in PHP"), "100");
+
+    const pays = (await screen.findByText("You pay")).parentElement;
+    expect(pays).toHaveTextContent("8.0000000 XLM≈ ₱100.00");
+    expect(asked.at(-1)).toBe("/api/wallet/swap/quote?from=XLM&php=100");
+    await userEvent.click(screen.getByRole("button", { name: "Swap to USDC" }));
+    await screen.findByRole("alert");
+    expect(sent).toEqual([{ from: "XLM", amount: "8.0000000", minReceived: "1.6830000" }]);
+  });
+
+  it("starts the number again when what it counts changes", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(refusedWith("No price."));
+    render(<SwapPanel balances={BALANCES} rates={RATES} usdcOn />);
+    await userEvent.type(screen.getByLabelText("Amount in XLM"), "5");
+    await userEvent.click(screen.getByRole("radio", { name: "PHP" }));
+    expect(screen.getByLabelText("Amount in PHP")).toHaveValue("");
+
+    // Pesos stay pesos when only the coin changes.
+    await userEvent.type(screen.getByLabelText("Amount in PHP"), "50");
+    await userEvent.click(screen.getByRole("radio", { name: /2.0000000 USDC/ }));
+    expect(screen.getByLabelText("Amount in PHP")).toHaveValue("50");
+    await userEvent.click(screen.getByRole("radio", { name: "USDC" }));
+    expect(screen.getByLabelText("Amount in USDC")).toHaveValue("");
+  });
+
+  it("offers no pesos while there is no peso price", () => {
+    render(<SwapPanel balances={BALANCES} rates={{ XLM: null, USDC: null }} usdcOn />);
+    expect(screen.getByLabelText("Amount in XLM")).toBeInTheDocument();
+    expect(screen.queryByRole("radio", { name: "PHP" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/₱/)).not.toBeInTheDocument();
+  });
+
   it("shows why there is no price and keeps the button off", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       refusedWith("There are no offers to swap this amount right now. Try a smaller amount."),
     );
-    render(<SwapPanel balances={BALANCES} usdcOn />);
+    render(<SwapPanel balances={BALANCES} rates={RATES} usdcOn />);
     await userEvent.type(screen.getByLabelText("Amount in XLM"), "999999");
     expect(await screen.findByText(/There are no offers to swap this amount/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Swap to USDC" })).toBeDisabled();
@@ -125,7 +205,7 @@ describe("SwapPanel", () => {
           })
         : refusedWith("The price changed. Check the new amount and swap again."),
     );
-    render(<SwapPanel balances={BALANCES} usdcOn />);
+    render(<SwapPanel balances={BALANCES} rates={RATES} usdcOn />);
     await userEvent.type(screen.getByLabelText("Amount in XLM"), "10");
     await screen.findByText("9.3514012 USDC");
     await userEvent.click(screen.getByRole("button", { name: "Swap to USDC" }));

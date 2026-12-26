@@ -18,10 +18,12 @@ import { Decimal, dec, displayAsset } from "@/lib/money";
 import { isAssetEnabled, type PaymentAsset } from "@/lib/assets";
 import { AppError, badRequest, conflict, notFound } from "@/lib/errors";
 import { stellarTxUrl } from "@/lib/stellar-explorer";
+import type { SwapAsset, SwapRates } from "@/lib/swap";
 import { audit } from "@/server/auth/audit";
 import { db } from "@/server/db";
 import { captureException } from "@/server/observability/error-tracking";
 import { STELLAR_BASE_FEE_XLM } from "@/server/payments/quote";
+import { getAssetRate } from "@/server/payments/rate";
 import type { TxClient } from "@/server/payments/state-machine";
 import { isAssetConfigured } from "@/server/stellar/assets";
 import { findConversionRoute, findStrictSendPaths } from "@/server/stellar/paths";
@@ -40,8 +42,7 @@ import {
   reserveAsset,
 } from "@/server/wallet/balances";
 
-export const SWAP_ASSETS = ["XLM", "USDC"] as const;
-export type SwapAsset = (typeof SWAP_ASSETS)[number];
+export const SWAP_ASSETS = ["XLM", "USDC"] as const satisfies readonly SwapAsset[];
 export type SwapMode = SwapLeg["mode"];
 
 /** How far the price may move against the payer between the quote and the swap. */
@@ -115,6 +116,19 @@ function refused(reason: SwapRefusal, message: string, details: object = {}): Ap
 
 function assertAvailable(): void {
   if (!swapsAvailable()) throw badRequest("Swaps are not available right now.");
+}
+
+/** What one of each coin is worth in pesos, as the dashboard shows it. */
+export async function swapRates(): Promise<SwapRates> {
+  const [xlm, usdc] = await Promise.all([getAssetRate("XLM"), getAssetRate("USDC")]);
+  return { XLM: xlm?.toFixed(8) ?? null, USDC: usdc?.toFixed(8) ?? null };
+}
+
+/** The coins `php` pesos are worth, rounded down so a swap never takes more than was typed. */
+export function phpToSwapAmount(php: Decimal, from: SwapAsset, rates: SwapRates): Decimal {
+  const rate = rates[from];
+  if (!rate) throw conflict(`There is no peso price for ${from} right now. Type it in ${from}.`);
+  return php.div(rate).toDecimalPlaces(7, Decimal.ROUND_DOWN);
 }
 
 const NO_ROUTE = "There are no offers to swap this amount right now. Try a smaller amount.";

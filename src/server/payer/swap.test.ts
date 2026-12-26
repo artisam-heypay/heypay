@@ -39,6 +39,7 @@ import {
   executeSwap,
   getPayerSwaps,
   getRecentSwaps,
+  phpToSwapAmount,
   quoteSwap,
   resolveUnconfirmedSwaps,
 } from "./swap";
@@ -125,6 +126,21 @@ describe("quoteSwap", () => {
   it("is not available while USDC is not an enabled asset", async () => {
     process.env.PAYMENT_ASSETS = "XLM";
     expect((await refusal(quoteSwap("XLM", dec("10")))).status).toBe(400);
+  });
+});
+
+describe("phpToSwapAmount", () => {
+  const rates = { XLM: "12.34567800", USDC: null };
+
+  it("gives the coins the pesos are worth, never more than were typed", () => {
+    const xlm = phpToSwapAmount(dec("100"), "XLM", rates);
+    // 100 / 12.345678 = 8.10000066...
+    expect(xlm.toFixed(7)).toBe("8.1000006");
+    expect(xlm.times(rates.XLM).lessThanOrEqualTo(100)).toBe(true);
+  });
+
+  it("refuses pesos for a coin that has no peso price", () => {
+    expect(() => phpToSwapAmount(dec("100"), "USDC", rates)).toThrow(/no peso price for USDC/);
   });
 });
 

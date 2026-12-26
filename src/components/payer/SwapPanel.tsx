@@ -1,12 +1,22 @@
 "use client";
 import { useEffect, useState } from "react";
+import { clsx } from "clsx";
 import { useRouter } from "next/navigation";
 import { Button, Card, FloatingInput, Icon } from "@/components/ui";
-import { swapAmountSchema, type SwapQuoteResponse, type SwapResponse } from "@/lib/swap";
+import { dec, displayPhp } from "@/lib/money";
+import {
+  swapAmountSchema,
+  swapPhpSchema,
+  type SwapAsset,
+  type SwapQuoteResponse,
+  type SwapRates,
+  type SwapResponse,
+} from "@/lib/swap";
 import { AssetPicker } from "./AssetPicker";
 import { TurnOnAsset } from "./TurnOnAsset";
 
-type SwapAsset = "XLM" | "USDC";
+/** What the payer types the amount in: the coin, or the pesos it is worth. */
+type Unit = "coin" | "php";
 type ApiError = { error?: { message?: string; details?: { reason?: string } } };
 
 /** How long to wait after the last keystroke before asking for a quote. */
@@ -23,12 +33,14 @@ const other = (asset: SwapAsset): SwapAsset => (asset === "XLM" ? "USDC" : "XLM"
  */
 export function SwapPanel({
   balances,
+  rates,
   usdcOn,
   trustlineTxUrl = null,
   testnet = false,
 }: {
   /** What the wallet can spend of each asset, 7dp strings. */
   balances: Record<SwapAsset, string>;
+  rates: SwapRates;
   usdcOn: boolean;
   trustlineTxUrl?: string | null;
   /** On Testnet the DEX is not a market, and the payer is told so. */
@@ -53,19 +65,29 @@ export function SwapPanel({
       </Card>
     );
   }
-  return <SwapForm balances={balances} testnet={testnet} onSwapped={() => router.refresh()} />;
+  return (
+    <SwapForm
+      balances={balances}
+      rates={rates}
+      testnet={testnet}
+      onSwapped={() => router.refresh()}
+    />
+  );
 }
 
 function SwapForm({
   balances,
+  rates,
   testnet,
   onSwapped,
 }: {
   balances: Record<SwapAsset, string>;
+  rates: SwapRates;
   testnet: boolean;
   onSwapped: () => void;
 }) {
   const [from, setFrom] = useState<SwapAsset>("XLM");
+  const [unit, setUnit] = useState<Unit>("coin");
   const [amount, setAmount] = useState("");
   const [quote, setQuote] = useState<SwapQuoteResponse | null>(null);
   const [quoteError, setQuoteError] = useState<string | null>(null);
@@ -77,7 +99,8 @@ function SwapForm({
   const [done, setDone] = useState<SwapResponse | null>(null);
 
   const to = other(from);
-  const valid = swapAmountSchema.safeParse(amount).success;
+  const inPesos = unit === "php";
+  const valid = (inPesos ? swapPhpSchema : swapAmountSchema).safeParse(amount).success;
 
   useEffect(() => {
     if (!valid) return;
@@ -85,7 +108,7 @@ function SwapForm({
     async function load() {
       setQuoting(true);
       try {
-        const params = new URLSearchParams({ from, amount: amount.trim() });
+        const params = new URLSearchParams({ from, [inPesos ? "php" : "amount"]: amount.trim() });
         const res = await fetch(`/api/wallet/swap/quote?${params}`, { signal: controller.signal });
         const body = (await res.json().catch(() => null)) as (SwapQuoteResponse & ApiError) | null;
         if (controller.signal.aborted) return;
@@ -111,10 +134,11 @@ function SwapForm({
       clearTimeout(first);
       clearInterval(refresh);
     };
-  }, [from, amount, valid, quoteRound]);
+  }, [from, inPesos, amount, valid, quoteRound]);
 
-  function reset(next: { from?: SwapAsset; amount?: string }) {
+  function reset(next: { from?: SwapAsset; unit?: Unit; amount?: string }) {
     if (next.from) setFrom(next.from);
+    if (next.unit) setUnit(next.unit);
     if (next.amount !== undefined) setAmount(next.amount);
     // The quote on screen was for the old numbers.
     setQuote(null);
@@ -156,7 +180,17 @@ function SwapForm({
 
   // Shown only for the numbers still in the form.
   const current =
-    valid && quote?.from === from && Number(quote.amount) === Number(amount) ? quote : null;
+    valid && quote?.from === from && Number(inPesos ? quote.php : quote.amount) === Number(amount)
+      ? quote
+      : null;
+
+  // A quote brings newer prices than the page was opened with.
+  const prices = quote?.rates ?? rates;
+  /** About what an amount of a coin is worth in pesos; null while it has no price. */
+  function worth(value: string, asset: SwapAsset): string | null {
+    const price = prices[asset];
+    return price && `≈ ${displayPhp(dec(value).times(price))}`;
+  }
 
   return (
     <Card className="flex flex-col gap-stack-lg">
@@ -165,6 +199,7 @@ function SwapForm({
         options={(["XLM", "USDC"] as const).map((asset) => ({
           asset,
           balance: `${balances[asset]} ${asset}`,
+          worth: worth(balances[asset], asset),
         }))}
         value={from}
         onChange={(asset) => reset({ from: asset as SwapAsset })}
@@ -172,9 +207,39 @@ function SwapForm({
       />
 
       <div className="flex flex-col gap-stack-sm">
+        {(rates[from] || inPesos) && (
+          <fieldset disabled={busy} className="mb-stack-sm">
+            <legend className="text-label-md uppercase text-on-surface-variant">
+              Type the amount in
+            </legend>
+            <div className="mt-stack-sm inline-flex rounded-full bg-surface-container p-1">
+              {(["coin", "php"] as const).map((option) => (
+                <label
+                  key={option}
+                  className={clsx(
+                    "relative flex min-h-11 min-w-20 cursor-pointer items-center justify-center rounded-full px-stack-md text-body-md font-semibold transition-colors",
+                    unit === option
+                      ? "bg-surface-container-lowest text-on-surface shadow-sm"
+                      : "text-on-surface-variant hover:text-on-surface",
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="swap-unit"
+                    className="sr-only"
+                    checked={unit === option}
+                    // The number typed so far counted the other unit.
+                    onChange={() => reset({ unit: option, amount: "" })}
+                  />
+                  {option === "coin" ? from : "PHP"}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
         <FloatingInput
           id="swap-amount"
-          label={`Amount in ${from}`}
+          label={`Amount in ${inPesos ? "PHP" : from}`}
           inputMode="decimal"
           autoComplete="off"
           value={amount}
@@ -191,21 +256,29 @@ function SwapForm({
         {current ? (
           <>
             <dl className="flex flex-col gap-stack-sm rounded-lg bg-surface-container-low p-stack-md">
-              {current.mode === "strict_send" ? (
-                <QuoteRow label="You get about" value={`${current.estimated} ${to}`} />
-              ) : (
-                <QuoteRow label="You pay at most" value={`${current.amount} ${from}`} />
+              <QuoteRow
+                label={current.mode === "strict_send" ? "You pay" : "You pay at most"}
+                value={`${current.amount} ${from}`}
+                worth={worth(current.amount, from)}
+              />
+              {current.mode === "strict_send" && (
+                <QuoteRow
+                  label="You get about"
+                  value={`${current.estimated} ${to}`}
+                  worth={worth(current.estimated, to)}
+                />
               )}
               <QuoteRow
                 // Sending a fixed amount gets at least this; asking for a fixed amount gets it exactly.
                 label={current.mode === "strict_send" ? "You get at least" : "You get"}
                 value={`${current.minReceived} ${to}`}
+                worth={worth(current.minReceived, to)}
                 strong
               />
             </dl>
             <p className="text-body-sm text-on-surface-variant">
               {current.mode === "strict_send"
-                ? `You pay exactly ${current.amount} ${from}. If the price moves and you would get less than that, nothing is swapped.`
+                ? "If the price moves and you would get less than that, nothing is swapped."
                 : `You get exactly this amount. Any ${from} the swap does not need stays in your wallet.`}
             </p>
           </>
@@ -264,12 +337,26 @@ function SwapForm({
   );
 }
 
-function QuoteRow({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+function QuoteRow({
+  label,
+  value,
+  worth,
+  strong,
+}: {
+  label: string;
+  value: string;
+  /** About what `value` is worth in pesos, when that is known. */
+  worth: string | null;
+  strong?: boolean;
+}) {
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-stack-md">
       <dt className="text-body-sm text-on-surface-variant">{label}</dt>
-      <dd className={strong ? "font-mono text-mono-data font-bold" : "font-mono text-mono-data"}>
-        {value}
+      <dd className="ml-auto text-right">
+        <span className={clsx("block font-mono text-mono-data", strong && "font-bold")}>
+          {value}
+        </span>
+        {worth && <span className="text-body-sm text-on-surface-variant">{worth}</span>}
       </dd>
     </div>
   );

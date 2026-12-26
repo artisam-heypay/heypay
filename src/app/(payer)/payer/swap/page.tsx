@@ -4,7 +4,7 @@ import { displayAsset } from "@/lib/money";
 import { stellarTxUrl } from "@/lib/stellar-explorer";
 import { formatDayTime } from "@/lib/dates";
 import { getWalletSummary } from "@/server/payer/data";
-import { getRecentSwaps, swapsAvailable } from "@/server/payer/swap";
+import { getRecentSwaps, swapRates, swapsAvailable } from "@/server/payer/swap";
 import { walletService } from "@/server/stellar/wallet";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
 import { ownWalletName } from "@/server/wallet/lantern-frame";
@@ -55,6 +55,7 @@ export default async function PayerSwapPage() {
       )}
       <SwapPanel
         balances={{ XLM: available("XLM"), USDC: available("USDC") }}
+        rates={await swapRates()}
         usdcOn={usdcOn}
         testnet={testnet}
         trustlineTxUrl={usdc?.trustlineTxHash ? stellarTxUrl(usdc.trustlineTxHash) : null}

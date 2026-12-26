@@ -5,6 +5,8 @@ export type AssetOption = {
   asset: string;
   /** Available balance, formatted for display (e.g. "12.5000000 USDT"). */
   balance?: string;
+  /** About what the balance is worth, formatted for display (e.g. "≈ ₱640.12"). */
+  worth?: string | null;
   /** False for an issued asset the wallet has no trustline to yet. */
   canReceive?: boolean;
   disabled?: boolean;
@@ -56,6 +58,9 @@ export function AssetPicker({
                 <span className="font-mono text-mono-data text-on-surface-variant">
                   {opt.balance}
                 </span>
+              )}
+              {opt.worth && (
+                <span className="text-body-sm text-on-surface-variant">{opt.worth}</span>
               )}
               {opt.canReceive === false && (
                 <span className="text-body-sm text-on-surface-variant">Trustline needed</span>

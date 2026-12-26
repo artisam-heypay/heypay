@@ -5,9 +5,9 @@ import { usePathname } from "next/navigation";
 import { Icon } from "@/components/ui";
 import { LogoutButton } from "@/components/auth/LogoutButton";
 import { SUPPORT_HREF } from "@/lib/support";
-import { PAYER_NAV_ITEMS } from "./nav-items";
+import { payerNavItems } from "./nav-items";
 
-export function SideNav({ username }: { username: string }) {
+export function SideNav({ username, swaps }: { username: string; swaps: boolean }) {
   const pathname = usePathname();
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col bg-surface-container-low px-stack-md py-stack-lg lg:flex">
@@ -28,7 +28,7 @@ export function SideNav({ username }: { username: string }) {
       </Link>
 
       <nav className="flex flex-1 flex-col gap-stack-sm" aria-label="Payer">
-        {PAYER_NAV_ITEMS.map((item) => {
+        {payerNavItems(swaps).map((item) => {
           const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
           return (
             <Link
