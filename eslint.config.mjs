@@ -41,6 +41,23 @@ export default tseslint.config(
     },
   },
   {
+    // A promise nobody awaits is an error in server code. TypeScript does not
+    // report `if (!isAllowed(user))` or `requireAdmin();` when those are async, and
+    // each would let everyone through (server/auth/pilot.ts, server/admin/gate.ts).
+    files: [
+      "src/server/**/*.ts",
+      "src/app/**/*.{ts,tsx}",
+      "src/worker/**/*.ts",
+      "src/proxy.ts",
+      "prisma/**/*.ts",
+    ],
+    languageOptions: { parserOptions: { projectService: true } },
+    rules: {
+      "@typescript-eslint/no-floating-promises": "error",
+      "@typescript-eslint/no-misused-promises": "error",
+    },
+  },
+  {
     // Node.js scripts run outside Next — give them the Node runtime globals.
     files: ["scripts/**/*.{js,mjs,cjs}", "*.{js,mjs,cjs}"],
     languageOptions: {
