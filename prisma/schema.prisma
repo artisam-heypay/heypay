@@ -239,7 +239,8 @@ model Merchant {
   userId            String         @unique
   user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   businessName      String
-  logoKey           String?                        // S3 object key
+  logoKey           String?                        // MerchantLogo.key
+  logo              MerchantLogo?
   // Where the shop is, as its owner typed it. Payers see qrphMerchantCity without it.
   location          String?
   status            MerchantStatus @default(DRAFT)
@@ -270,6 +271,16 @@ model Merchant {
   apiKeys           MerchantApiKey[]
   checkouts         Checkout[]
   @@index([status])
+}
+
+// A shop's logo. It is kept here because the live app has no file storage, and
+// apart from Merchant so that reading a shop does not read its picture.
+model MerchantLogo {
+  merchantId String   @id
+  merchant   Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  // The address it is served at, new with every upload.
+  key        String   @unique
+  image      Bytes                                 // WebP, drawn by HeyPay
 }
 
 enum ApiMode {

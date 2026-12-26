@@ -6,6 +6,7 @@ import { requireRole } from "@/server/auth/sessions";
 import { checkoutForPayer } from "@/server/merchant/checkouts";
 import { pilotLimitsNote } from "@/server/payments/pilot-limits";
 import { CheckoutPay } from "@/components/payer/CheckoutPay";
+import { PayeeHeading } from "@/components/payer/PayeeHeading";
 
 /** Where a store's payment link leads: the order, and a button to pay it. */
 export default async function CheckoutPage({ params }: { params: Promise<{ id: string }> }) {
@@ -18,10 +19,11 @@ export default async function CheckoutPage({ params }: { params: Promise<{ id: s
     <div className="mx-auto flex max-w-lg flex-col gap-stack-lg">
       <div>
         <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">Pay your order</h1>
-        <p className="mt-stack-sm font-display text-headline-md">{checkout.merchantName}</p>
-        {checkout.merchantCity && (
-          <p className="text-body-sm text-on-surface-variant">{checkout.merchantCity}</p>
-        )}
+        <PayeeHeading
+          name={checkout.merchantName}
+          city={checkout.merchantCity}
+          logoKey={checkout.merchantLogoKey}
+        />
       </div>
 
       <dl className="tonal-card flex flex-col gap-stack-md rounded-xl p-stack-lg">

@@ -242,7 +242,9 @@ export async function checkoutForPayer(id: string) {
     where: { id },
     include: {
       ...ATTEMPTS,
-      merchant: { select: { businessName: true, location: true, qrphMerchantCity: true } },
+      merchant: {
+        select: { businessName: true, location: true, qrphMerchantCity: true, logoKey: true },
+      },
     },
   });
   if (!c) return null;
@@ -250,6 +252,7 @@ export async function checkoutForPayer(id: string) {
     id: c.id,
     merchantName: c.merchant.businessName,
     merchantCity: shopPlace(c.merchant),
+    merchantLogoKey: c.merchant.logoKey,
     orderRef: c.orderRef,
     amountPhp: dec(c.amountPhp.toString()),
     refusal: checkoutRefusal(c),

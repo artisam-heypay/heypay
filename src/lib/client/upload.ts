@@ -1,4 +1,4 @@
-export async function presignAndUpload(file: File, prefix: "qrph" | "logo"): Promise<string> {
+export async function presignAndUpload(file: File, prefix: "qrph"): Promise<string> {
   const res = await fetch("/api/uploads/presign", {
     method: "POST",
     headers: { "content-type": "application/json" },

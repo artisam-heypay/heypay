@@ -15,6 +15,7 @@ import { walletService } from "@/server/stellar/wallet";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
 import { payeeCity, payeeName } from "@/lib/payee";
 import { ConfirmPayment } from "@/components/payer/ConfirmPayment";
+import { PayeeHeading } from "@/components/payer/PayeeHeading";
 import { PaymentDecided } from "@/components/payer/PaymentDecided";
 
 /**
@@ -38,7 +39,9 @@ export default async function ConfirmPaymentPage({
   const payment = await db.payment.findUnique({
     where: { id: paymentId },
     include: {
-      merchant: { select: { businessName: true, location: true, qrphMerchantCity: true } },
+      merchant: {
+        select: { businessName: true, location: true, qrphMerchantCity: true, logoKey: true },
+      },
     },
   });
   // A page has no API wrapper to turn an AppError into a status, so a thrown one
@@ -77,7 +80,6 @@ export default async function ConfirmPaymentPage({
       canReceive: b.canReceive,
     }));
 
-  const city = payeeCity(payment);
   const pilotNote = pilotLimitsNote();
 
   return (
@@ -86,8 +88,11 @@ export default async function ConfirmPaymentPage({
         <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">
           Confirm Payment
         </h1>
-        <p className="mt-stack-sm font-display text-headline-md">{name}</p>
-        {city && <p className="text-body-sm text-on-surface-variant">{city}</p>}
+        <PayeeHeading
+          name={name}
+          city={payeeCity(payment)}
+          logoKey={payment.merchant?.logoKey ?? null}
+        />
         {pilotNote && (
           <p className="mt-stack-sm text-body-sm text-on-surface-variant">{pilotNote}</p>
         )}

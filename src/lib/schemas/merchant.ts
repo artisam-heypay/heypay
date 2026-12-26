@@ -38,7 +38,6 @@ export const patchMerchantSchema = z
   .object({
     businessName: businessName.optional(),
     location: location.optional(),
-    logoKey: z.string().trim().min(1).max(256).optional(),
   })
   .refine((v) => Object.values(v).some((field) => field !== undefined), {
     message: "No fields to update",

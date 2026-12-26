@@ -204,9 +204,13 @@ heypay/
 - **Input/Output:** Zod validation in; encode/escape out (React handles most XSS,
   but sanitize any HTML and validate file uploads). Never build SQL by hand —
   Prisma parameterizes; avoid `$queryRawUnsafe`.
-- **File uploads (QRPH/logo):** presigned uploads with a strict content-type +
+- **File uploads (QRPH):** presigned uploads with a strict content-type +
   size limit; verify magic bytes server-side after upload; store under random
   keys; never trust client-provided filenames/paths; serve via signed URLs.
+- **Shop logos:** posted to HeyPay itself, size-limited, redrawn as a small WebP
+  and kept in Postgres (`MerchantLogo`); the uploaded file is never stored or
+  served. The live app has no file storage, so do not move them to presigned
+  uploads without adding one.
 - **QRPH trust:** validate **CRC-16** and structure before acting; resolve to a
   registered merchant; reject unverified/foreign-currency codes.
 - **PII protection:** encrypt merchant bank account numbers at rest; show only

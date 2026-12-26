@@ -6,3 +6,4 @@ export { MoneyAmount } from "./MoneyAmount";
 export { Icon } from "./Icon";
 export { GlassHeader } from "./GlassHeader";
 export { HeyPayLogo } from "./HeyPayLogo";
+export { ShopLogo } from "./ShopLogo";

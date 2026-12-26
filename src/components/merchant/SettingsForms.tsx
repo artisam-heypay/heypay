@@ -1,18 +1,22 @@
 "use client";
 import { useRef, useState } from "react";
 import { FloatingInput } from "@/components/ui/FloatingInput";
+import { Icon } from "@/components/ui/Icon";
+import { ShopLogo } from "@/components/ui/ShopLogo";
 import { SUPPORTED_BANKS } from "@/server/merchant/banks";
 import { presignAndUpload } from "@/lib/client/upload";
 import { decodeImageToRaw } from "@/lib/client/qr";
+import { LOGO_ACCEPT, LOGO_MAX_BYTES, LOGO_TOO_BIG } from "@/lib/shop-logo";
 import type { MerchantDto } from "@/server/merchant/service";
 
 const JSON_HEADERS = { "content-type": "application/json" };
 async function call(path: string, method: string, body?: unknown) {
-  const res = await fetch(path, {
-    method,
-    headers: JSON_HEADERS,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const res = await fetch(
+    path,
+    body instanceof FormData
+      ? { method, body } // the browser writes this one's content-type
+      : { method, headers: JSON_HEADERS, body: body ? JSON.stringify(body) : undefined },
+  );
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.error?.message ?? "Request failed");
   return data;
@@ -49,6 +53,8 @@ export function SettingsForms({
   children?: React.ReactNode;
 }) {
   const qrInputRef = useRef<HTMLInputElement>(null);
+  const logoInputRef = useRef<HTMLInputElement>(null);
+  const [logoKey, setLogoKey] = useState(merchant.logoKey);
   const [businessName, setBusinessName] = useState(merchant.businessName);
   const [location, setLocation] = useState(merchant.location ?? "");
   const [bankCode, setBankCode] = useState(merchant.settlementBankCode);
@@ -78,11 +84,18 @@ export function SettingsForms({
   const saveBusiness = guard("biz", async () => {
     await call("/api/merchant/me", "PATCH", { businessName, location });
   });
-  const onLogo = (f: File) =>
-    guard("logo", async () => {
-      const key = await presignAndUpload(f, "logo");
-      await call("/api/merchant/me", "PATCH", { logoKey: key });
-    })();
+  const onLogo = (f: File) => {
+    const run = guard("logo", async () => {
+      if (f.size > LOGO_MAX_BYTES) throw new Error(LOGO_TOO_BIG);
+      const form = new FormData();
+      form.append("logo", f);
+      const data = await call("/api/merchant/logo", "POST", form);
+      setLogoKey(data.merchant.logoKey);
+    });
+    run().finally(() => {
+      if (logoInputRef.current) logoInputRef.current.value = "";
+    });
+  };
   const saveBank = guard("bank", async () => {
     await call("/api/merchant/settlement", "POST", {
       bankCode,
@@ -132,20 +145,38 @@ export function SettingsForms({
             {qrCity ? ` Leave it blank to show the place in your QR code: ${qrCity}.` : ""}
           </p>
         </div>
-        <label className="flex min-h-11 cursor-pointer items-center gap-stack-md rounded-lg border border-outline-variant px-stack-md py-stack-sm text-body-md text-on-surface-variant">
-          <span className="material-symbols-outlined text-primary">image</span>
-          {merchant.logoKey ? "Replace logo" : "Upload logo"}
-          <input
-            type="file"
-            accept="image/*"
-            className="sr-only"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) onLogo(f);
-            }}
-          />
-        </label>
-        <Note msg={note.biz ?? note.logo ?? null} />
+        <div className="flex flex-col gap-stack-sm">
+          <label
+            className={`flex min-h-11 cursor-pointer items-center gap-stack-md rounded-lg border border-outline-variant px-stack-md py-stack-sm text-body-md text-on-surface-variant ${
+              busy.logo ? "cursor-wait opacity-60" : ""
+            }`}
+          >
+            {logoKey ? (
+              <ShopLogo logoKey={logoKey} />
+            ) : (
+              <Icon name="image" className="text-primary" />
+            )}
+            {busy.logo ? "Saving logo…" : logoKey ? "Replace logo" : "Upload logo"}
+            <input
+              ref={logoInputRef}
+              type="file"
+              accept={LOGO_ACCEPT}
+              disabled={busy.logo}
+              aria-describedby="logo-hint"
+              className="sr-only"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) onLogo(f);
+              }}
+            />
+          </label>
+          <p id="logo-hint" className="text-body-sm text-on-surface-variant">
+            Customers see this beside your shop&apos;s name when they pay. PNG, JPG or WebP, up to 8
+            MB.
+          </p>
+          <Note msg={note.logo ?? null} />
+        </div>
+        <Note msg={note.biz ?? null} />
         <button
           onClick={saveBusiness}
           className="min-h-11 self-start rounded-full bg-primary px-stack-lg py-stack-sm text-body-md font-semibold text-on-primary"
