@@ -103,15 +103,28 @@ export async function signup(
   expect(res.ok(), `login failed: ${res.status()} ${await res.text()}`).toBeTruthy();
 }
 
-/** Gives an account an email, which is what the pilot's invite list goes by. */
-export function setEmail(user: { username: string }, email: string): void {
+function sql(statements: string): void {
   execFileSync("pnpm", ["prisma", "db", "execute", "--stdin"], {
     env: { ...process.env, DATABASE_URL: E2E_DATABASE_URL },
-    input:
-      `UPDATE "User" SET email = NULL WHERE email = '${email}';` +
-      `UPDATE "User" SET email = '${email}' WHERE username = '${user.username}';`,
+    input: statements,
     stdio: "pipe",
   });
+}
+
+/** Gives an account an email, which is what the pilot's invite list goes by. */
+export function setEmail(user: { username: string }, email: string): void {
+  sql(
+    `UPDATE "User" SET email = NULL WHERE email = '${email}';` +
+      `UPDATE "User" SET email = '${email}' WHERE username = '${user.username}';`,
+  );
+}
+
+/** Puts an address on the pilot's invite list. */
+export function invite(email: string): void {
+  sql(
+    `INSERT INTO "PilotInvite" (id, email, "expiresAt") VALUES ('${email}', '${email}', now() + interval '1 day') ` +
+      `ON CONFLICT (email) DO NOTHING;`,
+  );
 }
 
 /** Friendbot-funds the signed-in payer's HeyPay wallet and waits until HeyPay sees it. */

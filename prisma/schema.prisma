@@ -98,6 +98,24 @@ model User {
   paymentsMade Payment[] @relation("PayerPayments")
   auditLogs    AuditLog[]
   faucetClaim  FaucetClaim?
+  invited      PilotInvite[] @relation("InvitedBy")
+  uninvited    PilotInvite[] @relation("RemovedBy")
+}
+
+/// Someone invited to the pilot, by their email address. Being invited lets them
+/// make an account and keep using it (server/auth/pilot.ts says when); it gives
+/// them no rights. One row per address: inviting someone again reuses theirs.
+model PilotInvite {
+  id          String    @id @default(cuid())
+  email       String    @unique         // trimmed and lowercase
+  note        String?                   // the admin's own reminder, e.g. "Week 2 tester"
+  invitedById String?                   // null: moved here from the old list
+  invitedBy   User?     @relation("InvitedBy", fields: [invitedById], references: [id])
+  invitedAt   DateTime  @default(now()) // the last time, if they were invited again
+  expiresAt   DateTime                  // only counts until there is an account
+  removedById String?
+  removedBy   User?     @relation("RemovedBy", fields: [removedById], references: [id])
+  removedAt   DateTime?
 }
 
 /// An email sign-up waiting for its one-time code. The User row is only created

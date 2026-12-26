@@ -5,7 +5,7 @@ import type { ApiMode, PaymentStatus } from "@/generated/prisma/client";
 import { dec } from "@/lib/money";
 import { db } from "@/server/db";
 import { crc16ccitt } from "@/server/qrph/crc";
-import { makeMerchant, makePayer, resetDb } from "../helpers/db";
+import { invite, makeMerchant, makePayer, resetDb } from "../helpers/db";
 import { qrphFixture } from "../helpers/qrph";
 
 type TestUser = { id: string; username: string; role: string; isActive: boolean };
@@ -187,7 +187,11 @@ describe("API keys", () => {
   it("stops working when its owner is switched off or not invited to the pilot", async () => {
     const { user, live } = await shop();
     vi.stubEnv("PILOT_INVITE_ONLY", "true");
-    vi.stubEnv("PILOT_ALLOWED_EMAILS", "someone@example.com");
+    await db.user.update({ where: { id: user.id }, data: { email: "shop@example.com" } });
+    expect((await newCheckout(live)).status).toBe(403);
+    await invite("shop@example.com");
+    expect((await newCheckout(live)).status).toBe(201);
+    await invite("shop@example.com", { removedAt: new Date() });
     expect((await newCheckout(live)).status).toBe(403);
     vi.unstubAllEnvs();
     await db.user.update({ where: { id: user.id }, data: { isActive: false } });

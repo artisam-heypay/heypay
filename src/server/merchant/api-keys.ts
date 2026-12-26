@@ -106,7 +106,7 @@ export async function requireApiKey(req: Request): Promise<ApiCaller> {
 
   const { user, ...merchant } = found.merchant;
   // The same people who could sign in: a key does not outlast its owner's access.
-  if (!user.isActive || !pilotAdmits(user)) {
+  if (!user.isActive || !(await pilotAdmits(user))) {
     throw forbidden("This merchant account cannot use the API.");
   }
 

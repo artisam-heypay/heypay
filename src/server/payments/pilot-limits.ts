@@ -57,12 +57,11 @@ export async function assertWithinPilotLimits(
   payment: { payerId: string; amountPhp: Decimal },
 ): Promise<void> {
   // Someone off the list may still be signed in to finish an earlier payment.
-  assertPilotAdmits(
-    await client.user.findUniqueOrThrow({
-      where: { id: payment.payerId },
-      select: { email: true, role: true },
-    }),
-  );
+  const payer = await client.user.findUniqueOrThrow({
+    where: { id: payment.payerId },
+    select: { email: true, role: true },
+  });
+  await assertPilotAdmits(payer, client);
   const { perPayment, perDay } = pilotLimits();
   if (perPayment && payment.amountPhp.greaterThan(perPayment)) {
     throw badRequest(`During the pilot, one payment can be up to ${displayPhp(perPayment)}.`, {

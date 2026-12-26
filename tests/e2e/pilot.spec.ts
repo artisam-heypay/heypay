@@ -6,6 +6,7 @@ import {
   DEMO_QRPH_MERCHANT_NAME,
   ensureActiveMerchant,
   fundPayer,
+  invite,
   login,
   newApiContext,
   setEmail,
@@ -23,6 +24,8 @@ function payerWithEmail(email: string) {
   setEmail(user, email);
   return user;
 }
+
+test.beforeAll(() => invite(PILOT_INVITED_EMAIL));
 
 test.describe("the invite-only pilot", () => {
   test.use({ baseURL: `http://localhost:${PILOT_PORT}` });

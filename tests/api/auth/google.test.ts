@@ -224,7 +224,6 @@ describe("Google sign-in", () => {
 
     it("sends a person the pilot has not invited back, with no account or session", async () => {
       vi.stubEnv("PILOT_INVITE_ONLY", "true");
-      vi.stubEnv("PILOT_ALLOWED_EMAILS", "ben@example.com");
       startedFlow(null);
       googleAnswers();
       const res = await callback();
@@ -346,7 +345,6 @@ describe("Google sign-in", () => {
     it("tells someone off the invite list only that", async () => {
       await comeBackAs("PAYER");
       vi.stubEnv("PILOT_INVITE_ONLY", "true");
-      vi.stubEnv("PILOT_ALLOWED_EMAILS", "ben@example.com");
       expect(await comeBackAs("MERCHANT")).toBe("/signup?error=not_invited");
     });
   });

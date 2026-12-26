@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { db } from "@/server/db";
 import { encryptSecret } from "@/server/crypto/envelope";
-import type { User, CustodialWallet, Merchant, MerchantStatus } from "@/generated/prisma/client";
+import type {
+  User,
+  CustodialWallet,
+  Merchant,
+  MerchantStatus,
+  PilotInvite,
+} from "@/generated/prisma/client";
 
 // Re-export the Prisma client under the `prisma` name for helpers/tests that expect it.
 export { db as prisma } from "@/server/db";
@@ -15,6 +21,7 @@ export async function resetDb(): Promise<void> {
   await db.idempotencyKey.deleteMany();
   await db.exchangeRateSnapshot.deleteMany();
   await db.auditLog.deleteMany();
+  await db.pilotInvite.deleteMany();
   await db.merchant.deleteMany();
   await db.walletBalance.deleteMany();
   await db.custodialWallet.deleteMany();
@@ -22,6 +29,19 @@ export async function resetDb(): Promise<void> {
   await db.session.deleteMany();
   await db.pendingSignup.deleteMany();
   await db.user.deleteMany();
+}
+
+/** Puts an address on the pilot's invite list, still in time unless said otherwise. */
+export function invite(
+  email: string,
+  opts: { expiresAt?: Date; removedAt?: Date } = {},
+): Promise<PilotInvite> {
+  const { expiresAt = new Date(Date.now() + 60_000), removedAt = null } = opts;
+  return db.pilotInvite.upsert({
+    where: { email },
+    create: { email, expiresAt, removedAt },
+    update: { expiresAt, removedAt },
+  });
 }
 
 export async function makePayer(opts?: {

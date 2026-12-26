@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cookieJar } from "../../helpers/mock-cookies";
-import { resetDb } from "../../helpers/db";
+import { invite, resetDb } from "../../helpers/db";
 import { NextRequest } from "next/server";
 
 vi.mock("@/server/redis", async () => {
@@ -61,18 +61,25 @@ async function makeUser(email: string | null, role: "PAYER" | "ADMIN" = "PAYER")
     },
   });
 }
+const google = (email: string) => ({ sub: `sub-${email}`, email, emailVerified: true });
 const signup = (email: string) =>
   SIGNUP(mk("signup", { email, username: "new_user", password: PASSWORD, role: "PAYER" }), ctx);
 
 beforeEach(async () => {
   vi.stubEnv("PILOT_INVITE_ONLY", "true");
-  vi.stubEnv("PILOT_ALLOWED_EMAILS", " Ana@Example.com, ben@example.com ");
+  // What the list was before it moved to the database. Nothing here may open for it.
+  vi.stubEnv("PILOT_ALLOWED_EMAILS", "stranger@example.com");
   cookieJar.clear();
   (redis as unknown as { _reset: () => void })._reset();
   vi.mocked(sendEmail).mockClear();
   await resetDb();
+  await invite("ana@example.com");
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+const ENDED = new Date(Date.now() - 1000);
 
 describe("whether the pilot is invite-only", () => {
   it.each([
@@ -88,11 +95,56 @@ describe("whether the pilot is invite-only", () => {
     expect(pilotInviteOnly()).toBe(expected);
   });
 
-  it("admits nobody but admins while the list is empty", () => {
-    vi.stubEnv("PILOT_ALLOWED_EMAILS", "");
-    expect(pilotAdmits({ email: "" })).toBe(false);
-    expect(pilotAdmits({ email: "ana@example.com" })).toBe(false);
-    expect(pilotAdmits({ email: null, role: "ADMIN" })).toBe(true);
+  it("admits nobody but admins while the list is empty", async () => {
+    await db.pilotInvite.deleteMany();
+    expect(await pilotAdmits({ email: "" })).toBe(false);
+    expect(await pilotAdmits({ email: null, role: "PAYER" })).toBe(false);
+    expect(await pilotAdmits({ email: "ana@example.com" })).toBe(false);
+    expect(await pilotAdmits({ email: null, role: "ADMIN" })).toBe(true);
+  });
+
+  it("admits everyone once it is switched off, invited or not", async () => {
+    vi.stubEnv("PILOT_INVITE_ONLY", "false");
+    expect(await pilotAdmits({ email: "stranger@example.com" })).toBe(true);
+  });
+});
+
+describe("an invite", () => {
+  it("ends with its time while nobody has made an account with it", async () => {
+    await invite("ana@example.com", { expiresAt: ENDED });
+    expect(await pilotAdmits({ email: "ana@example.com" })).toBe(false);
+    expect((await signup("ana@example.com")).status).toBe(403);
+    expect(await resolveGoogleAccount(google("ana@example.com"), "PAYER")).toEqual({
+      kind: "not_invited",
+    });
+    expect(await db.user.count()).toBe(0);
+  });
+
+  it("does not end for someone who has made their account", async () => {
+    const user = await makeUser("ana@example.com");
+    await createSession(user.id, {});
+    await invite("ana@example.com", { expiresAt: ENDED });
+    expect(await getSessionUser()).toMatchObject({ id: user.id });
+  });
+
+  it("lets nobody in once it is removed, even in time and with an account", async () => {
+    await makeUser("ana@example.com");
+    await invite("ana@example.com", { removedAt: ENDED });
+    expect(await pilotAdmits({ email: "ana@example.com" })).toBe(false);
+    expect(await pilotAdmits({ email: "ana@example.com", role: "PAYER" })).toBe(false);
+  });
+
+  it("lets nobody in when the list cannot be read", async () => {
+    const user = await makeUser("ana@example.com");
+    await createSession(user.id, {});
+    vi.spyOn(db.pilotInvite, "findUnique").mockRejectedValue(new Error("database is down"));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await expect(getSessionUser()).rejects.toThrow("database is down");
+    expect((await signup("ana@example.com")).status).toBe(500);
+    expect(sendEmail).not.toHaveBeenCalled();
+    const login = mk("login", { username: "ana@example.com", password: PASSWORD });
+    expect((await LOGIN(login, ctx)).status).toBe(500);
+    expect(await db.session.count()).toBe(1);
   });
 });
 
@@ -112,10 +164,10 @@ describe("email sign-up", () => {
     expect(await getSessionUser()).toMatchObject({ username: "new_user" });
   });
 
-  it("creates no account when the invite is withdrawn before the code is entered", async () => {
+  it("creates no account when the invite is removed before the code is entered", async () => {
     await signup("ana@example.com");
     const code = vi.mocked(sendEmail).mock.calls[0]![0].text.match(/\b\d{6}\b/)![0];
-    vi.stubEnv("PILOT_ALLOWED_EMAILS", "ben@example.com");
+    await invite("ana@example.com", { removedAt: new Date() });
     expect((await VERIFY(mk("signup/verify", { code }), ctx)).status).toBe(403);
     expect(await db.user.count()).toBe(0);
     // Nor is a new code sent, even once the wait between codes is over.
@@ -126,10 +178,8 @@ describe("email sign-up", () => {
 });
 
 describe("Google sign-in", () => {
-  const profile = (email: string) => ({ sub: `sub-${email}`, email, emailVerified: true });
-
   it("refuses a new person not on the list and creates nothing", async () => {
-    expect(await resolveGoogleAccount(profile("stranger@example.com"), "PAYER")).toEqual({
+    expect(await resolveGoogleAccount(google("stranger@example.com"), "PAYER")).toEqual({
       kind: "not_invited",
     });
     expect(await db.user.count()).toBe(0);
@@ -137,22 +187,22 @@ describe("Google sign-in", () => {
 
   it("refuses an existing account not on the list, without linking it", async () => {
     const user = await makeUser("stranger@example.com");
-    expect(await resolveGoogleAccount(profile("stranger@example.com"), null)).toEqual({
+    expect(await resolveGoogleAccount(google("stranger@example.com"), null)).toEqual({
       kind: "not_invited",
     });
     expect((await db.user.findUniqueOrThrow({ where: { id: user.id } })).googleSub).toBeNull();
   });
 
   it("refuses an account already linked to Google once it is off the list", async () => {
-    await resolveGoogleAccount(profile("ana@example.com"), "PAYER");
-    vi.stubEnv("PILOT_ALLOWED_EMAILS", "ben@example.com");
-    expect(await resolveGoogleAccount(profile("ana@example.com"), null)).toEqual({
+    await resolveGoogleAccount(google("ana@example.com"), "PAYER");
+    await invite("ana@example.com", { removedAt: new Date() });
+    expect(await resolveGoogleAccount(google("ana@example.com"), null)).toEqual({
       kind: "not_invited",
     });
   });
 
   it("signs up an invited person", async () => {
-    expect(await resolveGoogleAccount(profile("ana@example.com"), "PAYER")).toMatchObject({
+    expect(await resolveGoogleAccount(google("ana@example.com"), "PAYER")).toMatchObject({
       kind: "signed_in",
       created: true,
     });
@@ -193,12 +243,12 @@ describe("password sign-in", () => {
   });
 });
 
-it("ends a session already open when its email comes off the list", async () => {
+it("ends a session already open when its invite is removed", async () => {
   const user = await makeUser("ana@example.com");
   await createSession(user.id, {});
   const token = cookieJar.get(SESSION_COOKIE)!.value;
   expect(await getSessionUser()).toMatchObject({ id: user.id });
-  vi.stubEnv("PILOT_ALLOWED_EMAILS", "ben@example.com");
+  await invite("ana@example.com", { removedAt: new Date() });
   expect(await getSessionUser()).toBeNull();
   expect(await lookupSession(token)).toBeNull();
 });

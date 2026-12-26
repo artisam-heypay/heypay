@@ -214,7 +214,7 @@ export async function resolveGoogleAccount(
     return { kind: "signed_in", user, created: false };
   }
 
-  if (!pilotAdmits({ email: profile.email })) return { kind: "not_invited" };
+  if (!(await pilotAdmits({ email: profile.email }))) return { kind: "not_invited" };
   if (!role) return { kind: "no_account" };
   const user = await db.$transaction((tx) =>
     createVerifiedAccount(tx, { email: profile.email, role, googleSub: profile.sub }),
