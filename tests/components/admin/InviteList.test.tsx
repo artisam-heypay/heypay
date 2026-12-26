@@ -28,6 +28,8 @@ const show = (...invites: InviteItem[]) => render(<InviteList invites={invites} 
 const press = (name: string | RegExp) => userEvent.click(screen.getByRole("button", { name }));
 const confirm = (name: string) =>
   userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name }));
+/** What the page says happened. It has the focus, which puts it on screen and has it read out. */
+const said = () => document.activeElement?.textContent;
 /** What was asked of the server: method, path and body. */
 const asked = () =>
   vi
@@ -40,8 +42,9 @@ const asked = () =>
 const answers = (...responses: Response[]) => {
   for (const res of responses) vi.mocked(fetch).mockResolvedValueOnce(res);
 };
-const signInAgain = () =>
-  Response.json({ error: { code: "SIGN_IN_AGAIN", message: "Sign in again." } }, { status: 403 });
+const refusal = (status: number, code: string, message: string) =>
+  Response.json({ error: { code, message } }, { status });
+const signInAgain = () => refusal(403, "SIGN_IN_AGAIN", "Sign in again.");
 
 beforeEach(() => {
   refresh.mockClear();
@@ -75,7 +78,7 @@ describe("inviting", () => {
         { emails: ["ana@example.com", "ben@example.com"], note: "Week 2" },
       ],
     ]);
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(said()).toBe(
       "Invited ana@example.com. They can use HeyPay now. Already on the list: ben@example.com.",
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -104,17 +107,18 @@ describe("inviting", () => {
 });
 
 describe("a change that wants a recent sign-in", () => {
-  it("asks for the password, then makes the change that was asked for", async () => {
+  it.each([
+    ["is over 10 minutes old", signInAgain()],
+    ["has ended", refusal(401, "UNAUTHORIZED", "Authentication required.")],
+  ])("asks for the password when it %s, then makes the change", async (_, refused) => {
     show(item({}));
     await press("Remove ana@example.com");
-    answers(signInAgain());
+    answers(refused);
     await confirm("Remove");
 
     const password = await screen.findByLabelText("Password");
     expect(password).toHaveFocus();
-    answers(
-      Response.json({ error: { message: "Invalid email, username or password" } }, { status: 401 }),
-    );
+    answers(refusal(401, "UNAUTHORIZED", "Invalid email, username or password"));
     await userEvent.type(password, "wrong{enter}");
     expect(await screen.findByText("That password is not right.")).toBeInTheDocument();
 
@@ -129,7 +133,7 @@ describe("a change that wants a recent sign-in", () => {
       ["POST", "/api/auth/login", { username: "root", password: "right" }],
       remove,
     ]);
-    expect(screen.getByRole("status")).toHaveTextContent("ana@example.com is removed.");
+    expect(said()).toBe("ana@example.com is removed.");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -213,21 +217,25 @@ describe("the list", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("renews and deletes an invite that ended", async () => {
+  it("renews an invite that ended, and keeps what is typed in the form", async () => {
     show(item({ status: "EXPIRED" }));
+    await userEvent.type(screen.getByLabelText("Email addresses"), "ben@");
     await press("Renew ana@example.com");
     answers(Response.json({ invited: ["ana@example.com"], already: [] }));
     await confirm("Invite");
-    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(said()).toMatch(/^Invited ana@example\.com/));
+    expect(asked()).toEqual([["POST", "/api/admin/invites", { emails: ["ana@example.com"] }]]);
+    expect(screen.getByLabelText("Email addresses")).toHaveValue("ben@");
+  });
+
+  it("says why a change was refused, and loads the list again", async () => {
+    show(item({ status: "EXPIRED" }));
 
     await press("Delete ana@example.com");
-    answers(Response.json({ error: { message: "Only an invite that ended…" } }, { status: 409 }));
+    answers(refusal(409, "CONFLICT", "Only an invite that ended…"));
     await confirm("Delete");
-    expect(await screen.findByRole("alert")).toHaveTextContent("Only an invite that ended…");
-    expect(asked()).toEqual([
-      ["POST", "/api/admin/invites", { emails: ["ana@example.com"] }],
-      ["DELETE", "/api/admin/invites/i1", undefined],
-    ]);
+    await waitFor(() => expect(said()).toBe("Only an invite that ended…"));
+    expect(asked()).toEqual([["DELETE", "/api/admin/invites/i1", undefined]]);
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
@@ -236,7 +244,8 @@ describe("the list", () => {
     show(item({}));
     await press("Remove ana@example.com");
     await confirm("Remove");
-    expect(await screen.findByRole("alert")).toHaveTextContent("That did not work");
+    await waitFor(() => expect(said()).toMatch(/^That did not work/));
+    expect(refresh).not.toHaveBeenCalled();
   });
 });
 

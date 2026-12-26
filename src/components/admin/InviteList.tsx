@@ -1,5 +1,5 @@
 "use client";
-import { useRef, useState, useTransition, type FormEvent } from "react";
+import { useEffect, useRef, useState, useTransition, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import type { InviteItem } from "@/server/admin/invites";
 import { SIGN_IN_AGAIN } from "@/lib/auth-notices";
@@ -11,6 +11,7 @@ import { SignInAgainDialog } from "./SignInAgainDialog";
 import { StatBadge } from "./StatBadge";
 
 type Change =
+  /** The note is there when this was typed in the form, and not when it came from a row. */
   | { kind: "invite"; emails: string[]; note?: string }
   | { kind: "remove"; invite: InviteItem }
   | { kind: "delete"; invite: InviteItem };
@@ -96,12 +97,19 @@ export function InviteList({ invites, admin }: { invites: InviteItem[]; admin: s
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
   const addresses = useRef<HTMLTextAreaElement>(null);
+  const result = useRef<HTMLParagraphElement>(null);
   const [asking, setAsking] = useState<Change | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [unreadable, setUnreadable] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ failed: boolean; text: string } | null>(null);
   const [search, setSearch] = useState("");
   const [pending, start] = useTransition();
+
+  // The list can be long and the row is then far from the result. This brings the
+  // result on screen, and has a screen reader read it.
+  useEffect(() => {
+    if (notice) result.current?.focus();
+  }, [notice]);
 
   function review(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -127,17 +135,20 @@ export function InviteList({ invites, admin }: { invites: InviteItem[]; admin: s
       const res = await send(change).catch(() => null);
       if (res?.ok) {
         setNotice({ failed: false, text: await outcome(change, res) });
-        if (change.kind === "invite") form.current?.reset();
-        router.refresh();
+        if (change.kind === "invite" && change.note !== undefined) form.current?.reset();
       } else {
         const refused = (await res?.json().catch(() => null)) as {
           error?: { code?: string; message?: string };
         } | null;
         // The change is kept, and made once they have signed in.
-        if (refused?.error?.code === SIGN_IN_AGAIN) return setSigningIn(true);
+        if (res?.status === 401 || refused?.error?.code === SIGN_IN_AGAIN) {
+          return setSigningIn(true);
+        }
         const text = refused?.error?.message ?? "That did not work. Please try again.";
         setNotice({ failed: true, text });
       }
+      // After a refusal too: another admin may have changed the list in the meantime.
+      if (res) router.refresh();
       setAsking(null);
     });
   }
@@ -209,8 +220,9 @@ export function InviteList({ invites, admin }: { invites: InviteItem[]; admin: s
       </form>
 
       <p
-        role={notice?.failed ? "alert" : "status"}
-        className={`mt-stack-md break-words text-body-md ${notice?.failed ? "text-error" : "text-on-surface"}`}
+        ref={result}
+        tabIndex={-1}
+        className={`mt-stack-md break-words text-body-md focus:outline-none ${notice?.failed ? "text-error" : "text-on-surface"}`}
       >
         {notice?.text}
       </p>
@@ -293,7 +305,7 @@ function InviteRow({ invite, ask }: { invite: InviteItem; ask: (change: Change) 
           {status === "WAITING" ? `, invite ends ${formatDay(invite.expiresAt)}` : null}
           {status === "EXPIRED" ? `, invite ended ${formatDay(invite.expiresAt)}` : null}
         </p>
-        <p className="text-body-sm text-on-surface-variant">
+        <p className="break-words text-body-sm text-on-surface-variant">
           Invited {formatDay(invite.invitedAt)}
           {invite.invitedBy ? ` by ${invite.invitedBy}` : ", from the old list"}
           {invite.note ? ` · ${invite.note}` : null}
