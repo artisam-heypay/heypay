@@ -83,7 +83,7 @@ Everything below is implemented and running:
 **Testing & deployment**
 
 - 94 unit/integration/component test files (Vitest + Testing Library) plus a 4-spec Playwright e2e suite (`tests/e2e/{payer-happy-path,merchant-go-live,merchant-qr,admin-retry-refund}.spec.ts`) covering signup → prefund → scan → pay → settle, merchant onboarding → go-live, the business QR page, and admin retry/refund — all wired into `.github/workflows/ci.yml`.
-- Railway deployment config: `railway.json` (Dockerfile builder, `pnpm prisma migrate deploy && pnpm invites:copy && pnpm prisma db seed` as the `preDeployCommand`, separate `web`/`worker` service definitions with healthchecks) and a 3-stage `Dockerfile` supporting both `pnpm start` and `pnpm worker:start` from one image.
+- Railway deployment config: `railway.json` (Dockerfile builder, `pnpm run deploy:prepare` as the `preDeployCommand`, separate `web`/`worker` service definitions with healthchecks) and a 3-stage `Dockerfile` supporting both `pnpm start` and `pnpm worker:start` from one image.
 
 Where it runs:
 
@@ -385,7 +385,7 @@ HeyPay touches Stellar through custodial wallets, the payer's own Freighter wall
 **CI / Deployment**
 
 - GitHub Actions (`.github/workflows/ci.yml`): install → Prisma generate/migrate → typecheck → lint → format check → `pnpm audit --prod` → unit/integration tests (Vitest) → build → Playwright install + e2e → report upload.
-- Railway (`railway.json` + `Dockerfile`): Dockerfile-based build, `pnpm prisma migrate deploy && pnpm invites:copy && pnpm prisma db seed` as the pre-deploy command, separate `web` (`pnpm start`, `/api/health` healthcheck) and `worker` (`pnpm worker:start`, always-restart) services from one image.
+- Railway (`railway.json` + `Dockerfile`): Dockerfile-based build, `pnpm run deploy:prepare` as the pre-deploy command, separate `web` (`pnpm start`, `/api/health` healthcheck) and `worker` (`pnpm worker:start`, always-restart) services from one image.
 
 ## How to Run Locally
 
@@ -480,7 +480,7 @@ Required tooling: **Node ≥22**, **pnpm 10.33.0** (`packageManager` field — u
 
 ## Deployment
 
-HeyPay deploys to **Railway** via `railway.json` + a 3-stage `Dockerfile`: a `web` service (`pnpm start`, healthcheck `/api/health`) and a `worker` service (`pnpm worker:start`, always-restart) built from the same image, with `pnpm prisma migrate deploy && pnpm invites:copy && pnpm prisma db seed` running as the `preDeployCommand` against managed Postgres/Redis plugins. The middle step moves an invite list that is still in the old `PILOT_ALLOWED_EMAILS` variable to the database, once, and stops the deploy if it cannot. With `PAYMENT_RAIL=paymongo`, point a PayMongo webhook at `https://<host>/api/webhooks/paymongo` and keep the PayMongo Wallet funded: every merchant payout is paid from it. With `PAYMENT_RAIL=xendit`, point the Xendit dashboard's payout webhook at `https://<host>/api/webhooks/xendit` and keep the Xendit PHP balance funded — every merchant payout is paid from it (the admin health page shows the balance).
+HeyPay deploys to **Railway** via `railway.json` + a 3-stage `Dockerfile`: a `web` service (`pnpm start`, healthcheck `/api/health`) and a `worker` service (`pnpm worker:start`, always-restart) built from the same image, with `pnpm run deploy:prepare` running as the `preDeployCommand` against managed Postgres/Redis plugins. It applies the migrations, then moves an invite list that is still in the old `PILOT_ALLOWED_EMAILS` variable to the database, once, and stops the deploy if it cannot. It has to stay a single command: Railway runs it without a shell, so nothing after an `&&` in `railway.json` would run. Make the first admin once, by hand, with `pnpm prisma db seed` in the Railway console. With `PAYMENT_RAIL=paymongo`, point a PayMongo webhook at `https://<host>/api/webhooks/paymongo` and keep the PayMongo Wallet funded: every merchant payout is paid from it. With `PAYMENT_RAIL=xendit`, point the Xendit dashboard's payout webhook at `https://<host>/api/webhooks/xendit` and keep the Xendit PHP balance funded — every merchant payout is paid from it (the admin health page shows the balance).
 
 CI (`.github/workflows/ci.yml`) runs on pushes to `main` and on pull requests, gating on typecheck/lint/format/audit/Vitest/build/Playwright e2e; it does not itself deploy.
 

@@ -1,8 +1,8 @@
 /**
  * Moves the pilot's invite list from PILOT_ALLOWED_EMAILS into the PilotInvite
- * table, which is all the app reads. Runs before every deploy (railway.json), on
- * both services, and does its work once: a second copy would bring back someone
- * an admin has removed.
+ * table, which is all the app reads. Runs before every deploy (deploy:prepare in
+ * package.json), on both services, and does its work once: a second copy would
+ * bring back someone an admin has removed.
  *
  * If it fails the deploy stops, and the version that is live stays live. It says
  * how many addresses there were and never prints one.
@@ -10,7 +10,7 @@
  * The variable stays for a few days, for going back to a version from before the
  * Invites page. That version reads only the variable, so anyone added or removed
  * since has to be put right in it first. Once Railway no longer has it, this file
- * goes too, with its step in railway.json.
+ * goes too, with its step in deploy:prepare.
  */
 import "dotenv/config";
 import { PrismaPg } from "@prisma/adapter-pg";

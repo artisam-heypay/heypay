@@ -5,7 +5,7 @@
     "dockerfilePath": "Dockerfile"
   },
   "deploy": {
-    "preDeployCommand": "pnpm prisma migrate deploy && pnpm invites:copy && pnpm prisma db seed",
+    "preDeployCommand": "pnpm run deploy:prepare",
     "healthcheckTimeout": 120,
     "numReplicas": 1,
     "restartPolicyType": "ON_FAILURE",

@@ -1,19 +1,23 @@
-// Runs the deploy step itself (prisma/copy-invites.ts), as railway.json does.
+// Runs the deploy step itself (prisma/copy-invites.ts), and once the whole command
+// that Railway runs before a deploy.
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { invite, resetDb } from "../helpers/db";
 import { db } from "@/server/db";
 
-function deploy(list: string, env: Record<string, string> = {}) {
+function run([file, ...args]: string[], list: string, env: Record<string, string> = {}) {
   return new Promise<{ code: number; output: string }>((resolve) => {
     execFile(
-      "node",
-      ["--conditions=react-server", "--import", "tsx", "prisma/copy-invites.ts"],
+      file!,
+      args,
       { env: { ...process.env, PILOT_ALLOWED_EMAILS: list, ...env } },
       (err, stdout, stderr) => resolve({ code: Number(err?.code ?? 0), output: stdout + stderr }),
     );
   });
 }
+const COPY = ["node", "--conditions=react-server", "--import", "tsx", "prisma/copy-invites.ts"];
+const deploy = (list: string, env?: Record<string, string>) => run(COPY, list, env);
 const listed = async () =>
   (await db.pilotInvite.findMany({ orderBy: { email: "asc" } })).map((i) => i.email);
 
@@ -33,6 +37,16 @@ describe("moving the invite list to the database", () => {
     await db.pilotInvite.deleteMany();
     expect((await deploy("ana@example.com")).code).toBe(0);
     expect(await listed()).toEqual([]);
+  });
+
+  it("is part of the command Railway runs, which gets no shell", async () => {
+    // Without a shell an `&&` is a word like any other, and what follows it never runs.
+    const { deploy: settings } = JSON.parse(readFileSync("railway.json", "utf8"));
+    const command = settings.preDeployCommand.split(" ");
+    expect((await run(command, "ana@example.com, ben@example")).code).not.toBe(0);
+    expect(await listed()).toEqual([]);
+    expect((await run(command, "ana@example.com")).code).toBe(0);
+    expect(await listed()).toEqual(["ana@example.com"]);
   });
 
   it("copies once when both services deploy at the same moment", async () => {
