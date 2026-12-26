@@ -51,7 +51,10 @@ export function AdminMobileNav() {
               >
                 {item.icon}
               </span>
-              <span className="w-full truncate text-center">{item.label}</span>
+              {/* Smaller than the token: six of these share a phone's width. */}
+              <span className="w-full truncate text-center text-[10px] tracking-normal">
+                {item.label}
+              </span>
             </Link>
           );
         })}

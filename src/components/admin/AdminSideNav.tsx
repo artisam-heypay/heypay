@@ -3,10 +3,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LogoutButton } from "@/components/auth/LogoutButton";
 
-export type AdminNavKey = "overview" | "users" | "merchants" | "payments" | "health";
+export type AdminNavKey = "overview" | "invites" | "users" | "merchants" | "payments" | "health";
 
 export const ADMIN_NAV: Array<{ key: AdminNavKey; label: string; href: string; icon: string }> = [
   { key: "overview", label: "Overview", href: "/admin", icon: "dashboard" },
+  { key: "invites", label: "Invites", href: "/admin/invites", icon: "mail" },
   { key: "users", label: "Users", href: "/admin/users", icon: "group" },
   { key: "merchants", label: "Merchants", href: "/admin/merchants", icon: "storefront" },
   { key: "payments", label: "Payments", href: "/admin/payments", icon: "payments" },

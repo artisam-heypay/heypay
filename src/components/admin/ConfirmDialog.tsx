@@ -17,7 +17,8 @@ export function ConfirmDialog({
   body: string;
   confirmLabel: string;
   tone?: "primary" | "error";
-  onConfirm: () => void;
+  /** Left out when the dialog is inside a form: its button then submits that form. */
+  onConfirm?: () => void;
   onCancel: () => void;
   pending?: boolean;
   /** Anything to fill in before confirming, under the text. */
@@ -50,7 +51,7 @@ export function ConfirmDialog({
           </button>
           <button
             ref={ref}
-            type="button"
+            type={onConfirm ? "button" : "submit"}
             onClick={onConfirm}
             disabled={pending}
             className={`rounded-lg px-stack-lg py-2 text-body-md disabled:opacity-50 ${

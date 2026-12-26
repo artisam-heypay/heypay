@@ -127,6 +127,14 @@ export function invite(email: string): void {
   );
 }
 
+/** Makes every sign-in so far this account's older than a change to the invites allows. */
+export function signedInLongAgo(user: { username: string }): void {
+  sql(
+    `UPDATE "Session" SET "createdAt" = now() - interval '11 minutes' ` +
+      `WHERE "userId" = (SELECT id FROM "User" WHERE username = '${user.username}');`,
+  );
+}
+
 /** Friendbot-funds the signed-in payer's HeyPay wallet and waits until HeyPay sees it. */
 export async function fundPayer(request: APIRequestContext): Promise<void> {
   const res = await request.get("/api/wallet/deposit-address");
