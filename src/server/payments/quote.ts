@@ -7,7 +7,11 @@ import { walletService } from "@/server/stellar/wallet";
 import { escrowAppliesTo, escrowFeeEstimateXlm } from "@/server/stellar/escrow-config";
 import { withRetry } from "@/lib/retry";
 import { AppError, badRequest, conflict, notFound } from "@/lib/errors";
-import type { AssetMismatchCause } from "@/lib/payment-refusal";
+import {
+  isOwnWalletRefusal,
+  type AssetMismatchCause,
+  type PaymentRefusal,
+} from "@/lib/payment-refusal";
 import { assertAssetEnabled, enabledAssets, isIssuedAsset, type PaymentAsset } from "@/lib/assets";
 import { getAssetBalance } from "@/server/wallet/balances";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
@@ -139,18 +143,24 @@ export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteR
     payerPublicKey: own ?? wallet.stellarPublicKey,
   });
   if (!preflight.ok) {
-    throw (
-      (own && ownWalletRouteRefused(asset, preflight.reason)) ??
-      routeRefused(asset, preflight.reason)
-    );
+    const ownRefused = own && ownWalletRouteRefused(asset, preflight.reason);
+    if (ownRefused) {
+      throw await offerHeypayWallet(ownRefused, wallet, input.amountPhp, asset, amountAsset);
+    }
+    throw routeRefused(asset, preflight.reason);
   }
   // The settle job delivers the payer's own asset and nothing else. A converting
   // route means the treasury cannot hold that asset, so there is no way to settle.
   if (preflight.route.mode !== "direct") throw routeRefused(asset, "destination_no_trustline");
 
   const networkFeeXlm = STELLAR_BASE_FEE_XLM;
-  if (own) await assertOwnWalletFunds(own, asset, amountAsset, networkFeeXlm);
-  else await assertFundsAvailable(wallet, asset, amountAsset, networkFeeXlm);
+  if (own) {
+    await assertOwnWalletFunds(own, asset, amountAsset, networkFeeXlm).catch(async (err) => {
+      throw await offerHeypayWallet(err, wallet, input.amountPhp, asset, amountAsset);
+    });
+  } else {
+    await assertFundsAvailable(wallet, asset, amountAsset, networkFeeXlm);
+  }
 
   const payment = await db.$transaction(async (tx) => {
     await tx.exchangeRateSnapshot.create({
@@ -199,6 +209,64 @@ export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteR
     settlementAsset: asset,
     quoteExpiresAt: quote.expiresAt,
   };
+}
+
+/**
+ * A refusal of the payer's own wallet, with the asset their HeyPay wallet could
+ * pay in when there is one, so the payer can switch to it. Any other error is
+ * returned as it is.
+ */
+async function offerHeypayWallet(
+  err: unknown,
+  wallet: { id: string; stellarPublicKey: string },
+  amountPhp: Decimal,
+  asset: PaymentAsset,
+  amountAsset: Decimal,
+): Promise<unknown> {
+  if (!(err instanceof AppError) || !isOwnWalletRefusal(err.details as PaymentRefusal)) return err;
+  const heypayAsset = await heypayPayableAsset(wallet, amountPhp, asset, amountAsset);
+  if (!heypayAsset) return err;
+  return new AppError(err.code, err.message, err.status, {
+    ...(err.details as object),
+    heypayAsset,
+  });
+}
+
+/**
+ * An enabled asset the payer's HeyPay wallet could pay `amountPhp` in, or
+ * undefined when it can pay in none. `firstAsset` is tried first, at the amount
+ * already quoted for it. A check that fails counts as not payable, so this never
+ * hides why the payer's own wallet was refused.
+ */
+async function heypayPayableAsset(
+  wallet: { id: string; stellarPublicKey: string },
+  amountPhp: Decimal,
+  firstAsset: PaymentAsset,
+  firstAmountAsset: Decimal,
+): Promise<PaymentAsset | undefined> {
+  const assets = [firstAsset, ...enabledAssets().filter((a) => a !== firstAsset)];
+  for (const asset of assets) {
+    try {
+      const amountAsset =
+        asset === firstAsset
+          ? firstAmountAsset
+          : phpToAsset(
+              amountPhp,
+              (await rail.getQuote({ sell: asset, buy: "PHP", phpAmount: amountPhp })).rate,
+            );
+      const preflight = await resolveSettlementRoute({
+        asset,
+        amount: amountAsset,
+        payerPublicKey: wallet.stellarPublicKey,
+      });
+      if (!preflight.ok || preflight.route.mode !== "direct") continue;
+      await assertFundsAvailable(wallet, asset, amountAsset, STELLAR_BASE_FEE_XLM);
+      return asset;
+    } catch {
+      // Too little of it, no rate for it, or a balance that cannot be read.
+    }
+  }
+  return undefined;
 }
 
 /**

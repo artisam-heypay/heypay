@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LogoutButton } from "@/components/auth/LogoutButton";
+import { SUPPORT_HREF } from "@/lib/support";
 
 export const MERCHANT_NAV = [
   { href: "/merchant/dashboard", label: "Dashboard", icon: "dashboard" },
@@ -54,12 +55,12 @@ export function SideNav({ businessName }: { businessName: string }) {
         })}
       </nav>
       <div className="mt-stack-lg flex flex-col gap-stack-sm border-t border-outline-variant pt-stack-md">
-        <Link
-          href="/merchant/settings"
+        <a
+          href={SUPPORT_HREF}
           className="flex min-h-11 items-center gap-stack-md px-stack-md py-stack-sm text-body-md text-on-surface-variant hover:bg-surface-container-high"
         >
           <span className="material-symbols-outlined">support_agent</span>Support
-        </Link>
+        </a>
         <LogoutButton className="flex min-h-11 w-full items-center gap-stack-md px-stack-md py-stack-sm text-body-md text-error hover:bg-surface-container-high">
           <span className="material-symbols-outlined">logout</span>Log out
         </LogoutButton>

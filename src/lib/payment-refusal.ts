@@ -4,7 +4,7 @@
 // something about, and what the payer reads for each. The reason travels in the
 // error's `details`, so a screen can offer the next step (a button or a link)
 // next to the message.
-import type { PaymentAsset } from "@/lib/assets";
+import { ALL_ASSETS, type PaymentAsset } from "@/lib/assets";
 
 export type PaymentRefusalReason =
   /** The payer's wallet has no trustline for the asset yet. */
@@ -14,13 +14,28 @@ export type PaymentRefusalReason =
   /** The wallet holds less of the asset than the payment needs. */
   | "insufficient_balance"
   /** The wallet holds too little XLM for the network fees. */
-  | "insufficient_fee";
+  | "insufficient_fee"
+  /** The payer's own wallet holds less of the asset than the payment needs. */
+  | "own_wallet_short"
+  /** The payer's own wallet holds too little XLM for the network fees. */
+  | "own_wallet_short_fee"
+  /** The payer's own wallet cannot hold the asset: no account, or no trustline. */
+  | "own_wallet_cannot_hold";
 
 const REASONS: readonly PaymentRefusalReason[] = [
   "payer_no_trustline",
   "asset_mismatch",
   "insufficient_balance",
   "insufficient_fee",
+  "own_wallet_short",
+  "own_wallet_short_fee",
+  "own_wallet_cannot_hold",
+];
+
+const OWN_WALLET_REASONS: readonly PaymentRefusalReason[] = [
+  "own_wallet_short",
+  "own_wallet_short_fee",
+  "own_wallet_cannot_hold",
 ];
 
 /**
@@ -45,7 +60,14 @@ export type PaymentRefusal = {
   payWith?: PaymentAsset;
   /** Roughly how much XLM the network fees need, for `insufficient_fee`. */
   feeXlm?: string;
+  /** For an own-wallet refusal: an asset the payer's HeyPay wallet could pay this in. */
+  heypayAsset?: PaymentAsset;
 };
+
+/** Whether the payer's own wallet, not their HeyPay wallet, is what cannot pay. */
+export function isOwnWalletRefusal(refusal: PaymentRefusal | null | undefined): boolean {
+  return OWN_WALLET_REASONS.some((r) => r === refusal?.reason);
+}
 
 /** What the payer reads: what is wrong, then what to do about it. */
 export function refusalMessage({ reason, asset, cause, payWith, feeXlm }: PaymentRefusal): string {
@@ -69,6 +91,12 @@ export function refusalMessage({ reason, asset, cause, payWith, feeXlm }: Paymen
       return feeXlm
         ? `Not enough XLM for the network fee — add about ${feeXlm} XLM.`
         : "Not enough XLM for the network fee — add more XLM.";
+    case "own_wallet_short":
+      return `Your wallet does not have enough ${asset} for this payment. Add ${asset} to it, then try again.`;
+    case "own_wallet_short_fee":
+      return "Your wallet needs more XLM for network fees. Add XLM to it, then try again.";
+    case "own_wallet_cannot_hold":
+      return `Your wallet cannot hold ${asset} yet. Add ${asset} to it, then try again.`;
   }
 }
 
@@ -85,9 +113,16 @@ export function readRefusal(body: unknown, fallback: string): RefusedRequest {
   const details = error?.details as Partial<PaymentRefusal> | null | undefined;
   const reason = REASONS.find((r) => r === details?.reason);
   if (!reason || typeof details?.asset !== "string") return { message, refusal: null };
+  const heypayAsset = ALL_ASSETS.find((a) => a === details.heypayAsset);
   return {
     message,
-    refusal: { reason, asset: details.asset, payWith: details.payWith, feeXlm: details.feeXlm },
+    refusal: {
+      reason,
+      asset: details.asset,
+      payWith: details.payWith,
+      feeXlm: details.feeXlm,
+      ...(heypayAsset && { heypayAsset }),
+    },
   };
 }
 

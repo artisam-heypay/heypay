@@ -330,6 +330,8 @@ export function Scanner({
           currentAsset={refused.asset}
           busy={busy}
           onPayWith={(asset) => void quoteAndGo(refused.target, refused.amountPhp, asset)}
+          onRetry={() => void quoteAndGo(refused.target, refused.amountPhp)}
+          onUseHeypayWallet={() => void quoteAndGo(refused.target, refused.amountPhp)}
         />
       )}
       {refused && !amountFromCode && (

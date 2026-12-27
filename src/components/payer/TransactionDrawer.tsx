@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { formatDayTime } from "@/lib/dates";
 import { dec } from "@/lib/money";
 import { Icon, StatusBadge } from "@/components/ui";
 import { EscrowRefundPanel, type EscrowRefund } from "./EscrowRefundPanel";
@@ -212,7 +213,7 @@ export function TransactionDrawer({
                   <li key={i} className="flex items-center justify-between gap-stack-md">
                     <StatusBadge status={e.toStatus as never} label={e.toStatus} />
                     <span className="text-body-sm text-on-surface-variant">
-                      {new Date(e.createdAt).toLocaleString()}
+                      {formatDayTime(e.createdAt)}
                     </span>
                   </li>
                 ))}

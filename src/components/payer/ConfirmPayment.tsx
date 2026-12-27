@@ -381,6 +381,8 @@ export function ConfirmPayment(props: {
           currentAsset={props.asset}
           busy={switching}
           onPayWith={switchAsset}
+          onRetry={() => void switchAsset(refused.refusal?.asset ?? props.asset)}
+          onUseHeypayWallet={(asset) => void switchAsset(asset)}
         />
       )}
 

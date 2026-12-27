@@ -14,6 +14,7 @@ import { TransactionsTable } from "@/components/merchant/TransactionsTable";
 import { BusinessSummaryCard } from "@/components/merchant/BusinessSummaryCard";
 import { LiveQrCard } from "@/components/merchant/LiveQrCard";
 import { SUPPORTED_BANKS } from "@/server/merchant/banks";
+import { SUPPORT_HREF } from "@/lib/support";
 
 export default async function MerchantDashboard({
   searchParams,
@@ -79,12 +80,12 @@ export default async function MerchantDashboard({
             <p className="text-body-sm text-on-surface-variant">
               Our team is here for settlement or QR questions.
             </p>
-            <Link
-              href="/merchant/settings"
+            <a
+              href={SUPPORT_HREF}
               className="inline-flex min-h-11 items-center self-start text-body-sm font-medium text-primary"
             >
               Contact support
-            </Link>
+            </a>
           </div>
         </div>
       </div>

@@ -64,7 +64,7 @@ export async function assertOwnWalletFunds(
   if (available.lessThan(amountAsset)) {
     throw conflict(
       `Your wallet has ${available.toFixed(7)} ${asset} to spend. ` +
-        `This payment needs ${amountAsset.toFixed(7)} ${asset}.`,
+        `This payment needs ${amountAsset.toFixed(7)} ${asset}. Add ${asset} to it, then try again.`,
       {
         asset,
         reason: "own_wallet_short",

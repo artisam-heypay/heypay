@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Icon } from "@/components/ui";
 import { LogoutButton } from "@/components/auth/LogoutButton";
+import { SUPPORT_HREF } from "@/lib/support";
 import { PAYER_NAV_ITEMS } from "./nav-items";
 
 export function SideNav({ username }: { username: string }) {
@@ -53,7 +54,7 @@ export function SideNav({ username }: { username: string }) {
           {username}
         </span>
         <a
-          href="/support"
+          href={SUPPORT_HREF}
           className="flex min-h-11 items-center gap-stack-md rounded-lg px-stack-md py-2 text-body-md text-on-surface-variant hover:bg-surface-container-high"
         >
           <Icon name="support_agent" />

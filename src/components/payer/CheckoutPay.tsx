@@ -77,6 +77,7 @@ export function CheckoutPay({
           currentAsset={refused.asset}
           busy={busy}
           onPayWith={(asset) => void start(asset)}
+          onUseHeypayWallet={() => void start()}
         />
       )}
       <Button type="button" disabled={busy} onClick={() => void start()} className="py-3">
