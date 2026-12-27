@@ -315,6 +315,34 @@ describe("ConfirmPayment for a payer who pays from their own wallet", () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
+  it("switches to the HeyPay wallet when theirs is short, and quotes in the asset it can pay", async () => {
+    const fetchMock = mockApi({
+      "/api/payments/quote": [
+        refused(
+          409,
+          "Your wallet has 0.0000000 USDC to spend. This payment needs 1.6041066 USDC.",
+          {
+            reason: "own_wallet_short",
+            asset: "USDC",
+            heypayAsset: "XLM",
+          },
+        ),
+        { status: 200, body: { paymentId: "p2" } },
+      ],
+      "/api/wallet/external": [{ status: 200, body: { walletMode: "CUSTODIAL" } }],
+    });
+    renderOwn();
+
+    await userEvent.click(screen.getByRole("radio", { name: /USDC/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Use HeyPay wallet" }));
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith("/payer/pay/p2/confirm"));
+    const patch = fetchMock.mock.calls.find(([url]) => url === "/api/wallet/external");
+    expect(patch?.[1]).toMatchObject({ method: "PATCH" });
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ walletMode: "CUSTODIAL" });
+    expect(quotedAssets(fetchMock)).toEqual(["USDC", "XLM"]);
+  });
+
   it("has the payer sign in Freighter and sends what they signed, with no custodial confirm", async () => {
     const fetchMock = mockApi({
       "/api/payments/p1/prepare": [{ status: 200, body: INSTRUCTIONS }],

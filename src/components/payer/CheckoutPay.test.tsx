@@ -47,4 +47,31 @@ describe("CheckoutPay", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("This order is already paid.");
     expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
   });
+
+  it("switches a payer whose own wallet is short to the HeyPay wallet, then quotes again", async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        reply(
+          {
+            error: {
+              message: "Your wallet has 1.0000000 XLM to spend. This payment needs 10.0000000 XLM.",
+              details: { reason: "own_wallet_short", asset: "XLM", heypayAsset: "XLM" },
+            },
+          },
+          false,
+        ),
+      )
+      .mockResolvedValueOnce(reply({ walletMode: "CUSTODIAL" }))
+      .mockResolvedValue(reply({ paymentId: "p3" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue to pay" }));
+    // The page's own button retries, so the notice adds no second one.
+    expect(await screen.findAllByRole("button", { name: "Try again" })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Use HeyPay wallet" }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/payer/pay/p3/confirm"));
+    expect(fetchMock.mock.calls[1]![0]).toBe("/api/wallet/external");
+    expect(fetchMock.mock.calls[1]![1]).toMatchObject({ method: "PATCH" });
+    expect(sent(1)).toEqual({ walletMode: "CUSTODIAL" });
+    expect(sent(2)).toEqual({ checkoutId: "chk_1", chooseAsset: true });
+  });
 });
