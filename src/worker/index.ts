@@ -15,6 +15,9 @@ import { processDepositPollJob } from "@/server/queue/jobs/deposit-poller";
 import { processReconcileJob } from "@/server/queue/jobs/reconcile";
 import { processWalletActivateJob } from "@/server/queue/jobs/wallet-activate";
 import { processMerchantPaidEmailJob } from "@/server/queue/jobs/merchant-paid-email";
+import { enabledAssets } from "@/lib/assets";
+import { recordAssetRates } from "@/server/payments/rate";
+import { isAssetConfigured } from "@/server/stellar/assets";
 import { ensureBucket } from "@/server/storage/s3";
 import { captureException } from "@/server/observability/error-tracking";
 import { flushLogs, startLogShipping } from "@/server/observability/logs";
@@ -47,6 +50,10 @@ async function main() {
   const reconcileWorker = new Worker(
     QUEUE_NAMES.reconcile,
     async () => {
+      // The rates the wallets compare with a day later. Never in the way of reconciling.
+      await recordAssetRates(enabledAssets().filter(isAssetConfigured)).catch((err) =>
+        captureException(err, { source: "worker", queue: QUEUE_NAMES.reconcile }),
+      );
       await processReconcileJob();
     },
     { connection: bullConnection, concurrency: 1 },

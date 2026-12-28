@@ -10,7 +10,7 @@ import { payerNavItems } from "./nav-items";
 export function SideNav({ username, swaps }: { username: string; swaps: boolean }) {
   const pathname = usePathname();
   return (
-    <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col bg-surface-container-low px-stack-md py-stack-lg lg:flex">
+    <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-outline-variant bg-surface-container-lowest px-stack-md py-stack-lg lg:flex">
       <Link
         href="/payer/dashboard"
         className="mb-stack-lg inline-flex min-h-11 items-center self-start rounded-lg px-stack-sm"
@@ -20,7 +20,7 @@ export function SideNav({ username, swaps }: { username: string; swaps: boolean 
 
       <Link
         href="/payer/scan"
-        className="mb-stack-lg inline-flex min-h-11 items-center justify-center gap-stack-sm rounded-full bg-primary px-stack-lg py-3 font-display font-bold text-on-primary shadow-lg shadow-primary/20 transition-[filter] hover:brightness-110"
+        className="mb-stack-lg inline-flex min-h-11 items-center justify-center gap-stack-sm rounded-full bg-ink px-stack-lg py-3 font-display font-bold text-on-ink transition-colors hover:bg-ink-raised"
       >
         Scan to Pay
         <Icon name="qr_code_scanner" />
@@ -38,7 +38,7 @@ export function SideNav({ username, swaps }: { username: string; swaps: boolean 
                 "flex min-h-11 items-center gap-stack-md rounded-lg px-stack-md py-2 text-body-md",
                 active
                   ? "bg-primary-container font-bold text-on-primary-container"
-                  : "text-on-surface-variant hover:bg-surface-container-high",
+                  : "text-on-surface-variant hover:bg-surface-container-low",
               )}
             >
               <Icon name={item.icon} filled={active} />
@@ -49,12 +49,10 @@ export function SideNav({ username, swaps }: { username: string; swaps: boolean 
       </nav>
 
       <div className="mt-stack-lg flex flex-col gap-stack-sm border-t border-outline-variant pt-stack-md">
-        <span className="px-stack-md text-label-md uppercase text-on-surface-variant">
-          {username}
-        </span>
+        <span className="px-stack-md text-label-md text-on-surface-variant">{username}</span>
         <a
           href={SUPPORT_HREF}
-          className="flex min-h-11 items-center gap-stack-md rounded-lg px-stack-md py-2 text-body-md text-on-surface-variant hover:bg-surface-container-high"
+          className="flex min-h-11 items-center gap-stack-md rounded-lg px-stack-md py-2 text-body-md text-on-surface-variant hover:bg-surface-container-low"
         >
           <Icon name="support_agent" />
           Support

@@ -12,7 +12,7 @@ export function ScanFrame({ live, children }: { live: boolean; children: ReactNo
       {children}
       {!live && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-stack-sm p-stack-lg text-center">
-          <Icon name="qr_code_scanner" className="text-6xl text-primary" />
+          <Icon name="qr_code_scanner" className="text-6xl text-primary-ink" />
           <p className="max-w-60 text-body-md text-on-surface-variant">
             Turn on the camera, then hold the shop&apos;s code inside this square.
           </p>

@@ -31,14 +31,14 @@ export function ErrorScreen({
         <BrandLockup />
       </Link>
       <div className="tonal-card flex flex-col gap-stack-md rounded-xl p-margin-mobile lg:p-margin-desktop">
-        <Icon name={icon} className="text-5xl text-primary" />
-        <p className="text-label-md uppercase text-on-surface-variant">Error {code}</p>
+        <Icon name={icon} className="text-5xl text-primary-ink" />
+        <p className="text-label-md text-on-surface-variant">Error {code}</p>
         <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">{title}</h1>
         <p className="text-body-md text-on-surface-variant">{children}</p>
         <div className="mt-stack-sm flex flex-wrap items-center gap-stack-md">
           <Link
             href={home.href}
-            className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-primary px-stack-lg py-3 font-display font-bold text-on-primary shadow-lg shadow-primary/20"
+            className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-primary px-stack-lg py-3 font-display font-bold text-on-primary"
           >
             {home.label}
             <Icon name="arrow_forward" />

@@ -164,7 +164,7 @@ export function SettingsForms({
   const hasCurrentBank = Boolean(currentBankName && currentLast4);
 
   return (
-    <div className="grid grid-cols-1 items-start gap-stack-lg lg:grid-cols-2">
+    <div className="-mb-stack-lg gap-stack-lg *:mb-stack-lg *:break-inside-avoid lg:columns-2">
       <Section title="Business identity">
         <FloatingInput
           id="businessName"
@@ -197,7 +197,7 @@ export function SettingsForms({
             {logoKey ? (
               <ShopLogo logoKey={logoKey} />
             ) : (
-              <Icon name="image" className="text-primary" />
+              <Icon name="image" className="text-primary-ink" />
             )}
             {busy.logo ? "Saving logo…" : logoKey ? "Replace logo" : "Upload logo"}
             <input
@@ -247,7 +247,7 @@ export function SettingsForms({
           </p>
         )}
         <div className="flex flex-col gap-1">
-          <label htmlFor="settBankCode" className="text-label-md uppercase text-on-surface-variant">
+          <label htmlFor="settBankCode" className="text-label-md text-on-surface-variant">
             Bank or e-wallet
           </label>
           <select
@@ -309,7 +309,7 @@ export function SettingsForms({
           <Notice tone={note.bank.kind === "ok" ? "ok" : "error"}>{note.bank.text}</Notice>
         )}
         {confirmingBank ? (
-          <div className="flex flex-col gap-stack-sm rounded-lg border border-secondary/40 bg-secondary-container/30 p-stack-md">
+          <div className="flex flex-col gap-stack-sm rounded-lg border border-primary/40 bg-tint p-stack-md">
             <p className="font-display text-body-md font-bold text-on-surface">
               Send your pesos to {selectedBank?.name ?? bankCode} ••••{" "}
               {accountNumber.slice(-4) || currentLast4}?
@@ -362,7 +362,7 @@ export function SettingsForms({
           </p>
         )}
         {pendingQr ? (
-          <div className="flex flex-col gap-stack-sm rounded-lg border border-secondary/40 bg-secondary-container/30 p-stack-md">
+          <div className="flex flex-col gap-stack-sm rounded-lg border border-primary/40 bg-tint p-stack-md">
             <p className="font-display text-body-md font-bold text-on-surface">
               Use this as your shop&apos;s QR code?
             </p>
@@ -393,7 +393,7 @@ export function SettingsForms({
               busy.qr ? "cursor-wait opacity-60" : ""
             }`}
           >
-            <Icon name="qr_code_scanner" className="text-primary" />
+            <Icon name="qr_code_scanner" className="text-primary-ink" />
             {busy.qr ? "Reading QRPH…" : "Re-link QRPH"}
             <input
               ref={qrInputRef}

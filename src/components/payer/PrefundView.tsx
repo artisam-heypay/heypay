@@ -66,7 +66,7 @@ export function PrefundView({
       />
 
       <div>
-        <p className="text-label-md uppercase text-on-surface-variant">{current.asset} Balance</p>
+        <p className="text-label-md text-on-surface-variant">{current.asset} Balance</p>
         <MoneyAmount
           xlm={dec(current.balance)}
           asset={current.asset}

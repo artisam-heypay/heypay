@@ -41,7 +41,7 @@ export function GoogleButton({
 
 export function OrDivider({ label }: { label: string }) {
   return (
-    <div className="flex items-center gap-stack-sm text-label-md uppercase text-on-surface-variant">
+    <div className="flex items-center gap-stack-sm text-label-md text-on-surface-variant">
       <span className="h-px flex-1 bg-outline-variant" />
       {label}
       <span className="h-px flex-1 bg-outline-variant" />

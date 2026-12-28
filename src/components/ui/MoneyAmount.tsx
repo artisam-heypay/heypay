@@ -22,10 +22,10 @@ export function MoneyAmount({
 }) {
   const cryptoCls =
     size === "display"
-      ? "text-headline-lg text-primary sm:text-display-lg"
+      ? "text-headline-lg text-primary-ink sm:text-display-lg"
       : size === "row"
         ? "whitespace-nowrap text-mono-data font-bold"
-        : "text-headline-md text-primary font-mono";
+        : "text-headline-md text-primary-ink font-mono";
   const phpCls =
     size === "display"
       ? "text-headline-md text-on-surface-variant"

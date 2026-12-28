@@ -20,7 +20,7 @@ it("renders customer, amounts, and a status badge", () => {
   render(<TransactionsTable items={[row]} />);
   expect(screen.getByText("juan")).toBeInTheDocument();
   expect(screen.getAllByText("18.75 XLM").length).toBeGreaterThan(0);
-  expect(screen.getAllByText("₱148.50").length).toBeGreaterThan(0);
+  expect(screen.getAllByText("+₱148.50").length).toBeGreaterThan(0);
   expect(screen.getByText("Paid to account")).toBeInTheDocument();
 });
 

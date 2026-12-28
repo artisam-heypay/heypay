@@ -36,7 +36,7 @@ export function TransactionFilters({
 
   return (
     <form className="grid grid-cols-2 gap-stack-sm sm:flex sm:flex-wrap sm:items-end sm:gap-stack-md">
-      <label className="col-span-2 flex flex-col gap-1 text-label-md uppercase text-on-surface-variant sm:col-span-1">
+      <label className="col-span-2 flex flex-col gap-1 text-label-md text-on-surface-variant sm:col-span-1">
         Status
         <select
           value={status ?? ""}
@@ -50,7 +50,7 @@ export function TransactionFilters({
           ))}
         </select>
       </label>
-      <label className="flex flex-col gap-1 text-label-md uppercase text-on-surface-variant">
+      <label className="flex flex-col gap-1 text-label-md text-on-surface-variant">
         From
         <input
           type="date"
@@ -59,7 +59,7 @@ export function TransactionFilters({
           className="min-h-11 w-full rounded-lg border border-outline bg-surface-container-lowest px-stack-sm text-body-md sm:px-stack-md"
         />
       </label>
-      <label className="flex flex-col gap-1 text-label-md uppercase text-on-surface-variant">
+      <label className="flex flex-col gap-1 text-label-md text-on-surface-variant">
         To
         <input
           type="date"

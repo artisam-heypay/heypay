@@ -107,6 +107,7 @@ describe("getMerchantEarnings", () => {
     await settled(merchant.id, "100.00", hoursAgo(24 * 8)); // previous week
     const e = await getMerchantEarnings(merchant.id, "1w", NOW);
     expect(e.changePct).toBe(50);
+    expect(e.changePhp).toBe("50.00");
     expect((await getMerchantEarnings(merchant.id, "all", NOW)).changePct).toBeNull();
   });
 

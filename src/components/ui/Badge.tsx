@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import type { StatusTone } from "@/lib/payment-status";
 
 const TONE: Record<StatusTone, { chip: string; dot: string }> = {
-  settled: { chip: "bg-primary/10 text-primary-ink", dot: "bg-primary" },
-  pending: { chip: "bg-secondary/10 text-secondary-ink", dot: "bg-secondary" },
+  settled: { chip: "bg-gain-container text-gain", dot: "bg-gain" },
+  pending: { chip: "bg-tint text-primary-ink", dot: "bg-tertiary" },
   failed: { chip: "bg-error/10 text-error", dot: "bg-error" },
   neutral: { chip: "bg-surface-container-high text-on-surface-variant", dot: "bg-outline" },
 };
@@ -23,7 +23,7 @@ export function Badge({
   return (
     <span
       className={clsx(
-        "inline-flex items-center gap-stack-sm whitespace-nowrap rounded-full px-3 py-1 text-label-md uppercase",
+        "inline-flex items-center gap-stack-sm whitespace-nowrap rounded-full px-3 py-1 text-label-md",
         TONE[tone].chip,
       )}
     >

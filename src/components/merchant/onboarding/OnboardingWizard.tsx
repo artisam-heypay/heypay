@@ -244,9 +244,7 @@ export function OnboardingWizard({
   return (
     <div className="grid gap-margin-desktop lg:grid-cols-[1fr_320px]">
       <div className="tonal-card rounded-xl p-stack-lg lg:p-margin-desktop">
-        <p className="mb-stack-sm text-label-md uppercase text-on-surface-variant">
-          Step {step} of 4
-        </p>
+        <p className="mb-stack-sm text-label-md text-on-surface-variant">Step {step} of 4</p>
         <ProgressBar step={step} />
 
         {error && (
@@ -307,7 +305,7 @@ export function OnboardingWizard({
               </p>
               {testMode && (
                 <div className="rounded-lg border border-primary/30 bg-primary-container/20 p-stack-md">
-                  <p className="mb-stack-sm text-label-md uppercase text-primary-ink">
+                  <p className="mb-stack-sm text-label-md text-primary-ink">
                     Test settlement account
                   </p>
                   <p className="text-body-sm text-on-surface-variant">
@@ -326,7 +324,7 @@ export function OnboardingWizard({
                 </div>
               )}
               <fieldset aria-describedby={fieldErrors.bankCode ? "bankCode-error" : undefined}>
-                <legend className="mb-stack-sm text-label-md uppercase text-on-surface-variant">
+                <legend className="mb-stack-sm text-label-md text-on-surface-variant">
                   Bank or e-wallet
                 </legend>
                 <div className="grid grid-cols-2 gap-stack-md">
@@ -345,7 +343,7 @@ export function OnboardingWizard({
                       />
                       <Icon
                         name={b.kind === "wallet" ? "account_balance_wallet" : "account_balance"}
-                        className="shrink-0 text-primary"
+                        className="shrink-0 text-primary-ink"
                       />
                       {/* The icon sits above the name on a phone, so a long name wraps
                           between words inside the tile instead of running past its edge. */}
@@ -414,7 +412,7 @@ export function OnboardingWizard({
                   fieldErrors.qrph ? "border-error" : "border-outline-variant"
                 } ${busy ? "cursor-wait opacity-60" : ""}`}
               >
-                <Icon name="qr_code_scanner" className="text-4xl text-primary" />
+                <Icon name="qr_code_scanner" className="text-4xl text-primary-ink" />
                 <span className="text-body-md">
                   {busy
                     ? "Reading QRPH…"
@@ -501,7 +499,7 @@ export function OnboardingWizard({
               type="button"
               disabled={busy}
               onClick={step === 1 ? submitStep1 : step === 2 ? submitStep2 : submitStep3}
-              className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-secondary px-stack-lg py-stack-sm font-display text-body-md font-semibold text-on-secondary transition-transform hover:-translate-y-0.5 disabled:opacity-60"
+              className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-ink px-stack-lg py-stack-sm font-display text-body-md font-semibold text-on-ink transition-transform hover:-translate-y-0.5 disabled:opacity-60"
             >
               {busy ? "Saving…" : "Continue"}
               <Icon name="arrow_forward" />
@@ -511,7 +509,7 @@ export function OnboardingWizard({
               type="button"
               disabled={busy}
               onClick={goLive}
-              className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-primary px-stack-lg py-stack-sm font-display text-body-md font-semibold text-on-primary shadow-lg shadow-primary/20 disabled:opacity-60"
+              className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-primary px-stack-lg py-stack-sm font-display text-body-md font-semibold text-on-primary disabled:opacity-60"
             >
               {busy
                 ? requiresApproval
@@ -545,7 +543,7 @@ function Row({ label, value }: { label: string; value: string }) {
   // A long value moves under its label instead of running into it.
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-stack-md gap-y-1 rounded-lg bg-surface-container-low px-stack-md py-stack-sm">
-      <dt className="shrink-0 text-label-md uppercase text-on-surface-variant">{label}</dt>
+      <dt className="shrink-0 text-label-md text-on-surface-variant">{label}</dt>
       <dd className="min-w-0 font-mono text-mono-data text-on-surface [overflow-wrap:anywhere]">
         {value}
       </dd>

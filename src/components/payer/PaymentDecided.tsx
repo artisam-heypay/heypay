@@ -45,7 +45,7 @@ export function PaymentDecided({
         )}
         <Link
           href="/payer/scan"
-          className="inline-flex min-h-11 items-center rounded-full border-2 border-primary px-stack-lg py-3 font-display font-bold text-primary hover:bg-primary/5"
+          className="inline-flex min-h-11 items-center rounded-full border-2 border-primary px-stack-lg py-3 font-display font-bold text-primary-ink hover:bg-primary/5"
         >
           New payment
         </Link>

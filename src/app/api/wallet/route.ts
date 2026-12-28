@@ -17,6 +17,7 @@ export const GET = route(async () => {
     rate: t.rate?.toFixed(8) ?? null,
     // Numeric, for arithmetic. `approxPhp` below stays a display string.
     valuePhp: t.valuePhp?.toFixed(2) ?? null,
+    dayChangePhp: t.dayChangePhp?.toFixed(2) ?? null,
     approxPhp: t.valuePhp ? displayPhp(t.valuePhp) : null,
     canReceive: t.canReceive,
   }));
@@ -27,6 +28,7 @@ export const GET = route(async () => {
     publicKey: holdings.publicKey,
     assets,
     totalPhp: holdings.totalPhp.toFixed(2),
+    dayChangePhp: holdings.dayChangePhp?.toFixed(2) ?? null,
     hasUnpricedBalance: holdings.hasUnpricedBalance,
     // Flat XLM fields kept for clients that predate multi-asset support.
     balanceXlm: xlm?.balance ?? "0.0000000",

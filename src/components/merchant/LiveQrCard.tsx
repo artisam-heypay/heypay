@@ -13,7 +13,7 @@ export function LiveQrCard({ payoutTo }: { payoutTo: string }) {
       className="flex flex-col gap-stack-md rounded-xl border border-primary/30 bg-primary-container/30 p-stack-lg lg:flex-row lg:items-center lg:justify-between"
     >
       <div className="flex items-start gap-stack-md">
-        <Icon name="verified" filled className="text-4xl text-primary" />
+        <Icon name="verified" filled className="text-4xl text-primary-ink" />
         <div className="flex flex-col gap-1">
           <h2 id="live-qr-heading" className="font-display text-headline-md text-on-surface">
             You&apos;re live — print your QR

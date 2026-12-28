@@ -1,6 +1,8 @@
 import { clsx } from "clsx";
+import sprite from "@/assets/icons.svg";
 import type { IconName } from "@/lib/icons";
 
+/** One icon from the sprite. It takes the text colour, and its size from the font size. */
 export function Icon({
   name,
   filled = false,
@@ -13,11 +15,13 @@ export function Icon({
   "aria-hidden"?: boolean;
 }) {
   return (
-    <span
+    <svg
+      viewBox="0 0 256 256"
+      fill="currentColor"
       aria-hidden={ariaHidden}
-      className={clsx("material-symbols-outlined select-none", filled && "icon-filled", className)}
+      className={clsx("icon", className)}
     >
-      {name}
-    </span>
+      <use href={`${sprite.src}#${name}${filled ? "-filled" : ""}`} />
+    </svg>
   );
 }

@@ -11,7 +11,7 @@ const HIDDEN_ON = /^\/payer\/pay\/[^/]+\/confirm$/;
 
 // Three links share the half of the bar after the scan button, which leaves each
 // 44px on the smallest phones, so the labels shrink with the screen from 12px to 10px.
-const LABEL = "text-[clamp(10px,3.05vw,12px)]/4";
+const LABEL = "min-[360px]:whitespace-nowrap text-[clamp(10px,3.05vw,12px)]/4 tracking-tight";
 
 export function MobileNav({ swaps }: { swaps: boolean }) {
   const pathname = usePathname();
@@ -20,7 +20,7 @@ export function MobileNav({ swaps }: { swaps: boolean }) {
   return (
     <nav
       aria-label="Payer"
-      className="fixed inset-x-0 bottom-0 bg-surface-container-lowest shadow-[0_-4px_16px_rgba(0,0,0,0.06)] z-30 grid h-16 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center border-t border-outline-variant lg:hidden"
+      className="fixed inset-x-0 bottom-0 bg-surface-container-lowest z-30 grid h-16 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center border-t border-outline-variant lg:hidden"
     >
       <NavSide items={items.slice(0, 2)} pathname={pathname} />
 
@@ -32,7 +32,7 @@ export function MobileNav({ swaps }: { swaps: boolean }) {
           LABEL,
         )}
       >
-        <span className="flex h-14 w-14 items-center justify-center rounded-full bg-primary text-on-primary shadow-lg shadow-primary/30">
+        <span className="flex h-14 w-14 items-center justify-center rounded-full bg-primary text-on-primary">
           <Icon name="qr_code_scanner" className="text-3xl" />
         </span>
         Pay
@@ -46,7 +46,7 @@ export function MobileNav({ swaps }: { swaps: boolean }) {
 /** The links on one side of the scan button, which stays in the middle of the bar. */
 function NavSide({ items, pathname }: { items: PayerNavItem[]; pathname: string }) {
   return (
-    <div className="grid auto-cols-fr grid-flow-col">
+    <div className="flex justify-evenly">
       {items.map((item) => (
         <NavLink key={item.href} item={item} pathname={pathname} />
       ))}
@@ -66,7 +66,7 @@ function NavLink({ item, pathname }: { item: PayerNavItem; pathname: string }) {
         active ? "text-primary-ink" : "text-on-surface-variant",
       )}
     >
-      <Icon name={item.icon} filled={active} className={active ? "text-primary" : ""} />
+      <Icon name={item.icon} filled={active} className={active ? "text-primary-ink" : ""} />
       {item.label}
     </Link>
   );

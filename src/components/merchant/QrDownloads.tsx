@@ -10,7 +10,7 @@ export function QrDownloads() {
       <a
         href="/api/merchant/qr/download?format=pdf"
         download
-        className={`${LINK} bg-primary text-on-primary shadow-lg shadow-primary/20`}
+        className={`${LINK} bg-primary text-on-primary`}
       >
         <Icon name="print" />
         Download PDF
@@ -18,7 +18,7 @@ export function QrDownloads() {
       <a
         href="/api/merchant/qr/download?format=png"
         download
-        className={`${LINK} border-2 border-primary text-primary`}
+        className={`${LINK} border-2 border-primary text-primary-ink`}
       >
         <Icon name="image" />
         Download PNG

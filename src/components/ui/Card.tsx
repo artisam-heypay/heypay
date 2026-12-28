@@ -10,14 +10,10 @@ export function Card({
   className?: string;
   children: ReactNode;
 }) {
-  return (
-    <As className={clsx("rounded-xl bg-surface-container-lowest p-stack-lg", className)}>
-      {children}
-    </As>
-  );
+  return <As className={clsx("tonal-card rounded-xl p-stack-lg", className)}>{children}</As>;
 }
 
-// Cyan-tinted elevation per BRAND §5 via the `.tonal-card` component utility in globals.css.
+// The same card, by the name the older screens use, via the `.tonal-card` component utility in globals.css.
 export function TonalCard({
   as: As = "div",
   className,

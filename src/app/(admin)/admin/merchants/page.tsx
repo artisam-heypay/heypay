@@ -78,7 +78,7 @@ export default async function AdminMerchantsPage({
       <div className="mt-stack-lg tonal-card overflow-hidden rounded-lg">
         <div
           aria-hidden
-          className="hidden bg-surface-container-low px-stack-md py-3 text-left text-label-md uppercase text-on-surface-variant md:grid md:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.3fr)] md:items-center md:gap-stack-md"
+          className="hidden bg-surface-container-low px-stack-md py-3 text-left text-label-md text-on-surface-variant md:grid md:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.3fr)] md:items-center md:gap-stack-md"
         >
           <span>Business</span>
           <span>Owner</span>

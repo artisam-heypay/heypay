@@ -103,7 +103,7 @@ export function DepositCard({
             Waiting for your money. This page updates by itself.
           </p>
           <div className="mt-stack-md flex items-start gap-stack-sm rounded-lg bg-surface-container p-stack-md text-body-sm text-on-surface-variant">
-            <Icon name="info" className="text-primary" />
+            <Icon name="info" className="text-primary-ink" />
             <span>
               Send only {asset} on the Stellar network. No memo is required.{" "}
               {asset === "XLM"

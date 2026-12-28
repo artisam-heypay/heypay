@@ -54,7 +54,7 @@ export function UserActiveToggle({
         onClick={() => (active ? setConfirmDeactivate(true) : toggle())}
         disabled={pending}
         aria-label={`${active ? "Deactivate" : "Activate"} ${username}`}
-        className={`inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border px-stack-md py-2 text-label-md uppercase disabled:opacity-50 ${
+        className={`inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border px-stack-md py-2 text-label-md disabled:opacity-50 ${
           active
             ? "border-error/40 bg-error/5 text-error hover:bg-error/15"
             : "border-primary-ink/40 bg-primary/5 text-primary-ink hover:bg-primary/15"

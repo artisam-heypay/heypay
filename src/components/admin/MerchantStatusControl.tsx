@@ -78,7 +78,7 @@ export function MerchantStatusControl({
               onClick={() => change("ACTIVE")}
               disabled={pending}
               aria-label={`Activate ${businessName}`}
-              className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-primary-ink/40 bg-primary/5 px-stack-md py-2 text-label-md uppercase text-primary-ink hover:bg-primary/15 disabled:opacity-50"
+              className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-primary-ink/40 bg-primary/5 px-stack-md py-2 text-label-md text-primary-ink hover:bg-primary/15 disabled:opacity-50"
             >
               Activate
             </button>
@@ -91,7 +91,7 @@ export function MerchantStatusControl({
             onClick={() => setConfirmSuspend(true)}
             disabled={pending}
             aria-label={`Suspend ${businessName}`}
-            className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-error/40 bg-error/5 px-stack-md py-2 text-label-md uppercase text-error hover:bg-error/15 disabled:opacity-50"
+            className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-error/40 bg-error/5 px-stack-md py-2 text-label-md text-error hover:bg-error/15 disabled:opacity-50"
           >
             Suspend
           </button>

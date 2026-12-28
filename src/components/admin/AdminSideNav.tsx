@@ -36,11 +36,11 @@ export function AdminSideNav({ active }: { active?: AdminNavKey }) {
   return (
     <nav
       aria-label="Admin"
-      className="fixed inset-y-0 left-0 hidden w-64 flex-col bg-surface-container-low p-stack-md lg:flex"
+      className="fixed inset-y-0 left-0 hidden w-64 flex-col border-r border-outline-variant bg-surface-container-lowest p-stack-md lg:flex"
     >
       <div className="flex items-center gap-stack-sm px-stack-sm py-stack-md">
         <BrandLockup />
-        <span className="ml-stack-sm rounded-lg bg-surface-container-high px-2 py-0.5 text-label-md uppercase text-on-surface-variant">
+        <span className="ml-stack-sm rounded-lg bg-surface-container-high px-2 py-0.5 text-label-md text-on-surface-variant">
           Admin
         </span>
       </div>
@@ -55,7 +55,7 @@ export function AdminSideNav({ active }: { active?: AdminNavKey }) {
                 className={`flex items-center gap-stack-md rounded-lg px-stack-md py-3 text-body-md transition-colors ${
                   isActive
                     ? "bg-primary-container font-semibold text-on-primary-container"
-                    : "text-on-surface-variant hover:bg-surface-container-high"
+                    : "text-on-surface-variant hover:bg-surface-container-low"
                 }`}
               >
                 <Icon name={item.icon} filled={isActive} />
@@ -65,7 +65,7 @@ export function AdminSideNav({ active }: { active?: AdminNavKey }) {
           );
         })}
       </ul>
-      <LogoutButton className="mt-stack-md flex items-center gap-stack-md rounded-lg px-stack-md py-3 text-body-md text-error hover:bg-surface-container-high">
+      <LogoutButton className="mt-stack-md flex items-center gap-stack-md rounded-lg px-stack-md py-3 text-body-md text-error hover:bg-surface-container-low">
         <Icon name="logout" />
         Log out
       </LogoutButton>

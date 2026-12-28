@@ -64,6 +64,8 @@ export type MerchantEarnings = {
   settledCount: number;
   /** Change vs the equally long period just before; null for "all" or no prior data. */
   changePct: number | null;
+  /** Settled PHP more (or less) than the previous window; null for `all`, or when both had none. */
+  changePhp: string | null;
   /** PHP of payments still on their way to the merchant, whatever coin paid them. */
   pendingPhp: string;
   pendingCount: number;
@@ -234,6 +236,10 @@ export async function getMerchantEarnings(
     (acc, p) => acc.plus(dec(p.netSettledPhp?.toString() ?? "0")),
     dec(0),
   );
+  const changePhp =
+    range === "all" || (total.isZero() && prevTotal.isZero())
+      ? null
+      : formatPhp(total.minus(prevTotal));
   const changePct =
     range === "all" || prevTotal.isZero()
       ? null
@@ -247,6 +253,7 @@ export async function getMerchantEarnings(
     totalSettledPhp: formatPhp(total),
     settledCount: settled.length,
     changePct,
+    changePhp,
     pendingPhp: formatPhp(pendingPhp),
     pendingCount: pending.length,
     bucket,

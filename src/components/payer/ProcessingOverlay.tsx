@@ -97,7 +97,7 @@ export function ProcessingOverlay({
             <Link
               href="/payer/transactions"
               onClick={onDismiss}
-              className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-primary px-margin-desktop py-4 font-display text-body-lg font-bold text-on-primary-container shadow-lg shadow-primary/20 transition-[filter] hover:brightness-110"
+              className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-primary px-margin-desktop py-4 font-display text-body-lg font-bold text-on-primary-container transition-[filter] hover:brightness-110"
             >
               Done
             </Link>
@@ -107,7 +107,7 @@ export function ProcessingOverlay({
             <Icon
               name={refunded ? "undo" : "error"}
               filled={!refunded}
-              className={clsx("text-6xl", refunded ? "text-primary" : "text-error")}
+              className={clsx("text-6xl", refunded ? "text-primary-ink" : "text-error")}
             />
             <h2
               id={headingId}
@@ -224,8 +224,8 @@ export function ProcessingOverlay({
                     }
                     filled={s === "done"}
                     className={clsx(
-                      s === "done" && "text-primary",
-                      s === "active" && (expired ? "text-error" : "animate-pulse text-secondary"),
+                      s === "done" && "text-primary-ink",
+                      s === "active" && (expired ? "text-error" : "animate-pulse text-primary-ink"),
                       s === "todo" && "text-outline",
                     )}
                   />

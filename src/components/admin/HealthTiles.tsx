@@ -82,7 +82,7 @@ export function HealthTiles({ initial }: { initial: SystemHealth }) {
           aria-live="polite"
         >
           {refreshing && !reduced.current ? (
-            <Icon name="sync" className="animate-spin text-primary" />
+            <Icon name="sync" className="animate-spin text-primary-ink" />
           ) : null}
           {refreshing
             ? "Updating…"
@@ -98,7 +98,7 @@ export function HealthTiles({ initial }: { initial: SystemHealth }) {
             {/* The chip wraps under a long name rather than running into it. */}
             <div className="flex flex-wrap items-center justify-between gap-stack-sm">
               <span className="flex min-w-0 items-center gap-stack-sm font-display text-headline-md capitalize text-on-surface">
-                <Icon name={ICON[c.name] ?? "monitor_heart"} className="text-primary" />
+                <Icon name={ICON[c.name] ?? "monitor_heart"} className="text-primary-ink" />
                 {c.name}
               </span>
               <StatBadge tone={TONE[c.status]} pulse={c.status === "degraded"}>

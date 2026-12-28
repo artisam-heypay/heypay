@@ -34,9 +34,7 @@ export function SignupForm({ googleEnabled, inviteOnly, emailEnabled, notice }: 
         // Kept out of the form, which clears itself after a refused sign-up and
         // would take the choice with it. Held still while one is being sent.
         <fieldset disabled={pending} className="grid grid-cols-2 gap-stack-sm">
-          <legend className="mb-stack-sm text-label-md uppercase text-on-surface-variant">
-            I am a
-          </legend>
+          <legend className="mb-stack-sm text-label-md text-on-surface-variant">I am a</legend>
           {/* radio-card role chooser: has-[:checked] highlights the selected card */}
           {ROLES.map((r) => (
             <label

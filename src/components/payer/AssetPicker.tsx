@@ -1,6 +1,7 @@
 "use client";
 import { useId } from "react";
 import { clsx } from "clsx";
+import { CoinLogo } from "@/components/ui";
 
 export type AssetOption = {
   asset: string;
@@ -36,7 +37,7 @@ export function AssetPicker({
 
   return (
     <fieldset disabled={busy}>
-      <legend className="text-label-md uppercase text-on-surface-variant">{label}</legend>
+      <legend className="text-label-md text-on-surface-variant">{label}</legend>
       <div
         role="radiogroup"
         aria-label={label}
@@ -65,7 +66,10 @@ export function AssetPicker({
                 onChange={() => onChange(opt.asset)}
                 className="sr-only"
               />
-              <span className="font-display text-body-md font-bold">{opt.asset}</span>
+              <span className="flex items-center gap-stack-sm font-display text-body-md font-bold">
+                <CoinLogo asset={opt.asset} className="h-6 w-6" />
+                {opt.asset}
+              </span>
               {opt.balance && (
                 <span className="font-mono text-mono-data text-on-surface-variant">
                   {opt.balance}

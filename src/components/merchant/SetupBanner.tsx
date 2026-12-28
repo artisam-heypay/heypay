@@ -23,10 +23,10 @@ export function SetupBanner({
     { done: setup.hasQrph, label: "Your QR code" },
   ];
   return (
-    <div className="mb-stack-lg rounded-xl border border-secondary/30 bg-secondary-container/40 p-stack-lg">
+    <div className="mb-stack-lg rounded-xl border border-primary/40 bg-tint p-stack-lg">
       <div className="flex flex-wrap items-center justify-between gap-stack-md">
         <div>
-          <p className="font-display text-headline-md text-secondary-ink">
+          <p className="font-display text-headline-md text-ink">
             {unsubmittedDraft ? "Ready to finish setup" : "Finish setting up your business"}
           </p>
           <p className="text-body-sm text-on-surface-variant">
@@ -37,7 +37,7 @@ export function SetupBanner({
         </div>
         <Link
           href={unsubmittedDraft ? "/merchant/onboarding?step=4" : "/merchant/onboarding"}
-          className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-secondary px-stack-lg py-stack-sm font-display text-body-md font-semibold text-on-secondary transition-transform hover:-translate-y-0.5"
+          className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-ink px-stack-lg py-stack-sm font-display text-body-md font-semibold text-on-ink transition-transform hover:-translate-y-0.5"
         >
           {unsubmittedDraft ? "Review and submit" : "Complete onboarding"}
           <Icon name="arrow_forward" />
@@ -49,7 +49,7 @@ export function SetupBanner({
             <Icon
               name={s.done ? "check_circle" : "radio_button_unchecked"}
               filled={s.done}
-              className={s.done ? "text-primary" : "text-outline"}
+              className={s.done ? "text-primary-ink" : "text-outline"}
             />
             <span className="sr-only">{s.done ? "Done: " : "To do: "}</span>
             {s.label}

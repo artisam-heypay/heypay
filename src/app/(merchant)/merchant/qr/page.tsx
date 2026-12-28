@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
-import QRCode from "qrcode";
 import Link from "next/link";
 import { requireRole } from "@/server/auth/sessions";
+import { shopQrSvg } from "@/server/merchant/qr-svg";
 import { requireMerchant } from "@/server/merchant/service";
 import { BusinessQrCard } from "@/components/merchant/BusinessQrCard";
 
@@ -25,11 +25,7 @@ export default async function MerchantQrPage() {
     );
   }
 
-  const qrSvg = await QRCode.toString(merchant.qrphRaw, {
-    type: "svg",
-    margin: 1,
-    errorCorrectionLevel: "M",
-  });
+  const qrSvg = await shopQrSvg(merchant.qrphRaw);
 
   return <BusinessQrCard qrSvg={qrSvg} businessName={merchant.businessName} />;
 }

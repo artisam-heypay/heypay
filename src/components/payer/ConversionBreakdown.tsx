@@ -25,7 +25,7 @@ export function ConversionBreakdown({
   const totalPhp = isXlm ? amountPhp.plus(fees.times(quotedRate)) : amountPhp;
   return (
     <Card>
-      <p className="text-label-md uppercase text-on-surface-variant">You pay</p>
+      <p className="text-label-md text-on-surface-variant">You pay</p>
       <p className="font-display text-headline-lg text-on-surface">{displayPhp(amountPhp)}</p>
 
       <dl className="mt-stack-md divide-y divide-outline-variant">
@@ -45,7 +45,7 @@ export function ConversionBreakdown({
             <dd className="font-mono text-mono-data">up to {displayXlm(escrowFeeXlm)}</dd>
           </div>
         )}
-        <div className="flex items-center justify-between py-stack-sm">
+        <div className="flex items-center justify-between gap-stack-md py-stack-sm">
           <dt className="font-display text-body-md font-bold">
             {escrowFeeXlm ? "Most taken from your wallet" : "Taken from your wallet"}
           </dt>

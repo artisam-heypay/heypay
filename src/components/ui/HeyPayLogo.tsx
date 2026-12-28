@@ -14,8 +14,11 @@ const GLYPH =
 export function HeyPayMark({
   className,
   dotClassName,
+  dot = true,
 }: {
   className?: string;
+  /** Leaves out the orange dot, for a mark that is only a pattern behind words. */
+  dot?: boolean;
   /** The orange dot, which can pulse while something is under way. */
   dotClassName?: string;
 }) {
@@ -28,7 +31,14 @@ export function HeyPayMark({
       aria-hidden
     >
       <path d={GLYPH} fill="currentColor" fillRule="evenodd" />
-      <circle cx="607.32" cy="604.31" r="28.65" className={clsx("fill-secondary", dotClassName)} />
+      {dot && (
+        <circle
+          cx="607.32"
+          cy="604.31"
+          r="28.65"
+          className={clsx("fill-[#f28739]", dotClassName)}
+        />
+      )}
     </svg>
   );
 }

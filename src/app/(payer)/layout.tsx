@@ -2,6 +2,8 @@ import "server-only";
 import { Role } from "@/generated/prisma/client";
 import { requireRole } from "@/server/auth/sessions";
 import { SideNav } from "@/components/payer/SideNav";
+import { payerNavItems } from "@/components/payer/nav-items";
+import { MobileTopBar } from "@/components/ui";
 import { MobileNav } from "@/components/payer/MobileNav";
 import { AnalyticsIdentify } from "@/components/analytics/PostHogProvider";
 import { PaymentTrackerProvider } from "@/components/payer/PaymentTracker";
@@ -23,6 +25,11 @@ export default async function PayerLayout({ children }: { children: React.ReactN
       </a>
       <AnalyticsIdentify userId={user.id} role={user.role} username={user.username} />
       <SideNav username={user.username} swaps={swaps} />
+      <MobileTopBar home="/payer/dashboard" on={payerNavItems(swaps).map((item) => item.href)}>
+        <span className="min-w-0 truncate text-body-sm text-on-surface-variant">
+          {user.username}
+        </span>
+      </MobileTopBar>
       <main
         id="main-content"
         // A step marked data-full-bleed fills the window up to the menu.

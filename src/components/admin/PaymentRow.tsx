@@ -160,7 +160,7 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
             {row.reference}
           </p>
           <p className="text-body-sm text-on-surface-variant">{formatDayTime(row.createdAt)}</p>
-          {age && <p className="text-body-sm font-medium text-secondary-ink">{age}</p>}
+          {age && <p className="text-body-sm font-medium text-primary-ink">{age}</p>}
         </div>
 
         {/* Payer -> Merchant */}
@@ -197,7 +197,7 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
               onClick={toggleTimeline}
               aria-expanded={open}
               aria-label={`View timeline for ${row.reference}`}
-              className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-outline px-stack-md py-2 text-label-md uppercase text-on-surface hover:bg-surface-container-high"
+              className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-outline px-stack-md py-2 text-label-md text-on-surface hover:bg-surface-container-high"
             >
               {open ? "Hide timeline" : "View timeline"}
             </button>
@@ -208,7 +208,7 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
                   type="button"
                   onClick={() => openDialog("paid")}
                   aria-label={`Merchant was paid for ${row.reference}`}
-                  className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-primary-ink/40 bg-primary/5 px-stack-md py-2 text-label-md uppercase text-primary-ink hover:bg-primary/15"
+                  className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-primary-ink/40 bg-primary/5 px-stack-md py-2 text-label-md text-primary-ink hover:bg-primary/15"
                 >
                   Merchant was paid
                 </button>
@@ -216,7 +216,7 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
                   type="button"
                   onClick={() => openDialog("not_paid")}
                   aria-label={`Merchant was not paid for ${row.reference}`}
-                  className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-error/40 bg-error/5 px-stack-md py-2 text-label-md uppercase text-error hover:bg-error/15"
+                  className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-error/40 bg-error/5 px-stack-md py-2 text-label-md text-error hover:bg-error/15"
                 >
                   Merchant was not paid
                 </button>
@@ -228,7 +228,7 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
                     type="button"
                     onClick={() => openDialog("retry")}
                     aria-label={`Retry payment ${row.reference}`}
-                    className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-primary-ink/40 bg-primary/5 px-stack-md py-2 text-label-md uppercase text-primary-ink hover:bg-primary/15"
+                    className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-primary-ink/40 bg-primary/5 px-stack-md py-2 text-label-md text-primary-ink hover:bg-primary/15"
                   >
                     Retry
                   </button>
@@ -238,7 +238,7 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
                     type="button"
                     onClick={() => openDialog("refund")}
                     aria-label={`Refund payment ${row.reference}`}
-                    className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-error/40 bg-error/5 px-stack-md py-2 text-label-md uppercase text-error hover:bg-error/15"
+                    className="inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border border-error/40 bg-error/5 px-stack-md py-2 text-label-md text-error hover:bg-error/15"
                   >
                     Refund
                   </button>
@@ -280,7 +280,7 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
             <ol className="flex flex-col gap-stack-sm">
               {events.map((e) => (
                 <li key={e.id} className="flex flex-wrap items-center gap-x-stack-md gap-y-1">
-                  <Icon name="check_circle" className="text-primary" />
+                  <Icon name="check_circle" className="text-primary-ink" />
                   <span className="font-mono text-mono-data text-on-surface">
                     {e.fromStatus ? `${e.fromStatus} → ` : ""}
                     {e.toStatus}

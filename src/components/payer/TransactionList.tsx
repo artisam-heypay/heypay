@@ -85,7 +85,7 @@ export function TransactionList({
       <div className="flex flex-col gap-stack-md">
         {groups.map((group) => (
           <div key={group.day}>
-            <p className="pb-1 text-label-md uppercase text-on-surface-variant">{group.day}</p>
+            <p className="pb-1 text-label-md text-on-surface-variant">{group.day}</p>
             <ul className="divide-y divide-outline-variant">
               {group.rows.map((item) => (
                 <li key={item.id}>

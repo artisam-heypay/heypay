@@ -67,7 +67,7 @@ export function PendingDepositWatcher({
       className="flex items-center justify-between gap-stack-md rounded-xl bg-primary/10 p-stack-md"
     >
       <span className="flex items-center gap-stack-sm text-body-md font-medium text-primary-ink">
-        <Icon name="check_circle" filled className="text-primary" />
+        <Icon name="check_circle" filled className="text-primary-ink" />
         Deposit detected: +{delta}
       </span>
       <Link

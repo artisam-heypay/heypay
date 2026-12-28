@@ -43,19 +43,16 @@ export default async function AdminOverviewPage() {
           label="Users"
           value={o.counts.users.toLocaleString()}
           sub={`${o.counts.payers} payers`}
-          icon="group"
         />
         <StatCard
           label="Merchants"
           value={o.counts.merchants.toLocaleString()}
           sub={`${o.counts.activeMerchants} active${o.counts.pendingReviewMerchants > 0 ? ` · ${o.counts.pendingReviewMerchants} pending review` : ""}`}
-          icon="storefront"
         />
         <StatCard
           label="Payments"
           value={o.counts.payments.toLocaleString()}
           sub={`${o.counts.settledPayments} settled · ${o.counts.failedPayments} failed`}
-          icon="payments"
         />
       </div>
 
@@ -63,13 +60,8 @@ export default async function AdminOverviewPage() {
         <StatCard
           label="Settled Volume (XLM)"
           value={displayAssetTotal(o.volume.totalXlm, "XLM")}
-          icon="star"
         />
-        <StatCard
-          label="Settled Volume (PHP)"
-          value={displayPhp(o.volume.totalPhpSettled)}
-          icon="trending_up"
-        />
+        <StatCard label="Settled Volume (PHP)" value={displayPhp(o.volume.totalPhpSettled)} />
       </div>
 
       {hasAttention && (
@@ -79,7 +71,7 @@ export default async function AdminOverviewPage() {
             {o.counts.pendingReviewMerchants > 0 && (
               <Link
                 href="/admin/merchants?status=PENDING_REVIEW"
-                className="inline-flex min-h-11 items-center gap-1 rounded-full bg-secondary/10 px-stack-md py-1.5 font-display text-body-sm font-bold text-secondary-ink hover:bg-secondary/20"
+                className="inline-flex min-h-11 items-center gap-1 rounded-full bg-tint px-stack-md py-1.5 font-display text-body-sm font-bold text-primary-ink hover:bg-primary-container"
               >
                 <Icon name="storefront" className="text-lg" />
                 {o.counts.pendingReviewMerchants}{" "}
@@ -141,7 +133,7 @@ export default async function AdminOverviewPage() {
           <div className="mt-stack-md">
             <div
               aria-hidden
-              className="hidden bg-surface-container-low px-stack-md py-3 text-left text-label-md uppercase text-on-surface-variant md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,0.7fr)_minmax(0,1.5fr)_8.5rem] md:items-center md:gap-stack-md"
+              className="hidden bg-surface-container-low px-stack-md py-3 text-left text-label-md text-on-surface-variant md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,0.7fr)_minmax(0,1.5fr)_8.5rem] md:items-center md:gap-stack-md"
             >
               <span>Reference</span>
               <span>Merchant</span>

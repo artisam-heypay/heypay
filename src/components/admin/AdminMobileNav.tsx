@@ -16,7 +16,7 @@ export function AdminMobileNav() {
       <header className="glass sticky top-0 z-40 flex h-16 items-center justify-between gap-stack-sm px-margin-mobile lg:hidden">
         <span className="flex min-w-0 items-center gap-stack-sm">
           <BrandLockup />
-          <span className="rounded-lg bg-surface-container-high px-2 py-0.5 text-label-md uppercase text-on-surface-variant">
+          <span className="rounded-lg bg-surface-container-high px-2 py-0.5 text-label-md text-on-surface-variant">
             Admin
           </span>
         </span>
@@ -28,7 +28,7 @@ export function AdminMobileNav() {
 
       <nav
         aria-label="Admin"
-        className="fixed inset-x-0 bottom-0 bg-surface-container-lowest shadow-[0_-4px_16px_rgba(0,0,0,0.06)] z-40 flex h-16 items-stretch border-t border-outline-variant lg:hidden"
+        className="fixed inset-x-0 bottom-0 bg-surface-container-lowest z-40 flex h-16 items-stretch border-t border-outline-variant lg:hidden"
       >
         {ADMIN_NAV.map((item) => {
           const isActive = item.key === active;
@@ -41,7 +41,11 @@ export function AdminMobileNav() {
                 isActive ? "text-primary-ink" : "text-on-surface-variant"
               }`}
             >
-              <Icon name={item.icon} filled={isActive} className={isActive ? "text-primary" : ""} />
+              <Icon
+                name={item.icon}
+                filled={isActive}
+                className={isActive ? "text-primary-ink" : ""}
+              />
               {/* Smaller than the token: six of these share a phone's width. */}
               <span className="w-full truncate text-center text-[10px] tracking-normal">
                 {item.label}

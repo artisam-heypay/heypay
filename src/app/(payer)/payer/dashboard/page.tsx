@@ -52,7 +52,7 @@ export default async function PayerDashboardPage() {
         <FaucetCard amountXlm={faucet.amountXlm} quiet={Number(snapshot.totalPhp) > 0} />
       )}
 
-      <div className="grid grid-cols-1 items-start gap-stack-lg lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-stack-lg lg:grid-cols-3">
         <div className="min-w-0 lg:col-span-2">
           {own ? (
             <WalletsPanel

@@ -8,18 +8,26 @@ import {
   parseEarningsRange,
   serializeMerchant,
 } from "@/server/merchant/service";
+import { shopQrSvg } from "@/server/merchant/qr-svg";
 import { Icon } from "@/components/ui";
-import { EarningsCards } from "@/components/merchant/EarningsCards";
-import { EarningsChart } from "@/components/merchant/EarningsChart";
-import { RangeFilter } from "@/components/merchant/RangeFilter";
+import { EarningsPanel } from "@/components/merchant/EarningsPanel";
+import { PendingPayoutsCard } from "@/components/merchant/PendingPayoutsCard";
 import { TransactionsTable } from "@/components/merchant/TransactionsTable";
 import { BusinessSummaryCard } from "@/components/merchant/BusinessSummaryCard";
 import { LiveQrCard } from "@/components/merchant/LiveQrCard";
 import { LiveRefresh } from "@/components/merchant/LiveRefresh";
+import type { MerchantStatus } from "@/generated/prisma/client";
 import { SUPPORTED_BANKS } from "@/server/merchant/banks";
 import { SUPPORT_HREF } from "@/lib/support";
 
 export const metadata: Metadata = { title: "Dashboard" };
+
+const STATUS_LABEL: Record<MerchantStatus, string> = {
+  DRAFT: "Setup not finished",
+  PENDING_REVIEW: "In review",
+  ACTIVE: "Live",
+  SUSPENDED: "Suspended",
+};
 
 export default async function MerchantDashboard({
   searchParams,
@@ -29,16 +37,17 @@ export default async function MerchantDashboard({
   const user = await requireRole("MERCHANT");
   const merchant = await requireMerchant(user.id);
   const range = parseEarningsRange((await searchParams).range);
-  const [earnings, txPage] = await Promise.all([
+  const [earnings, txPage, qrSvg] = await Promise.all([
     getMerchantEarnings(merchant.id, range),
     listMerchantTransactions(merchant.id, { limit: 8 }),
+    merchant.qrphRaw ? shopQrSvg(merchant.qrphRaw) : null,
   ]);
 
   const isLive = merchant.status === "ACTIVE";
   const isPendingReview = merchant.status === "PENDING_REVIEW";
   const isSuspended = merchant.status === "SUSPENDED";
   const bank = SUPPORTED_BANKS.find((b) => b.code === merchant.settlementBankCode);
-  const statusLabel = isLive ? "Live" : merchant.status.replace(/_/g, " ").toLowerCase();
+  const statusLabel = STATUS_LABEL[merchant.status];
 
   return (
     <div className="flex flex-col gap-stack-lg">
@@ -46,11 +55,11 @@ export default async function MerchantDashboard({
         <div className="flex items-center gap-stack-md">
           <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">Dashboard</h1>
           <span
-            className={`inline-flex items-center gap-stack-sm whitespace-nowrap rounded-full px-stack-md py-1 text-label-md uppercase ${
+            className={`inline-flex items-center gap-stack-sm whitespace-nowrap rounded-full px-stack-md py-1 text-label-md ${
               isLive
-                ? "bg-primary-container text-on-primary-container"
+                ? "bg-gain-container text-gain"
                 : isPendingReview
-                  ? "bg-secondary/10 text-secondary-ink"
+                  ? "bg-tint text-primary-ink"
                   : isSuspended
                     ? "bg-error/10 text-error"
                     : "bg-surface-container-high text-on-surface-variant"
@@ -59,9 +68,9 @@ export default async function MerchantDashboard({
             <span
               className={`h-2 w-2 rounded-full ${
                 isLive
-                  ? "bg-primary"
+                  ? "bg-gain"
                   : isPendingReview
-                    ? "bg-secondary"
+                    ? "bg-tertiary"
                     : isSuspended
                       ? "bg-error"
                       : "bg-outline"
@@ -77,9 +86,9 @@ export default async function MerchantDashboard({
       {isPendingReview && (
         <div
           role="status"
-          className="flex items-start gap-stack-md rounded-xl border border-secondary/30 bg-secondary-container/40 p-stack-lg"
+          className="flex items-start gap-stack-md rounded-xl border border-primary/40 bg-tint p-stack-lg"
         >
-          <Icon name="schedule" className="shrink-0 text-2xl text-secondary-ink" />
+          <Icon name="schedule" className="shrink-0 text-2xl text-primary-ink" />
           <div>
             <p className="font-display text-body-lg font-bold text-on-surface">
               Customers can&apos;t pay you yet
@@ -121,43 +130,43 @@ export default async function MerchantDashboard({
       {isLive && txPage.items.length === 0 && (
         <LiveQrCard payoutTo={bank ? `your ${bank.short} account` : "your account"} />
       )}
-      <RangeFilter current={range} />
-      <EarningsCards earnings={earnings} />
-      <EarningsChart series={earnings.series} bucket={earnings.bucket} />
       <div className="grid grid-cols-1 gap-stack-lg lg:grid-cols-3">
-        <section className="lg:col-span-2">
-          <div className="mb-stack-md flex items-center justify-between">
-            <h2 className="font-display text-headline-md">Recent transactions</h2>
-            {txPage.items.length > 0 && (
-              <Link
-                href="/merchant/transactions"
-                className="-my-3 inline-flex min-h-11 items-center rounded-lg text-body-sm font-medium text-primary-ink hover:underline"
-              >
-                View all
-              </Link>
-            )}
-          </div>
-          <TransactionsTable items={txPage.items} bankShort={bank?.short} />
-        </section>
+        <div className="min-w-0 lg:col-span-2">
+          <EarningsPanel earnings={earnings} />
+        </div>
         <div className="flex flex-col gap-stack-lg">
-          <BusinessSummaryCard merchant={serializeMerchant(merchant)} />
-          <div className="tonal-card flex flex-col gap-stack-sm rounded-xl p-stack-lg">
-            <div className="flex items-center gap-stack-md">
-              <Icon name="support_agent" className="text-primary" />
-              <h2 className="font-display text-headline-md">Need help?</h2>
-            </div>
-            <p className="text-body-sm text-on-surface-variant">
-              Our team is here for settlement or QR questions.
-            </p>
-            <a
-              href={SUPPORT_HREF}
-              className="inline-flex min-h-11 items-center self-start rounded-lg text-body-sm font-medium text-primary-ink hover:underline"
-            >
-              Contact support
-            </a>
-          </div>
+          <PendingPayoutsCard
+            pendingPhp={earnings.pendingPhp}
+            pendingCount={earnings.pendingCount}
+          />
+          <BusinessSummaryCard merchant={serializeMerchant(merchant)} qrSvg={qrSvg} />
         </div>
       </div>
+      <section aria-labelledby="recent-heading">
+        <div className="mb-stack-md flex items-center justify-between">
+          <h2 id="recent-heading" className="font-display text-headline-md">
+            Recent transactions
+          </h2>
+          {txPage.items.length > 0 && (
+            <Link
+              href="/merchant/transactions"
+              className="-my-3 inline-flex min-h-11 items-center rounded-lg text-body-sm font-medium text-primary-ink hover:underline"
+            >
+              View all
+            </Link>
+          )}
+        </div>
+        <TransactionsTable items={txPage.items} bankShort={bank?.short} />
+      </section>
+      <p className="text-body-sm text-on-surface-variant">
+        Question about a payout or your QR?{" "}
+        <a
+          href={SUPPORT_HREF}
+          className="inline-flex min-h-11 items-center font-medium text-primary-ink underline underline-offset-4"
+        >
+          Contact support
+        </a>
+      </p>
     </div>
   );
 }

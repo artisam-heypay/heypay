@@ -2,14 +2,14 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Icon } from "@/components/ui";
-import { MERCHANT_NAV, isActive } from "./SideNav";
+import { MERCHANT_NAV, isActive } from "./nav-items";
 
 export function MobileNav() {
   const pathname = usePathname();
   return (
     <nav
       aria-label="Merchant"
-      className="fixed inset-x-0 bottom-0 bg-surface-container-lowest shadow-[0_-4px_16px_rgba(0,0,0,0.06)] z-40 flex h-16 items-stretch border-t border-outline-variant lg:hidden"
+      className="fixed inset-x-0 bottom-0 bg-surface-container-lowest z-40 flex h-16 items-stretch border-t border-outline-variant lg:hidden"
     >
       {MERCHANT_NAV.map((item) => {
         const active = isActive(pathname, item.href);
@@ -22,7 +22,7 @@ export function MobileNav() {
               active ? "text-primary-ink" : "text-on-surface-variant"
             }`}
           >
-            <Icon name={item.icon} filled={active} className={active ? "text-primary" : ""} />
+            <Icon name={item.icon} filled={active} className={active ? "text-primary-ink" : ""} />
             {item.label}
           </Link>
         );

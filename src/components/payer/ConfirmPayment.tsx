@@ -400,7 +400,7 @@ export function ConfirmPayment(props: {
 
       {signingStep && (
         <p role="status" className="flex items-start gap-stack-sm text-body-md text-on-surface">
-          <Icon name="progress_activity" className="animate-spin text-primary" />
+          <Icon name="progress_activity" className="animate-spin text-primary-ink" />
           {signingStepNote(signingStep, walletName)}
         </p>
       )}

@@ -406,7 +406,7 @@ export function Scanner({
             {shop.fixedAmount ? (
               <>
                 <div>
-                  <p className="text-label-md uppercase text-on-surface-variant">Amount to pay</p>
+                  <p className="text-label-md text-on-surface-variant">Amount to pay</p>
                   <p className="font-display text-headline-lg tabular-nums text-on-surface lg:text-6xl lg:font-bold">
                     {displayPhp(dec(amountPhp))}
                   </p>
@@ -416,7 +416,7 @@ export function Scanner({
                     role="status"
                     className="flex items-center gap-stack-sm text-body-md text-on-surface-variant"
                   >
-                    <Icon name="progress_activity" className="animate-spin text-primary" />
+                    <Icon name="progress_activity" className="animate-spin text-primary-ink" />
                     Getting the price…
                   </p>
                 )}
@@ -497,12 +497,12 @@ export function Scanner({
           <div aria-live="polite" className="empty:hidden">
             {reading ? (
               <p className="flex items-center gap-stack-sm text-body-md text-on-surface-variant">
-                <Icon name="progress_activity" className="animate-spin text-primary" />
+                <Icon name="progress_activity" className="animate-spin text-primary-ink" />
                 Finding the shop…
               </p>
             ) : problem ? (
               <p className="flex items-start gap-stack-sm text-body-md text-on-surface">
-                <Icon name="info" className="text-primary" />
+                <Icon name="info" className="text-primary-ink" />
                 {problem}
               </p>
             ) : null}

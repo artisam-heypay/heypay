@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Icon } from "@/components/ui";
+import { CoinLogo, Icon } from "@/components/ui";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { formatDayTime } from "@/lib/dates";
 import { dec, displayAssetShort, displayPhp } from "@/lib/money";
@@ -44,7 +44,7 @@ export function TransactionsTable({
     <div className="tonal-card overflow-hidden rounded-xl">
       <div
         aria-hidden
-        className="hidden bg-surface-container-low px-stack-md py-stack-md text-left text-label-md uppercase text-on-surface-variant md:grid md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,0.85fr)_11.5rem] md:items-center md:gap-stack-md"
+        className="hidden bg-surface-container-low px-stack-md py-stack-md text-left text-label-md text-on-surface-variant md:grid md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,0.85fr)_11.5rem] md:items-center md:gap-stack-md"
       >
         <span>Customer</span>
         <span>Customer payment</span>
@@ -57,6 +57,7 @@ export function TransactionsTable({
           const when = formatDayTime(t.createdAt);
           const phpDisplay = displayPhp(dec(t.amountPhp));
           const settledDisplay = t.netSettledPhp ? displayPhp(dec(t.netSettledPhp)) : null;
+          const paidOut = t.status === "SETTLED" && settledDisplay !== null;
           const shortCrypto = displayAssetShort(dec(t.amountAsset), t.asset);
           const failedOrRefunded =
             t.status === "FAILED" || t.status === "REFUNDED" || t.status === "REFUND_PENDING";
@@ -78,7 +79,10 @@ export function TransactionsTable({
 
                 {/* Mobile-only right-aligned peso payout + status */}
                 <div className="flex shrink-0 flex-col items-end text-right md:hidden">
-                  <p className="whitespace-nowrap font-display text-body-lg font-bold tabular-nums text-on-surface">
+                  <p
+                    className={`whitespace-nowrap font-display text-body-lg font-bold tabular-nums ${paidOut ? "text-gain" : "text-on-surface"}`}
+                  >
+                    {paidOut && "+"}
                     {settledDisplay ?? (failedOrRefunded ? "Not paid out" : phpDisplay)}
                   </p>
                   <p
@@ -91,20 +95,26 @@ export function TransactionsTable({
               </div>
 
               {/* Desktop-only Customer payment column */}
-              <div className="hidden md:block">
-                <p
-                  className="whitespace-nowrap font-mono text-mono-data font-semibold tabular-nums text-on-surface"
-                  title={`${t.amountAsset} ${t.asset}`}
-                >
-                  {shortCrypto}
-                </p>
-                <p className="whitespace-nowrap font-mono text-mono-data tabular-nums text-on-surface-variant">
-                  {phpDisplay}
-                </p>
+              <div className="hidden items-center gap-3 md:flex">
+                <CoinLogo asset={t.asset} />
+                <div>
+                  <p
+                    className="whitespace-nowrap font-mono text-mono-data font-semibold tabular-nums text-on-surface"
+                    title={`${t.amountAsset} ${t.asset}`}
+                  >
+                    {shortCrypto}
+                  </p>
+                  <p className="whitespace-nowrap font-mono text-mono-data tabular-nums text-on-surface-variant">
+                    {phpDisplay}
+                  </p>
+                </div>
               </div>
 
               {/* Desktop-only Payout column */}
-              <div className="hidden whitespace-nowrap font-mono text-mono-data font-semibold tabular-nums text-on-surface md:block">
+              <div
+                className={`hidden whitespace-nowrap font-mono text-body-md font-bold tabular-nums md:block ${paidOut ? "text-gain" : "text-on-surface"}`}
+              >
+                {paidOut && "+"}
                 {settledDisplay ?? (failedOrRefunded ? "Not paid out" : "—")}
               </div>
 

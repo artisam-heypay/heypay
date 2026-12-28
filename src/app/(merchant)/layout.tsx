@@ -1,6 +1,8 @@
 import { requireRole } from "@/server/auth/sessions";
 import { getMerchantForUserOrNull, merchantSetupState } from "@/server/merchant/service";
 import { SideNav } from "@/components/merchant/SideNav";
+import { MERCHANT_NAV } from "@/components/merchant/nav-items";
+import { MobileTopBar } from "@/components/ui";
 import { MobileNav } from "@/components/merchant/MobileNav";
 import { SetupBanner } from "@/components/merchant/SetupBanner";
 import { AnalyticsIdentify } from "@/components/analytics/PostHogProvider";
@@ -21,7 +23,11 @@ export default async function MerchantLayout({ children }: { children: React.Rea
         Skip to content
       </a>
       <AnalyticsIdentify userId={user.id} role={user.role} username={user.username} />
-      <SideNav businessName={merchant?.businessName || "Your business"} />
+      <SideNav
+        businessName={merchant?.businessName || "Your business"}
+        logoKey={merchant?.logoKey}
+      />
+      <MobileTopBar home="/merchant/dashboard" on={MERCHANT_NAV.map((item) => item.href)} />
       <main
         id="main-content"
         className="px-margin-mobile pb-24 pt-stack-lg lg:ml-64 lg:px-margin-desktop lg:pb-stack-lg"

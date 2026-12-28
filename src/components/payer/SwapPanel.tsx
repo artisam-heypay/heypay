@@ -214,9 +214,7 @@ function SwapForm({
       <div className="flex flex-col gap-stack-sm">
         {(rates[from] || inPesos) && (
           <fieldset disabled={busy} className="mb-stack-sm">
-            <legend className="text-label-md uppercase text-on-surface-variant">
-              Type the amount in
-            </legend>
+            <legend className="text-label-md text-on-surface-variant">Type the amount in</legend>
             <div className="mt-stack-sm inline-flex rounded-full bg-surface-container p-1">
               {(["coin", "php"] as const).map((option) => (
                 <label

@@ -181,6 +181,7 @@ describe("GET /api/wallet/external", () => {
     getOwnWalletHoldings.mockResolvedValue({
       publicKey: own,
       totalPhp: dec("1200"),
+      dayChangePhp: dec("-23"),
       hasUnpricedBalance: false,
       tokens: [
         {
@@ -190,6 +191,7 @@ describe("GET /api/wallet/external", () => {
           available: dec("98.2999900"),
           rate: dec("12"),
           valuePhp: dec("1200"),
+          dayChangePhp: dec("-23"),
           canReceive: true,
         },
       ],
@@ -205,6 +207,7 @@ describe("GET /api/wallet/external", () => {
       readable: true,
       holdings: {
         totalPhp: "1200.00",
+        dayChangePhp: "-23.00",
         hasUnpricedBalance: false,
         tokens: [
           {
@@ -212,6 +215,7 @@ describe("GET /api/wallet/external", () => {
             balance: "100.0000000",
             available: "98.2999900",
             valuePhp: "1200.00",
+            dayChangePhp: "-23.00",
             rate: "12.00000000",
             canReceive: true,
           },

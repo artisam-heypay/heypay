@@ -55,7 +55,7 @@ export default async function AdminUsersPage({
       <div className="mt-stack-lg tonal-card overflow-hidden rounded-lg">
         <div
           aria-hidden
-          className="hidden bg-surface-container-low px-stack-md py-3 text-left text-label-md uppercase text-on-surface-variant md:grid md:grid-cols-[minmax(0,1.2fr)_minmax(0,0.7fr)_minmax(0,0.8fr)_minmax(0,0.9fr)_minmax(0,1.4fr)] md:items-center md:gap-stack-md"
+          className="hidden bg-surface-container-low px-stack-md py-3 text-left text-label-md text-on-surface-variant md:grid md:grid-cols-[minmax(0,1.2fr)_minmax(0,0.7fr)_minmax(0,0.8fr)_minmax(0,0.9fr)_minmax(0,1.4fr)] md:items-center md:gap-stack-md"
         >
           <span>Username</span>
           <span>Role</span>
@@ -86,13 +86,11 @@ export default async function AdminUsersPage({
                         </span>
                       )}
                     </p>
-                    <span className="text-label-md uppercase text-on-surface-variant md:hidden">
+                    <span className="text-label-md text-on-surface-variant md:hidden">
                       {u.role}
                     </span>
                   </div>
-                  <p className="hidden text-label-md uppercase text-on-surface-variant md:block">
-                    {u.role}
-                  </p>
+                  <p className="hidden text-label-md text-on-surface-variant md:block">{u.role}</p>
                   <div className="flex flex-wrap items-center gap-stack-sm">
                     {u.isActive ? (
                       <StatBadge tone="settled">Active</StatBadge>

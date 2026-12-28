@@ -35,7 +35,7 @@ export function PrefundPanel({ publicKey, qrSvg }: { publicKey: string; qrSvg: s
           <Icon name="content_copy" />
         </button>
       </div>
-      <p aria-live="polite" className="mt-1 h-4 text-body-sm text-primary">
+      <p aria-live="polite" className="mt-1 h-4 text-body-sm text-primary-ink">
         {copied ? "Copied!" : ""}
       </p>
       <p className="mt-stack-sm text-body-sm text-on-surface-variant">
@@ -43,7 +43,7 @@ export function PrefundPanel({ publicKey, qrSvg }: { publicKey: string; qrSvg: s
       </p>
       <Link
         href="/payer/prefund"
-        className="mt-stack-md inline-block rounded-lg text-body-sm text-primary"
+        className="mt-stack-md inline-block rounded-lg text-body-sm text-primary-ink"
       >
         Open full prefund →
       </Link>

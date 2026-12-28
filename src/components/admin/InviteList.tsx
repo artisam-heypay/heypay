@@ -353,10 +353,10 @@ function RowButton({
       type="button"
       onClick={onClick}
       aria-label={`${children} ${about}`}
-      className={`min-h-11 rounded-lg px-stack-md py-2 text-label-md uppercase ${
+      className={`min-h-11 rounded-lg px-stack-md py-2 text-label-md ${
         tone === "error"
           ? "bg-error/10 text-error hover:bg-error/20"
-          : "bg-primary/10 text-primary hover:bg-primary/20"
+          : "bg-primary/10 text-primary-ink hover:bg-primary/20"
       }`}
     >
       {children}

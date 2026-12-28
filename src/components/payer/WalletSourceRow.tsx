@@ -22,10 +22,10 @@ export function WalletSourceRow({
   const insufficient = availableAsset.lessThan(requiredAsset);
   const walletName = useOwnWalletName();
   return (
-    <div className="rounded-lg bg-surface-container-highest p-stack-md">
+    <div className="rounded-lg bg-tint p-stack-md">
       <div className="flex flex-wrap items-center justify-between gap-x-stack-md gap-y-stack-sm">
         <div className="flex min-w-0 items-center gap-stack-sm">
-          <Icon name="account_balance_wallet" className="text-primary" />
+          <Icon name="account_balance_wallet" className="text-primary-ink" />
           <div className="min-w-0">
             <p className="text-body-md">{own ? `Your wallet (${walletName})` : "HeyPay Wallet"}</p>
             <p className="font-mono text-mono-data text-on-surface-variant" title={publicKey}>

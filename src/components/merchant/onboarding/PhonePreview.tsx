@@ -12,11 +12,9 @@ export function PhonePreview({
 }) {
   return (
     <div className="mx-auto w-[280px] rounded-xl border-8 border-on-surface/90 bg-background p-stack-md shadow-lg">
-      <p className="mb-stack-md text-center text-label-md uppercase text-on-surface-variant">
-        Payer preview
-      </p>
+      <p className="mb-stack-md text-center text-label-md text-on-surface-variant">Payer preview</p>
       <div className="tonal-card rounded-lg p-stack-lg text-center">
-        <Icon name="storefront" filled className="text-3xl text-primary" />
+        <Icon name="storefront" filled className="text-3xl text-primary-ink" />
         <p
           data-testid="preview-name"
           className="mt-stack-sm font-display text-headline-md text-on-surface"
@@ -25,7 +23,7 @@ export function PhonePreview({
         </p>
         <p className="text-body-sm text-on-surface-variant">{city || "City"}, PH</p>
         <div className="my-stack-md border-t border-outline-variant" />
-        <p className="text-label-md uppercase text-on-surface-variant">Amount</p>
+        <p className="text-label-md text-on-surface-variant">Amount</p>
         <p className="font-display text-headline-lg text-primary-ink">
           {amount ? `₱${amount}` : "₱120.00"}
         </p>

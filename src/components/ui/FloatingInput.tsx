@@ -38,7 +38,7 @@ export const FloatingInput = forwardRef<HTMLInputElement, Props>(function Floati
         />
         <label
           htmlFor={id}
-          className="pointer-events-none absolute left-4 top-2 text-label-md uppercase tracking-wide text-on-surface-variant transition-all peer-placeholder-shown:top-4 peer-placeholder-shown:text-body-md peer-placeholder-shown:normal-case peer-placeholder-shown:tracking-normal peer-focus:top-2 peer-focus:text-label-md peer-focus:uppercase peer-focus:tracking-wide peer-focus:text-focus"
+          className="pointer-events-none absolute left-4 top-2 text-label-md text-on-surface-variant transition-all peer-placeholder-shown:top-4 peer-placeholder-shown:text-body-md peer-placeholder-shown:normal-case peer-placeholder-shown:tracking-normal peer-focus:top-2 peer-focus:text-label-md peer-focus:uppercase peer-focus:tracking-wide peer-focus:text-focus"
         >
           {label}
         </label>

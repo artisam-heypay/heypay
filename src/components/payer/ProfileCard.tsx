@@ -12,7 +12,7 @@ export function ProfileCard({ username, role }: { username: string; role: string
       </span>
       <div>
         <p className="font-display text-headline-md">{username}</p>
-        <span className="inline-flex rounded-full bg-primary/10 px-3 py-1 text-label-md uppercase text-primary-ink">
+        <span className="inline-flex rounded-full bg-primary/10 px-3 py-1 text-label-md text-primary-ink">
           {role === "PAYER" ? "Payer" : role}
         </span>
       </div>

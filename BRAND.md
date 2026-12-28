@@ -5,6 +5,21 @@
 > must encode every token below into the Tailwind v4 `@theme` block and reuse
 > the named tokens rather than hard-coding hex values or pixel sizes.
 
+> **Since 2026-12-28 the app looks like the landing page.** Where a later section
+> disagrees with this list, this list and `src/app/globals.css` are right.
+>
+> - **Colour:** cyan `#00bcd4` at full strength with ink `#05272d` words on it, cool
+>   near-white pages (`#f3f9fa`), white cards with a thin line. No orange: main
+>   buttons are ink or cyan. The orange dot belongs to the logo alone.
+> - **Money up and down:** `gain` green and `loss` red, through `PesoChange`, always
+>   with a sign and an arrow. Settled is green, on its way is cyan, failed is red.
+> - **Labels:** sentence case. No uppercase, no wide tracking.
+> - **Shadows:** none on cards or buttons, no glow and no blur behind cards.
+> - **Icons:** Phosphor, bold and filled, from one sprite (`src/lib/icons.ts`,
+>   `pnpm icons`). Coins wear their own logos (`CoinLogo`).
+> - **Logo:** `BrandLockup` in every menu and header; the bare `HeyPayMark` as a
+>   pattern on cyan and ink panels.
+
 ---
 
 ## 1. Brand essence

@@ -1,6 +1,6 @@
 "use client";
 import { clsx } from "clsx";
-import { Icon } from "@/components/ui";
+import { CoinLogo, Icon } from "@/components/ui";
 import { dec, displayAsset, displayPhp, glanceAmount } from "@/lib/money";
 
 /**
@@ -69,20 +69,15 @@ export function PayWithChoice({
               className={clsx(
                 "group flex min-h-11 flex-col gap-stack-md rounded-xl border-2 bg-surface-container-lowest p-stack-md text-left",
                 "transition-[border-color,box-shadow,opacity] duration-200 ease-out motion-reduce:transition-none",
-                "hover:border-primary hover:shadow-lg hover:shadow-primary/10",
+                "hover:border-primary",
                 "disabled:cursor-default disabled:hover:shadow-none",
-                picked ? "border-primary shadow-lg shadow-primary/10" : "border-outline-variant",
+                picked ? "border-primary" : "border-outline-variant",
                 pending !== null && !picked && "opacity-50 disabled:hover:border-outline-variant",
               )}
             >
               <span className="flex items-center justify-between gap-stack-sm">
                 <span className="flex items-center gap-stack-sm">
-                  <span
-                    aria-hidden
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 font-display text-body-md font-bold text-primary-ink"
-                  >
-                    {o.asset.slice(0, 1)}
-                  </span>
+                  <CoinLogo asset={o.asset} className="h-10 w-10" />
                   <span className="font-display text-body-lg font-bold">{o.asset}</span>
                 </span>
                 {picked ? (
@@ -93,7 +88,7 @@ export function PayWithChoice({
                 ) : (
                   <Icon
                     name="arrow_forward"
-                    className="text-on-surface-variant transition-transform duration-200 ease-out group-hover:translate-x-0.5 group-hover:text-primary group-disabled:translate-x-0 motion-reduce:transition-none"
+                    className="text-on-surface-variant transition-transform duration-200 ease-out group-hover:translate-x-0.5 group-hover:text-primary-ink group-disabled:translate-x-0 motion-reduce:transition-none"
                   />
                 )}
               </span>

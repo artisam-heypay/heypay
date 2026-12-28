@@ -10,12 +10,11 @@ const base =
   "transition-[filter,transform] disabled:opacity-60 disabled:pointer-events-none min-h-11";
 
 const variants: Record<Variant, string> = {
-  "primary-pill":
-    "bg-primary text-on-primary shadow-lg shadow-primary/20 hover:brightness-110 active:scale-95",
+  "primary-pill": "bg-primary text-on-primary hover:brightness-110 active:scale-95",
   "outline-pill":
     "border-2 border-primary text-primary-ink bg-transparent hover:bg-primary/5 active:scale-95",
-  "secondary-pill": "bg-secondary text-on-secondary hover:brightness-110 active:scale-95",
-  onboarding: "bg-secondary text-on-secondary hover:-translate-y-[2px]",
+  "secondary-pill": "bg-ink text-on-ink hover:brightness-110 active:scale-95",
+  onboarding: "bg-ink text-on-ink hover:-translate-y-[2px]",
 };
 
 const largeText: Record<Variant, string> = {

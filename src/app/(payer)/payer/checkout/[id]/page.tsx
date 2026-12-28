@@ -46,7 +46,7 @@ export default async function CheckoutPage({ params }: { params: Promise<{ id: s
           </p>
           <Link
             href="/payer/dashboard"
-            className="inline-flex min-h-11 items-center self-start rounded-full border-2 border-primary px-stack-lg font-display font-bold text-primary"
+            className="inline-flex min-h-11 items-center self-start rounded-full border-2 border-primary px-stack-lg font-display font-bold text-primary-ink"
           >
             Back to my dashboard
           </Link>

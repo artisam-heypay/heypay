@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { EarningsBucket, EarningsPoint } from "@/server/merchant/service";
 
 // One series, so one hue. The brand cyan (#00bcd4) fails 3:1 against the card as a
@@ -45,9 +45,12 @@ function niceMax(max: number): number {
 export function EarningsChart({
   series,
   bucket,
+  children,
 }: {
   series: EarningsPoint[];
   bucket: EarningsBucket;
+  /** Chooses the period, beside the chart it changes. */
+  children?: ReactNode;
 }) {
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(640);
@@ -104,12 +107,10 @@ export function EarningsChart({
   const tipLeft = active !== null ? Math.min(Math.max(x(active), 80), width - 80) : 0;
 
   return (
-    <div className="tonal-card rounded-xl p-stack-lg">
-      <div className="mb-stack-md">
-        <h2 className="font-display text-headline-md">Settled payouts</h2>
-        <p className="text-body-sm text-on-surface-variant">
-          PHP paid out to your account, by {bucket} (Philippine time)
-        </p>
+    <div className="flex flex-1 flex-col p-stack-lg pb-stack-sm">
+      <div className="mb-stack-md flex flex-wrap items-center justify-between gap-stack-sm">
+        <p className="text-body-sm text-on-surface-variant">By {bucket}, Philippine time</p>
+        {children}
       </div>
 
       {isEmpty ? (
@@ -167,7 +168,7 @@ export function EarningsChart({
               d={line}
               fill="none"
               stroke={LINE}
-              strokeWidth={2}
+              strokeWidth={2.5}
               strokeLinejoin="round"
               strokeLinecap="round"
             />
@@ -210,7 +211,7 @@ export function EarningsChart({
         </div>
       )}
 
-      <details className="mt-stack-md">
+      <details className="mt-stack-sm">
         <summary className="inline-flex min-h-11 cursor-pointer items-center text-body-sm font-medium text-primary-ink hover:underline">
           View as table
         </summary>

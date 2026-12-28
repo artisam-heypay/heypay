@@ -57,7 +57,7 @@ export function UserRoleControl({
         type="button"
         onClick={() => setAsking(true)}
         aria-label={`${to.label}: ${username}`}
-        className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-lg border border-primary-ink/40 bg-primary/5 px-stack-md py-2 text-label-md uppercase text-primary-ink hover:bg-primary/15"
+        className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-lg border border-primary-ink/40 bg-primary/5 px-stack-md py-2 text-label-md text-primary-ink hover:bg-primary/15"
       >
         {to.label}
       </button>
