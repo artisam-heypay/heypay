@@ -76,7 +76,7 @@ describe("WalletsPanel paying from the payer's own wallet", () => {
     expect(
       within(heypayCard()).getByRole("button", { name: "Use this wallet" }),
     ).toBeInTheDocument();
-    expect(within(heypayCard()).queryByRole("link", { name: /Prefund/ })).not.toBeInTheDocument();
+    expect(within(heypayCard()).queryByRole("link", { name: /Add money/ })).not.toBeInTheDocument();
     expect(
       within(ownCard()).queryByRole("button", { name: "Use this wallet" }),
     ).not.toBeInTheDocument();
@@ -88,7 +88,7 @@ describe("WalletsPanel paying from the HeyPay wallet", () => {
     render(<WalletsPanel paysWithOwn={false} heypay={HEYPAY} own={OWN} canSwap />);
 
     expect(within(heypayCard()).getByText("In use")).toBeInTheDocument();
-    expect(within(heypayCard()).getByRole("link", { name: /Prefund/ })).toHaveAttribute(
+    expect(within(heypayCard()).getByRole("link", { name: /Add money/ })).toHaveAttribute(
       "href",
       "/payer/prefund",
     );

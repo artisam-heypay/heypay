@@ -1,3 +1,4 @@
+import { Icon } from "@/components/ui";
 import { dec, displayPhp } from "@/lib/money";
 import type { EarningsRange, MerchantEarnings } from "@/server/merchant/service";
 
@@ -16,18 +17,18 @@ export function EarningsCards({ earnings }: { earnings: MerchantEarnings }) {
     <div className="grid grid-cols-1 gap-stack-lg md:grid-cols-2">
       <div className="tonal-card rounded-xl p-stack-lg">
         <p className="text-label-md uppercase text-on-surface-variant">Total settled</p>
-        <p className="mt-stack-sm text-display-lg text-primary">
+        <p className="mt-stack-sm font-display text-headline-lg text-primary sm:text-display-lg">
           {displayPhp(dec(earnings.totalSettledPhp))}
         </p>
-        <p className="mt-stack-sm text-body-sm text-on-surface-variant">
-          {earnings.settledCount} {earnings.settledCount === 1 ? "payment" : "payments"} paid out
+        <p className="mt-stack-sm flex flex-wrap items-center gap-x-stack-sm gap-y-1 text-body-sm text-on-surface-variant">
+          <span>
+            {earnings.settledCount} {earnings.settledCount === 1 ? "payment" : "payments"} paid out
+          </span>
           {change !== null && period && (
             <span
-              className={`ml-stack-sm inline-flex items-center gap-1 ${up ? "text-primary" : "text-error"}`}
+              className={`inline-flex items-center gap-1 font-medium ${up ? "text-primary-ink" : "text-error"}`}
             >
-              <span className="material-symbols-outlined text-base" aria-hidden>
-                {up ? "trending_up" : "trending_down"}
-              </span>
+              <Icon name={up ? "trending_up" : "trending_down"} className="text-base" />
               {up ? "+" : ""}
               {change}% {period}
             </span>
@@ -36,7 +37,7 @@ export function EarningsCards({ earnings }: { earnings: MerchantEarnings }) {
       </div>
       <div className="tonal-card rounded-xl p-stack-lg">
         <p className="text-label-md uppercase text-on-surface-variant">Pending payouts</p>
-        <p className="mt-stack-sm font-mono text-headline-md text-secondary">
+        <p className="mt-stack-sm font-display text-headline-lg text-secondary-ink sm:text-display-lg">
           {displayPhp(dec(earnings.pendingPhp))}
         </p>
         <p className="mt-stack-sm inline-flex items-center gap-stack-sm text-body-sm text-on-surface-variant">

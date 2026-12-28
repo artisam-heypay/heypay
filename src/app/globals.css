@@ -38,6 +38,11 @@
      where primary itself is only 2.3:1. */
   --color-primary-ink: #006874;
 
+  /* ---- Secondary as ink ---- */
+  /* The same orange, dark enough for small words: 5:1 on its own chip, where
+     secondary itself is only 2:1. */
+  --color-secondary-ink: #b84000;
+
   /* ---- Keyboard focus ---- */
   --color-focus: #006874;
 
@@ -95,12 +100,21 @@
 
 /* Base surface + icon defaults */
 @layer base {
+  html {
+    scroll-padding-top: 5rem;
+    scroll-padding-bottom: 7rem;
+  }
   body {
     background: var(--color-background);
     color: var(--color-on-background);
     font-family: var(--font-body);
   }
   .material-symbols-outlined {
+    width: 1em;
+    height: 1em;
+    overflow: hidden;
+    flex-shrink: 0;
+    font-size: 24px;
     font-variation-settings:
       "FILL" 0,
       "wght" 400,
@@ -121,6 +135,27 @@
       "GRAD" 0,
       "opsz" 24;
   }
+}
+
+/* Google's icon stylesheet is outside every layer and fixes each icon at 24px, so
+   `text-4xl` on an icon did nothing. This hands the size back to the layers. */
+span.material-symbols-outlined {
+  font-size: revert-layer;
+}
+
+/* Scrolling over an open dialog, or over the shade around it, stays there instead
+   of moving the page behind. */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Edge draws its own eye in a password field; ours has a "Show" button. */
+input::-ms-reveal {
+  display: none;
 }
 
 /* Reusable surface utilities */

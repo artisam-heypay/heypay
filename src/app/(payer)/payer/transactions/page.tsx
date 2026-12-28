@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { requireRole } from "@/server/auth/sessions";
 import { Role } from "@/generated/prisma/client";
 import { Card } from "@/components/ui";
@@ -6,6 +7,8 @@ import { getPayerSwaps, swapsAvailable } from "@/server/payer/swap";
 import { loadMorePayerPayments, loadMorePayerSwaps } from "@/server/payer/actions";
 import { TransactionList } from "@/components/payer/TransactionList";
 import { SwapList } from "@/components/payer/SwapList";
+
+export const metadata: Metadata = { title: "History" };
 
 export default async function PayerTransactionsPage() {
   const user = await requireRole(Role.PAYER);

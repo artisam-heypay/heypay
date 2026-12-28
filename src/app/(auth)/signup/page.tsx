@@ -1,9 +1,12 @@
+import type { Metadata } from "next";
 import { authNotice } from "@/lib/auth-notices";
 import { pilotInviteOnly } from "@/server/auth/pilot";
 import { googleEnabled } from "@/server/auth/google";
 import { emailEnabled } from "@/server/email/send";
 import { inLanternFrame } from "@/server/wallet/lantern-frame";
 import { SignupForm } from "@/components/auth/SignupForm";
+
+export const metadata: Metadata = { title: "Create account" };
 
 type Props = { searchParams: Promise<{ error?: string | string[] }> };
 

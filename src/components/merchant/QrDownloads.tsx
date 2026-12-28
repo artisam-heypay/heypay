@@ -1,3 +1,5 @@
+import { Icon } from "@/components/ui";
+
 const LINK =
   "inline-flex min-h-11 flex-1 items-center justify-center gap-stack-sm rounded-full px-stack-lg py-stack-sm text-body-md font-semibold whitespace-nowrap";
 
@@ -10,9 +12,7 @@ export function QrDownloads() {
         download
         className={`${LINK} bg-primary text-on-primary shadow-lg shadow-primary/20`}
       >
-        <span className="material-symbols-outlined" aria-hidden="true">
-          print
-        </span>
+        <Icon name="print" />
         Download PDF
       </a>
       <a
@@ -20,9 +20,7 @@ export function QrDownloads() {
         download
         className={`${LINK} border-2 border-primary text-primary`}
       >
-        <span className="material-symbols-outlined" aria-hidden="true">
-          image
-        </span>
+        <Icon name="image" />
         Download PNG
       </a>
     </div>

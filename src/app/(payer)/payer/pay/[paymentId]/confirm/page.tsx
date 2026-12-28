@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/server/auth/sessions";
 import { Role } from "@/generated/prisma/client";
@@ -27,6 +28,8 @@ async function ownWalletBalances(account: string) {
   const onChain = await walletService.getBalances(account, assets);
   return onChain.map((b) => ({ asset: b.asset, available: b.balance, canReceive: b.trustline }));
 }
+
+export const metadata: Metadata = { title: "Confirm payment" };
 
 export default async function ConfirmPaymentPage({
   params,

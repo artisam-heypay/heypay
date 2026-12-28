@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "@/server/db";
 import { dec, Decimal } from "@/lib/money";
+import { MANUAL_REVIEW_FAILURE_PREFIX } from "@/lib/payment-status";
 import { payeeName } from "@/lib/payee";
 import type { PaymentStatus, Prisma } from "@/generated/prisma/client";
 
@@ -10,11 +11,21 @@ export type AdminOverview = {
     payers: number;
     merchants: number;
     activeMerchants: number;
+    pendingReviewMerchants: number;
     payments: number;
     settledPayments: number;
     failedPayments: number;
   };
   volume: { totalXlm: Decimal; totalPhpSettled: Decimal };
+  heldPayments: Array<{
+    id: string;
+    reference: string;
+    merchantName: string;
+    amountPhp: Decimal;
+    failureReason: string | null;
+    status: PaymentStatus;
+    createdAt: Date;
+  }>;
   recentFailures: Array<{
     id: string;
     reference: string;
@@ -44,17 +55,20 @@ export async function getOverview(): Promise<AdminOverview> {
     payers,
     merchants,
     activeMerchants,
+    pendingReviewMerchants,
     payments,
     settledPayments,
     failedPayments,
     settledXlmAgg,
     settledPhpAgg,
+    held,
     failures,
   ] = await Promise.all([
     prisma.user.count(),
     prisma.user.count({ where: { role: "PAYER" } }),
     prisma.merchant.count(),
     prisma.merchant.count({ where: { status: "ACTIVE" } }),
+    prisma.merchant.count({ where: { status: "PENDING_REVIEW" } }),
     prisma.payment.count(),
     prisma.payment.count({ where: { status: "SETTLED" } }),
     prisma.payment.count({ where: FAILED_WHERE }),
@@ -70,6 +84,15 @@ export async function getOverview(): Promise<AdminOverview> {
       _sum: { netSettledPhp: true },
     }),
     prisma.payment.findMany({
+      where: {
+        failureReason: { startsWith: MANUAL_REVIEW_FAILURE_PREFIX },
+        status: { notIn: ["SETTLED", "FAILED", "REFUNDED", "CANCELLED"] },
+      },
+      orderBy: { createdAt: "asc" },
+      take: 10,
+      include: { merchant: { select: { businessName: true } } },
+    }),
+    prisma.payment.findMany({
       where: FAILED_WHERE,
       orderBy: { createdAt: "desc" },
       take: 5,
@@ -77,12 +100,23 @@ export async function getOverview(): Promise<AdminOverview> {
     }),
   ]);
 
+  const mapItem = (p: (typeof failures)[number]) => ({
+    id: p.id,
+    reference: p.reference,
+    merchantName: payeeName(p),
+    amountPhp: dec(p.amountPhp.toString()),
+    failureReason: p.failureReason,
+    status: p.status,
+    createdAt: p.createdAt,
+  });
+
   return {
     counts: {
       users,
       payers,
       merchants,
       activeMerchants,
+      pendingReviewMerchants,
       payments,
       settledPayments,
       failedPayments,
@@ -91,14 +125,7 @@ export async function getOverview(): Promise<AdminOverview> {
       totalXlm: dec(settledXlmAgg._sum.amountAsset?.toString() ?? "0"),
       totalPhpSettled: dec(settledPhpAgg._sum.netSettledPhp?.toString() ?? "0"),
     },
-    recentFailures: failures.map((p) => ({
-      id: p.id,
-      reference: p.reference,
-      merchantName: payeeName(p),
-      amountPhp: dec(p.amountPhp.toString()),
-      failureReason: p.failureReason,
-      status: p.status,
-      createdAt: p.createdAt,
-    })),
+    heldPayments: held.map(mapItem),
+    recentFailures: failures.map(mapItem),
   };
 }

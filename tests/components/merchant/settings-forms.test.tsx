@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+
 import { SettingsForms } from "@/components/merchant/SettingsForms";
 import { LOGO_MAX_BYTES } from "@/lib/shop-logo";
 

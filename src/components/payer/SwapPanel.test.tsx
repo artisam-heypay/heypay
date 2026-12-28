@@ -117,8 +117,10 @@ describe("SwapPanel", () => {
       }),
     );
     render(<SwapPanel balances={BALANCES} rates={RATES} usdcOn />);
-    expect(screen.getByRole("radio", { name: /100.0000000 XLM/ })).toHaveTextContent("≈ ₱1,250.00");
-    expect(screen.getByRole("radio", { name: /2.0000000 USDC/ })).toHaveTextContent("≈ ₱116.00");
+    expect(
+      screen.getByRole("radio", { name: /100\.0000000 XLM.*≈ ₱1,250\.00/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /2\.0000000 USDC.*≈ ₱116\.00/ })).toBeInTheDocument();
 
     await userEvent.type(screen.getByLabelText("Amount in XLM"), "10");
     const row = async (label: string) => (await screen.findByText(label)).parentElement;

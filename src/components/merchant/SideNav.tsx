@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LogoutButton } from "@/components/auth/LogoutButton";
+import { BrandLockup, Icon } from "@/components/ui";
 import { SUPPORT_HREF } from "@/lib/support";
 
 export const MERCHANT_NAV = [
@@ -22,12 +23,12 @@ export function SideNav({ businessName }: { businessName: string }) {
   const pathname = usePathname();
   return (
     <aside className="fixed inset-y-0 left-0 hidden w-64 flex-col border-r border-outline-variant bg-surface-container-low p-stack-lg lg:flex">
-      <div className="mb-stack-lg flex items-center gap-stack-sm">
-        <span className="material-symbols-outlined icon-filled text-primary">
-          account_balance_wallet
-        </span>
-        <span className="text-headline-md font-bold text-primary">HeyPay</span>
-      </div>
+      <Link
+        href="/merchant/dashboard"
+        className="mb-stack-lg inline-flex min-h-11 items-center self-start rounded-lg"
+      >
+        <BrandLockup />
+      </Link>
       <div className="mb-stack-lg rounded-lg bg-surface-container p-stack-md">
         <p className="text-label-md uppercase text-on-surface-variant">Business</p>
         <p className="truncate text-body-md font-medium text-on-surface">{businessName}</p>
@@ -46,9 +47,7 @@ export function SideNav({ businessName }: { businessName: string }) {
                   : "text-on-surface-variant hover:bg-surface-container-high"
               }`}
             >
-              <span className={`material-symbols-outlined ${active ? "icon-filled" : ""}`}>
-                {item.icon}
-              </span>
+              <Icon name={item.icon} filled={active} />
               {item.label}
             </Link>
           );
@@ -57,12 +56,14 @@ export function SideNav({ businessName }: { businessName: string }) {
       <div className="mt-stack-lg flex flex-col gap-stack-sm border-t border-outline-variant pt-stack-md">
         <a
           href={SUPPORT_HREF}
-          className="flex min-h-11 items-center gap-stack-md px-stack-md py-stack-sm text-body-md text-on-surface-variant hover:bg-surface-container-high"
+          className="flex min-h-11 items-center gap-stack-md rounded-lg px-stack-md py-stack-sm text-body-md text-on-surface-variant hover:bg-surface-container-high"
         >
-          <span className="material-symbols-outlined">support_agent</span>Support
+          <Icon name="support_agent" />
+          Support
         </a>
-        <LogoutButton className="flex min-h-11 w-full items-center gap-stack-md px-stack-md py-stack-sm text-body-md text-error hover:bg-surface-container-high">
-          <span className="material-symbols-outlined">logout</span>Log out
+        <LogoutButton className="flex min-h-11 w-full items-center gap-stack-md rounded-lg px-stack-md py-stack-sm text-body-md text-error hover:bg-surface-container-high">
+          <Icon name="logout" />
+          Log out
         </LogoutButton>
       </div>
     </aside>

@@ -1,6 +1,8 @@
+import type { Metadata } from "next";
 import { checkHealth } from "@/server/admin/health";
 import { HealthTiles } from "@/components/admin/HealthTiles";
 
+export const metadata: Metadata = { title: "System health" };
 export const dynamic = "force-dynamic";
 
 export default async function AdminHealthPage() {

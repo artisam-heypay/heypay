@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Icon } from "@/components/ui";
 import { QrDownloads } from "./QrDownloads";
 
 /**
@@ -12,9 +13,7 @@ export function LiveQrCard({ payoutTo }: { payoutTo: string }) {
       className="flex flex-col gap-stack-md rounded-xl border border-primary/30 bg-primary-container/30 p-stack-lg lg:flex-row lg:items-center lg:justify-between"
     >
       <div className="flex items-start gap-stack-md">
-        <span className="material-symbols-outlined icon-filled text-4xl text-primary" aria-hidden>
-          verified
-        </span>
+        <Icon name="verified" filled className="text-4xl text-primary" />
         <div className="flex flex-col gap-1">
           <h2 id="live-qr-heading" className="font-display text-headline-md text-on-surface">
             You&apos;re live — print your QR
@@ -22,7 +21,7 @@ export function LiveQrCard({ payoutTo }: { payoutTo: string }) {
           <p className="text-body-sm text-on-surface-variant">
             Put it where customers pay. They scan it with HeyPay or any QRPH app, and you get pesos
             in {payoutTo}.{" "}
-            <Link href="/merchant/qr" className="font-medium text-primary underline">
+            <Link href="/merchant/qr" className="font-medium text-primary-ink underline">
               See your QR
             </Link>
           </p>

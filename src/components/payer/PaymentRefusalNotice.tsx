@@ -1,12 +1,14 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { Button } from "@/components/ui";
+import { Button, Notice } from "@/components/ui";
 import type { PaymentAsset } from "@/lib/assets";
 import { isOwnWalletRefusal, type RefusedRequest } from "@/lib/payment-refusal";
 import { TurnOnAsset } from "./TurnOnAsset";
 
-const linkClass = "rounded underline";
+const linkClass =
+  "inline-flex min-h-11 items-center rounded-full border-2 border-primary px-stack-md py-2 " +
+  "font-display text-body-md font-bold text-primary-ink hover:bg-primary/5";
 
 /**
  * What the payer reads when they tapped another asset and it was turned down.
@@ -99,9 +101,7 @@ export function PaymentRefusalNotice({
 
   return (
     <div className="flex flex-col gap-stack-md">
-      <p role="alert" className="text-body-md text-error">
-        {message}
-      </p>
+      <Notice tone="error">{message}</Notice>
       {refusal?.reason === "payer_no_trustline" && (
         // Once it is on, the payment is quoted again in that asset.
         <TurnOnAsset asset={refusal.asset} on={false} onTurnedOn={() => onPayWith(refusal.asset)} />
@@ -109,7 +109,10 @@ export function PaymentRefusalNotice({
       {(short || payWith || own) && (
         <div className="flex flex-wrap items-center gap-stack-md">
           {short && (
-            <Link href="/payer/prefund" className={linkClass}>
+            <Link
+              href={topUp ? `/payer/prefund?asset=${encodeURIComponent(topUp)}` : "/payer/prefund"}
+              className={linkClass}
+            >
               Add {topUp}
             </Link>
           )}

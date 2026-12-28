@@ -2,7 +2,7 @@
 import { clsx } from "clsx";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Icon } from "@/components/ui";
+import { BrandLockup, Icon } from "@/components/ui";
 import { LogoutButton } from "@/components/auth/LogoutButton";
 import { SUPPORT_HREF } from "@/lib/support";
 import { payerNavItems } from "./nav-items";
@@ -13,10 +13,9 @@ export function SideNav({ username, swaps }: { username: string; swaps: boolean 
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col bg-surface-container-low px-stack-md py-stack-lg lg:flex">
       <Link
         href="/payer/dashboard"
-        className="mb-stack-lg flex items-center gap-stack-sm rounded-lg px-stack-sm"
+        className="mb-stack-lg inline-flex min-h-11 items-center self-start rounded-lg px-stack-sm"
       >
-        <Icon name="account_balance_wallet" filled className="text-3xl text-primary" />
-        <span className="font-display text-headline-md font-bold text-primary">HeyPay</span>
+        <BrandLockup />
       </Link>
 
       <Link

@@ -6,7 +6,7 @@ import ErrorPage from "./error";
 // own <html> and <body>. Reporting happens inside ErrorPage.
 export default function GlobalError(props: {
   error: Error & { digest?: string };
-  unstable_retry: () => void;
+  retry: () => void;
 }) {
   return (
     <html lang="en">

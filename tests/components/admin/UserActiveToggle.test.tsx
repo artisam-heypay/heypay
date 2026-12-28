@@ -3,6 +3,9 @@
  */
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+
 import { UserActiveToggle } from "@/components/admin/UserActiveToggle";
 
 beforeEach(() => {
@@ -16,6 +19,7 @@ describe("UserActiveToggle", () => {
   it("PATCHes the user with same-origin credentials and flips the label", async () => {
     render(<UserActiveToggle id="u1" isActive={true} username="alice" />);
     fireEvent.click(screen.getByRole("button", { name: /deactivate/i }));
+    fireEvent.click(screen.getByRole("button", { name: /deactivate user/i }));
     await waitFor(() =>
       expect(fetch).toHaveBeenCalledWith(
         "/api/admin/users/u1",
@@ -36,6 +40,7 @@ describe("UserActiveToggle", () => {
     );
     render(<UserActiveToggle id="u1" isActive={true} username="alice" />);
     fireEvent.click(screen.getByRole("button", { name: /deactivate/i }));
+    fireEvent.click(screen.getByRole("button", { name: /deactivate user/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "You cannot deactivate your own account.",
     );

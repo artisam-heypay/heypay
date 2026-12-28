@@ -126,7 +126,10 @@ describe("Scanner", () => {
     await uploadQr();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Not enough XLM — add more.");
-    expect(screen.getByRole("link", { name: "Add XLM" })).toHaveAttribute("href", "/payer/prefund");
+    expect(screen.getByRole("link", { name: "Add XLM" })).toHaveAttribute(
+      "href",
+      "/payer/prefund?asset=XLM",
+    );
     expect(screen.queryByText(/Could not start payment/)).not.toBeInTheDocument();
     expect(push).not.toHaveBeenCalled();
   });
@@ -251,8 +254,9 @@ describe("Scanner", () => {
     await userEvent.click(screen.getByRole("button", { name: /Continue/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent("up to ₱250.00");
 
-    await userEvent.click(screen.getByRole("button", { name: "Change amount" }));
-    await userEvent.type(await screen.findByLabelText(/Amount to pay/), "200");
+    const input = await screen.findByLabelText(/Amount to pay/);
+    await userEvent.clear(input);
+    await userEvent.type(input, "200");
     await userEvent.click(screen.getByRole("button", { name: /Continue/ }));
     await waitFor(() => expect(push).toHaveBeenCalledWith("/payer/pay/p5/confirm"));
     expect(quotes(fetchMock).map((q) => q.amountPhp)).toEqual(["300.00", "200.00"]);
@@ -314,7 +318,10 @@ describe("Scanner — every refusal has a way forward (#260)", () => {
         feeXlm: "0.21",
       }),
     );
-    expect(screen.getByRole("link", { name: "Add XLM" })).toHaveAttribute("href", "/payer/prefund");
+    expect(screen.getByRole("link", { name: "Add XLM" })).toHaveAttribute(
+      "href",
+      "/payer/prefund?asset=XLM",
+    );
   });
 
   it("HeyPay wallet with no trustline: offers to turn the asset on", async () => {
@@ -440,7 +447,7 @@ describe("Scanner — every refusal has a way forward (#260)", () => {
   it("falls back to the plain line for a reason it does not know", async () => {
     await refusedWith({ status: 409, body: { error: { details: { reason: "brand_new" } } } });
     expect(screen.getByRole("alert")).toHaveTextContent("Could not start payment. Try again.");
-    expect(screen.queryByRole("button", { name: /Use HeyPay wallet|Try again/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use HeyPay wallet" })).toBeNull();
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 });

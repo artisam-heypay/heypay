@@ -1,26 +1,13 @@
 "use client";
 import { clsx } from "clsx";
 import { Icon } from "@/components/ui";
-import { dec, displayAsset, displayPhp, type Decimal } from "@/lib/money";
+import { dec, displayAsset, displayPhp, glanceAmount } from "@/lib/money";
 
 /**
  * An asset the wallet can pay with: about how much of it the payment takes, and
  * how much of it the wallet has.
  */
 export type PayChoice = { asset: string; amountAsset: string; available: string };
-
-const twoDecimals = new Intl.NumberFormat("en-PH", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-const smallAmount = new Intl.NumberFormat("en-PH", { maximumSignificantDigits: 3 });
-
-/** An amount to read at a glance; the confirm screen shows it to the last digit. */
-function glance(value: Decimal): string {
-  const n = value.toNumber();
-  // Two decimals read alike side by side; only a tiny amount needs more digits.
-  return n >= 0.01 || n === 0 ? twoDecimals.format(n) : smallAmount.format(n);
-}
 
 /**
  * The wallet holds enough of more than one asset for this payment, so the payer
@@ -29,6 +16,7 @@ function glance(value: Decimal): string {
  * locks the exact price.
  */
 export function PayWithChoice({
+  heading: Heading = "h2",
   amountPhp,
   merchantName,
   options,
@@ -37,6 +25,8 @@ export function PayWithChoice({
   onPick,
   onBack,
 }: {
+  /** "h1" where this step is the whole page. */
+  heading?: "h1" | "h2";
   amountPhp: string;
   merchantName?: string | null;
   options: PayChoice[];
@@ -50,10 +40,10 @@ export function PayWithChoice({
   return (
     <section aria-labelledby="pay-with-heading" className="flex flex-col gap-stack-lg">
       <div className="flex flex-col gap-1">
-        <h2 id="pay-with-heading" className="font-display text-headline-md text-balance">
+        <Heading id="pay-with-heading" className="font-display text-headline-md text-balance">
           Pay {displayPhp(php)}
           {merchantName ? ` to ${merchantName}` : ""}
-        </h2>
+        </Heading>
         <p className="text-body-md text-on-surface-variant">
           You have enough of both. Pick a coin, and the next screen locks its exact price.
         </p>
@@ -89,7 +79,7 @@ export function PayWithChoice({
                 <span className="flex items-center gap-stack-sm">
                   <span
                     aria-hidden
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 font-display text-body-md font-bold text-primary"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/10 font-display text-body-md font-bold text-primary-ink"
                   >
                     {o.asset.slice(0, 1)}
                   </span>
@@ -110,7 +100,7 @@ export function PayWithChoice({
 
               <span className="flex flex-col">
                 <span className="font-mono text-headline-md font-bold tabular-nums text-on-surface">
-                  {glance(cost)}{" "}
+                  {glanceAmount(cost)}{" "}
                   <span className="font-body text-body-md font-normal text-on-surface-variant">
                     {o.asset}
                   </span>
@@ -124,7 +114,7 @@ export function PayWithChoice({
                 <span className="text-body-sm text-on-surface-variant">
                   You have{" "}
                   <span className="font-mono tabular-nums text-on-surface">
-                    {glance(held)} {o.asset}
+                    {glanceAmount(held)} {o.asset}
                   </span>
                   {heldPhp && <> ≈ {displayPhp(heldPhp)}</>}
                 </span>
@@ -150,7 +140,7 @@ export function PayWithChoice({
         type="button"
         onClick={onBack}
         disabled={pending !== null}
-        className="inline-flex min-h-11 items-center gap-1 self-start rounded-full px-stack-sm font-display text-body-md font-bold text-primary hover:bg-primary/5 disabled:opacity-50"
+        className="inline-flex min-h-11 items-center gap-1 self-start rounded-full px-stack-sm font-display text-body-md font-bold text-primary-ink hover:bg-primary/5 disabled:opacity-50"
       >
         <Icon name="arrow_back" />
         {backLabel}

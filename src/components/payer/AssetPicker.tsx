@@ -1,9 +1,10 @@
 "use client";
+import { useId } from "react";
 import { clsx } from "clsx";
 
 export type AssetOption = {
   asset: string;
-  /** Available balance, formatted for display (e.g. "12.5000000 USDT"). */
+  /** Available balance, formatted for display (e.g. "12.50 USDC"). */
   balance?: string;
   /** About what the balance is worth, formatted for display (e.g. "≈ ₱640.12"). */
   worth?: string | null;
@@ -13,8 +14,9 @@ export type AssetOption = {
 };
 
 /**
- * Radio group for choosing the funding asset. Rendered only when more than one
- * asset is enabled — with a single asset there is nothing to pick.
+ * Radio group for choosing the funding asset. Uses native radio inputs so the
+ * group takes a single Tab stop and arrow keys switch between assets. Rendered
+ * only when more than one asset is enabled.
  */
 export function AssetPicker({
   options,
@@ -29,30 +31,40 @@ export function AssetPicker({
   label?: string;
   busy?: boolean;
 }) {
+  const groupName = useId();
   if (options.length < 2) return null;
 
   return (
     <fieldset disabled={busy}>
       <legend className="text-label-md uppercase text-on-surface-variant">{label}</legend>
-      <div role="radiogroup" aria-label={label} className="mt-stack-sm flex flex-wrap gap-stack-sm">
+      <div
+        role="radiogroup"
+        aria-label={label}
+        className="mt-stack-sm grid grid-cols-2 gap-stack-sm"
+      >
         {options.map((opt) => {
           const selected = opt.asset === value;
+          const isDisabled = Boolean(opt.disabled || busy);
           return (
-            <button
+            <label
               key={opt.asset}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              disabled={opt.disabled || busy}
-              onClick={() => onChange(opt.asset)}
               className={clsx(
-                "flex min-h-11 flex-col items-start rounded-lg border-2 px-stack-md py-2 text-left",
-                "disabled:opacity-50",
+                "flex min-h-11 min-w-0 flex-col items-start rounded-lg border-2 px-stack-md py-2 text-left transition-colors",
+                isDisabled ? "cursor-default opacity-50" : "cursor-pointer",
                 selected
                   ? "border-primary bg-primary/5"
                   : "border-outline-variant hover:border-primary/50",
               )}
             >
+              <input
+                type="radio"
+                name={groupName}
+                value={opt.asset}
+                checked={selected}
+                disabled={isDisabled}
+                onChange={() => onChange(opt.asset)}
+                className="sr-only"
+              />
               <span className="font-display text-body-md font-bold">{opt.asset}</span>
               {opt.balance && (
                 <span className="font-mono text-mono-data text-on-surface-variant">
@@ -63,9 +75,9 @@ export function AssetPicker({
                 <span className="text-body-sm text-on-surface-variant">{opt.worth}</span>
               )}
               {opt.canReceive === false && (
-                <span className="text-body-sm text-on-surface-variant">Trustline needed</span>
+                <span className="text-body-sm text-on-surface-variant">Not turned on yet</span>
               )}
-            </button>
+            </label>
           );
         })}
       </div>

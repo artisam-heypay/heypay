@@ -112,106 +112,108 @@ export function EarningsChart({
         </p>
       </div>
 
-      <div
-        ref={wrap}
-        className="relative touch-pan-y select-none overflow-hidden rounded-lg"
-        tabIndex={0}
-        role="img"
-        aria-label={`Settled payouts chart, ${series.length} points. Use arrow keys to read values.`}
-        onPointerMove={(e) => pick(e.clientX)}
-        onPointerDown={(e) => pick(e.clientX)}
-        onPointerLeave={() => setActive(null)}
-        onKeyDown={onKey}
-        onBlur={() => setActive(null)}
-      >
-        <svg width={width} height={HEIGHT} className="block" aria-hidden>
-          {ticks.map((t) => (
-            <g key={t}>
-              <line
-                x1={PAD.left}
-                x2={width - PAD.right}
-                y1={y(t)}
-                y2={y(t)}
-                stroke={GRID}
-                strokeWidth={1}
-              />
+      {isEmpty ? (
+        <div className="flex h-[220px] items-center justify-center rounded-lg bg-surface-container-low px-stack-md text-center text-body-sm text-on-surface-variant">
+          No payouts settled in this period
+        </div>
+      ) : (
+        <div
+          ref={wrap}
+          className="relative touch-pan-y select-none overflow-hidden rounded-lg"
+          tabIndex={0}
+          role="img"
+          aria-label={`Settled payouts chart, ${series.length} points. Use arrow keys to read values.`}
+          onPointerMove={(e) => pick(e.clientX)}
+          onPointerDown={(e) => pick(e.clientX)}
+          onPointerLeave={() => setActive(null)}
+          onKeyDown={onKey}
+          onBlur={() => setActive(null)}
+        >
+          <svg width={width} height={HEIGHT} className="block" aria-hidden>
+            {ticks.map((t) => (
+              <g key={t}>
+                <line
+                  x1={PAD.left}
+                  x2={width - PAD.right}
+                  y1={y(t)}
+                  y2={y(t)}
+                  stroke={GRID}
+                  strokeWidth={1}
+                />
+                <text
+                  x={PAD.left - 8}
+                  y={y(t)}
+                  textAnchor="end"
+                  dominantBaseline="middle"
+                  className="fill-on-surface-variant text-[11px]"
+                >
+                  {phpCompact.format(t)}
+                </text>
+              </g>
+            ))}
+            {labelIdx.map((i) => (
               <text
-                x={PAD.left - 8}
-                y={y(t)}
-                textAnchor="end"
-                dominantBaseline="middle"
+                key={i}
+                x={x(i)}
+                y={HEIGHT - 8}
+                textAnchor={i === 0 ? "start" : i === series.length - 1 ? "end" : "middle"}
                 className="fill-on-surface-variant text-[11px]"
               >
-                {phpCompact.format(t)}
+                {formatBucket(series[i]!.t, bucket)}
               </text>
-            </g>
-          ))}
-          {labelIdx.map((i) => (
-            <text
-              key={i}
-              x={x(i)}
-              y={HEIGHT - 8}
-              textAnchor={i === 0 ? "start" : i === series.length - 1 ? "end" : "middle"}
-              className="fill-on-surface-variant text-[11px]"
+            ))}
+            <path d={area} fill={LINE} fillOpacity={0.1} />
+            <path
+              d={line}
+              fill="none"
+              stroke={LINE}
+              strokeWidth={2}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+            {values.length === 1 && <circle cx={x(0)} cy={y(values[0]!)} r={5} fill={LINE} />}
+            {active !== null && (
+              <g>
+                <line
+                  x1={x(active)}
+                  x2={x(active)}
+                  y1={PAD.top}
+                  y2={PAD.top + innerH}
+                  stroke="var(--color-outline)"
+                  strokeWidth={1}
+                />
+                <circle cx={x(active)} cy={y(values[active]!)} r={6} fill={SURFACE} />
+                <circle cx={x(active)} cy={y(values[active]!)} r={4} fill={LINE} />
+              </g>
+            )}
+          </svg>
+
+          {a && (
+            <div
+              role="status"
+              className="pointer-events-none absolute top-0 -translate-x-1/2 rounded-lg border border-outline-variant bg-surface-container-lowest px-stack-md py-stack-sm shadow-sm"
+              style={{ left: tipLeft }}
             >
-              {formatBucket(series[i]!.t, bucket)}
-            </text>
-          ))}
-          {!isEmpty && <path d={area} fill={LINE} fillOpacity={0.1} />}
-          <path
-            d={line}
-            fill="none"
-            stroke={LINE}
-            strokeWidth={2}
-            strokeLinejoin="round"
-            strokeLinecap="round"
-            opacity={isEmpty ? 0.35 : 1}
-          />
-          {active !== null && (
-            <g>
-              <line
-                x1={x(active)}
-                x2={x(active)}
-                y1={PAD.top}
-                y2={PAD.top + innerH}
-                stroke="var(--color-outline)"
-                strokeWidth={1}
-              />
-              <circle cx={x(active)} cy={y(values[active]!)} r={6} fill={SURFACE} />
-              <circle cx={x(active)} cy={y(values[active]!)} r={4} fill={LINE} />
-            </g>
+              <p className="flex items-center gap-stack-sm font-mono text-body-md font-semibold text-on-surface">
+                <span
+                  className="inline-block h-0.5 w-3 rounded"
+                  style={{ background: LINE }}
+                  aria-hidden
+                />
+                {php.format(Number(a.php))}
+              </p>
+              <p className="text-body-sm text-on-surface-variant">
+                {formatBucket(a.t, bucket, true)}
+              </p>
+            </div>
           )}
-        </svg>
-
-        {isEmpty && (
-          <p className="pointer-events-none absolute inset-x-0 top-1/3 text-center text-body-sm text-on-surface-variant">
-            No payouts settled in this period
-          </p>
-        )}
-
-        {a && (
-          <div
-            role="status"
-            className="pointer-events-none absolute top-0 -translate-x-1/2 rounded-lg border border-outline-variant bg-surface-container-lowest px-stack-md py-stack-sm shadow-sm"
-            style={{ left: tipLeft }}
-          >
-            <p className="flex items-center gap-stack-sm font-mono text-body-md font-semibold text-on-surface">
-              <span
-                className="inline-block h-0.5 w-3 rounded"
-                style={{ background: LINE }}
-                aria-hidden
-              />
-              {php.format(Number(a.php))}
-            </p>
-            <p className="text-body-sm text-on-surface-variant">
-              {formatBucket(a.t, bucket, true)}
-            </p>
-          </div>
-        )}
-      </div>
+        </div>
+      )}
 
       <details className="mt-stack-md">
-        <summary className="cursor-pointer text-body-sm text-primary">View as table</summary>
+        <summary className="inline-flex min-h-11 cursor-pointer items-center text-body-sm font-medium text-primary-ink hover:underline">
+          View as table
+        </summary>
         <div className="mt-stack-sm max-h-64 overflow-auto">
           <table className="w-full text-body-sm">
             <thead>

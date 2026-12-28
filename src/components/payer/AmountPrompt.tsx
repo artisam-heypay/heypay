@@ -1,15 +1,21 @@
 "use client";
-import { useState } from "react";
-import { Icon } from "@/components/ui";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { Button } from "@/components/ui";
 import { dec, Decimal } from "@/lib/money";
 
 // PHP carries centavos.
 const AMOUNT_PATTERN = /^\d+(\.\d{1,2})?$/;
 
+/** Strips currency symbol, commas and spaces so "₱1,200" parses as "1200". */
+function cleanAmount(raw: string): string {
+  return raw.replace(/[₱,\s]/g, "");
+}
+
 /** Parses the typed amount, or null while it is empty or not a positive number. */
 function parseAmount(value: string): Decimal | null {
-  if (!/^\d*\.?\d+$|^\d+\.$/.test(value)) return null;
-  const d = dec(value);
+  const cleaned = cleanAmount(value);
+  if (!/^\d*\.?\d+$|^\d+\.$/.test(cleaned)) return null;
+  const d = dec(cleaned);
   return d.greaterThan(0) ? d : null;
 }
 
@@ -20,22 +26,30 @@ function parseAmount(value: string): Decimal | null {
  */
 export function AmountPrompt({
   onSubmit,
-  busy,
+  busy = false,
+  initial = "",
+  refusal,
 }: {
   onSubmit: (amountPhp: string) => void;
+  /** The payment is being priced: the amount stays on screen and cannot change. */
   busy?: boolean;
+  /** The amount already typed, for a payer who comes back to change it. */
+  initial?: string;
+  /** Why the last amount could not be paid. */
+  refusal?: ReactNode;
 }) {
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState(initial);
   const [error, setError] = useState<string | null>(null);
 
-  function submit(e: React.FormEvent) {
+  function submit(e: FormEvent) {
     e.preventDefault();
-    const amount = parseAmount(value);
+    const cleaned = cleanAmount(value);
+    const amount = parseAmount(cleaned);
     if (amount === null) {
       setError("Enter an amount greater than zero.");
       return;
     }
-    if (!AMOUNT_PATTERN.test(value)) {
+    if (!AMOUNT_PATTERN.test(cleaned)) {
       setError("Use at most 2 decimal places.");
       return;
     }
@@ -45,36 +59,56 @@ export function AmountPrompt({
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-stack-md">
-      <label htmlFor="pay-amount" className="text-body-sm text-on-surface-variant">
-        Amount to pay (PHP)
-      </label>
-      <input
-        id="pay-amount"
-        inputMode="decimal"
-        autoComplete="off"
-        value={value}
-        onChange={(e) => setValue(e.target.value.trim())}
-        placeholder="0.00"
-        aria-describedby="pay-amount-hint"
-        className="min-h-11 rounded-lg border border-outline-variant bg-surface-container-lowest px-stack-md py-3 font-mono text-mono-data"
-      />
-      <p id="pay-amount-hint" className="text-body-sm text-on-surface-variant">
-        The crypto amount and the exact rate are shown on the next step.
-      </p>
-      {error && (
-        <p role="alert" className="text-body-sm text-error">
-          {error}
-        </p>
-      )}
-      <button
-        type="submit"
-        aria-busy={busy || undefined}
-        disabled={busy}
-        className="inline-flex min-h-11 items-center justify-center gap-stack-sm rounded-full bg-primary px-stack-lg py-4 font-display font-bold text-on-primary disabled:opacity-60"
-      >
-        Continue
-        <Icon name="arrow_forward" />
-      </button>
+      <div className="flex flex-col gap-stack-sm">
+        <label htmlFor="pay-amount" className="text-body-md font-medium">
+          Amount to pay (PHP)
+        </label>
+        <div
+          className={`flex items-center gap-stack-sm rounded-lg border bg-surface-container-lowest px-stack-md focus-within:ring-2 ${
+            error
+              ? "border-error focus-within:ring-error"
+              : "border-outline focus-within:border-focus focus-within:ring-focus"
+          }`}
+        >
+          <span
+            aria-hidden
+            className="font-display text-headline-lg-mobile text-on-surface-variant"
+          >
+            ₱
+          </span>
+          <input
+            id="pay-amount"
+            inputMode="decimal"
+            enterKeyHint="next"
+            autoComplete="off"
+            // The one thing to do on this step, reached by scanning a code.
+            autoFocus
+            readOnly={busy}
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value.trim());
+              setError(null);
+            }}
+            placeholder="0.00"
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? "pay-amount-error" : "pay-amount-hint"}
+            className="min-h-14 w-full min-w-0 bg-transparent font-display text-headline-lg-mobile tabular-nums text-on-surface outline-none placeholder:text-on-surface-variant"
+          />
+        </div>
+        {error ? (
+          <p id="pay-amount-error" role="alert" className="text-body-sm text-error">
+            {error}
+          </p>
+        ) : (
+          <p id="pay-amount-hint" className="text-body-sm text-on-surface-variant">
+            The crypto amount and the exact rate are shown on the next step.
+          </p>
+        )}
+      </div>
+      {!busy && !error && refusal}
+      <Button type="submit" loading={busy} trailingIcon="arrow_forward">
+        {busy ? "Getting the price…" : "Continue"}
+      </Button>
     </form>
   );
 }

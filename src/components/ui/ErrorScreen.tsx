@@ -1,5 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import type { IconName } from "@/lib/icons";
+import { BrandLockup } from "./BrandLockup";
 import { Icon } from "./Icon";
 
 /**
@@ -15,7 +17,7 @@ export function ErrorScreen({
   extra,
 }: {
   code: 403 | 404;
-  icon: string;
+  icon: IconName;
   title: string;
   children: ReactNode;
   /** Where the main button goes, and what it says. */
@@ -25,9 +27,8 @@ export function ErrorScreen({
 }) {
   return (
     <main className="mx-auto flex min-h-dvh max-w-lg flex-col justify-center gap-stack-lg p-margin-mobile">
-      <Link href="/" className="flex items-center gap-stack-sm self-start rounded-lg">
-        <Icon name="account_balance_wallet" filled className="text-3xl text-primary" />
-        <span className="font-display text-headline-md font-bold text-primary">HeyPay</span>
+      <Link href="/" className="inline-flex min-h-11 items-center self-start rounded-lg">
+        <BrandLockup />
       </Link>
       <div className="tonal-card flex flex-col gap-stack-md rounded-xl p-margin-mobile lg:p-margin-desktop">
         <Icon name={icon} className="text-5xl text-primary" />

@@ -1,5 +1,5 @@
 import { clsx } from "clsx";
-import { type Decimal, displayAsset, displayPhp } from "@/lib/money";
+import { type Decimal, displayAsset, displayAssetShort, displayPhp } from "@/lib/money";
 
 export function MoneyAmount({
   xlm,
@@ -7,6 +7,7 @@ export function MoneyAmount({
   php,
   size = "md",
   phpPrefix = "≈",
+  short = false,
 }: {
   /** Crypto amount, denominated in `asset`. */
   xlm: Decimal;
@@ -14,24 +15,33 @@ export function MoneyAmount({
   /** Null when no rate is available — better to show nothing than a false ₱0.00. */
   php: Decimal | null;
   size?: "display" | "md" | "row";
+  /** Empty for a peso amount that is exact, such as what a shop was paid. */
   phpPrefix?: string;
+  /** Two decimals, for a list. The rest shows on hover and on the payment itself. */
+  short?: boolean;
 }) {
   const cryptoCls =
     size === "display"
       ? "text-headline-lg text-primary sm:text-display-lg"
       : size === "row"
-        ? "text-mono-data"
+        ? "whitespace-nowrap text-mono-data font-bold"
         : "text-headline-md text-primary font-mono";
   const phpCls =
     size === "display"
       ? "text-headline-md text-on-surface-variant"
-      : "text-body-sm text-on-surface-variant";
+      : "whitespace-nowrap text-body-sm text-on-surface-variant";
   return (
-    <div className={clsx(size === "row" ? "flex flex-col items-end" : "flex flex-col")}>
-      <span className={clsx("font-mono", cryptoCls)}>{displayAsset(xlm, asset)}</span>
+    <div className={clsx("flex shrink-0 flex-col", size === "row" && "items-end text-right")}>
+      <span
+        className={clsx("font-mono", cryptoCls)}
+        title={short ? displayAsset(xlm, asset) : undefined}
+      >
+        {short ? displayAssetShort(xlm, asset) : displayAsset(xlm, asset)}
+      </span>
       {php !== null && (
         <span className={phpCls}>
-          {phpPrefix} {displayPhp(php)}
+          {phpPrefix && `${phpPrefix} `}
+          {displayPhp(php)}
         </span>
       )}
     </div>

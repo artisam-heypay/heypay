@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { authNotice } from "@/lib/auth-notices";
 import { passwordProof } from "@/server/auth/password-proof";
 import { requireRole } from "@/server/auth/sessions";
@@ -8,11 +9,14 @@ import { walletService } from "@/server/stellar/wallet";
 import { getNetworkPassphrase, isMainnet } from "@/server/stellar/horizon";
 import { getOwnWallet, nonCustodialEnabled } from "@/server/wallet/external";
 import { Card, Icon } from "@/components/ui";
+import { SUPPORT_HREF } from "@/lib/support";
 import { ProfileCard } from "@/components/payer/ProfileCard";
 import { TurnOnAsset } from "@/components/payer/TurnOnAsset";
 import { OwnWalletCard } from "@/components/wallet/OwnWalletCard";
 import { ChangePasswordForm } from "@/components/auth/ChangePasswordForm";
 import { LogoutButton } from "@/components/auth/LogoutButton";
+
+export const metadata: Metadata = { title: "Settings" };
 
 type Props = { searchParams: Promise<{ error?: string | string[] }> };
 
@@ -59,6 +63,13 @@ export default async function PayerSettingsPage({ searchParams }: Props) {
         </Card>
       )}
       <ChangePasswordForm proof={await passwordProof(user.id)} notice={authNotice(error)} />
+      <a
+        href={SUPPORT_HREF}
+        className="flex min-h-11 items-center justify-center gap-stack-md rounded-lg px-stack-md py-2 text-body-md font-medium text-primary-ink hover:bg-primary/5"
+      >
+        <Icon name="support_agent" />
+        Help &amp; support
+      </a>
       <LogoutButton className="flex min-h-11 items-center justify-center gap-stack-md rounded-lg px-stack-md py-2 text-body-md text-error hover:bg-error/5 lg:hidden">
         <Icon name="logout" />
         Log out

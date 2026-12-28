@@ -28,7 +28,7 @@ export function MobileNav({ swaps }: { swaps: boolean }) {
         href="/payer/scan"
         aria-label="Scan to Pay"
         className={clsx(
-          "-mt-8 flex min-h-11 min-w-11 flex-col items-center gap-0.5 rounded-full font-bold text-primary",
+          "-mt-8 flex min-h-11 min-w-11 flex-col items-center gap-0.5 rounded-full font-bold text-primary-ink",
           LABEL,
         )}
       >
@@ -61,12 +61,12 @@ function NavLink({ item, pathname }: { item: PayerNavItem; pathname: string }) {
       href={item.href}
       aria-current={active ? "page" : undefined}
       className={clsx(
-        "flex min-h-11 flex-col items-center justify-center gap-0.5 font-semibold",
+        "flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 font-semibold",
         LABEL,
-        active ? "text-primary" : "text-on-surface-variant",
+        active ? "text-primary-ink" : "text-on-surface-variant",
       )}
     >
-      <Icon name={item.icon} filled={active} />
+      <Icon name={item.icon} filled={active} className={active ? "text-primary" : ""} />
       {item.label}
     </Link>
   );

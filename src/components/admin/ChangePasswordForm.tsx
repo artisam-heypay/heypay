@@ -1,8 +1,7 @@
 "use client";
 import { useState, useTransition, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { FloatingInput } from "@/components/auth/FloatingInput";
-import { Button } from "@/components/ui";
+import { Button, Notice, PasswordInput } from "@/components/ui";
 
 export function ChangePasswordForm() {
   const router = useRouter();
@@ -51,35 +50,28 @@ export function ChangePasswordForm() {
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-gutter">
-      <FloatingInput
+      <PasswordInput
         id="currentPassword"
         name="currentPassword"
         label="Current password"
-        type="password"
         autoComplete="current-password"
         required
       />
-      <FloatingInput
+      <PasswordInput
         id="newPassword"
         name="newPassword"
         label="New password"
-        type="password"
         autoComplete="new-password"
         required
       />
-      <FloatingInput
+      <PasswordInput
         id="confirmPassword"
         name="confirmPassword"
         label="Confirm new password"
-        type="password"
         autoComplete="new-password"
         required
       />
-      {error ? (
-        <p role="alert" className="text-body-sm text-error">
-          {error}
-        </p>
-      ) : null}
+      {error ? <Notice tone="error">{error}</Notice> : null}
       <Button type="submit" loading={pending}>
         {pending ? "Saving…" : "Change password"}
       </Button>

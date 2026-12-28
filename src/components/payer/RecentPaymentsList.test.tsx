@@ -36,22 +36,24 @@ describe("RecentPaymentsList", () => {
     expect(screen.getByText("Cafe Luna")).toBeInTheDocument();
     expect(screen.getByText("Settled")).toBeInTheDocument();
     expect(screen.getByText("Paying Out")).toBeInTheDocument();
-    expect(screen.getByText("8.3300000 XLM")).toBeInTheDocument();
+    expect(screen.getByText("8.33 XLM")).toBeInTheDocument();
   });
 
   it("makes every row a button that opens the payment detail", () => {
     render(<RecentPaymentsList payments={rows} />);
     expect(
-      screen.getByRole("button", { name: "Payment to Sari Store, view details" }),
+      screen.getByRole("button", { name: /₱100\.00 to Sari Store.*view details/i }),
     ).toHaveAttribute("aria-haspopup", "dialog");
   });
 
-  it("renders an empty state with a Scan CTA", () => {
-    render(<RecentPaymentsList payments={[]} />);
-    expect(screen.getByText("No payments yet")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Scan to Pay/ })).toHaveAttribute(
+  it("renders an empty state guiding unfunded payers to add money", () => {
+    render(<RecentPaymentsList payments={[]} hasBalance={false} />);
+    expect(
+      screen.getByText("Add money to your wallet before your first payment"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Add money/ })).toHaveAttribute(
       "href",
-      "/payer/scan",
+      "/payer/prefund",
     );
   });
 });

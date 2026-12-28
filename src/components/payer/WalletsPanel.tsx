@@ -2,7 +2,8 @@
 import { useState } from "react";
 import Link from "next/link";
 import { clsx } from "clsx";
-import { dec, displayPhp } from "@/lib/money";
+import { dec, displayPhp, glanceAmount } from "@/lib/money";
+import type { IconName } from "@/lib/icons";
 import { Icon } from "@/components/ui";
 import { useOwnWalletName } from "@/components/wallet/OwnWalletName";
 import type { HoldingsSnapshot } from "./HoldingsLive";
@@ -17,31 +18,15 @@ export type OwnWalletView = {
 };
 
 const iconButton =
-  "-my-3 inline-flex h-11 w-11 items-center justify-center rounded-lg text-primary " +
+  "-my-3 inline-flex h-11 w-11 items-center justify-center rounded-lg text-primary-ink " +
   "hover:bg-primary/5";
 
 const pill =
   "inline-flex min-h-11 items-center gap-stack-sm rounded-full px-stack-md py-2 font-display font-bold " +
   "";
 
-const twoDecimals = new Intl.NumberFormat("en-US", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-const smallAmount = new Intl.NumberFormat("en-US", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 7,
-});
-
-/**
- * A token amount that reads at a glance: two decimals from 1 up, and up to
- * seven below 1, so a small balance never shows as 0.00.
- */
 function formatAmount(balance: string): string {
-  const value = Number(balance);
-  return Math.abs(value) >= 1 || value === 0
-    ? twoDecimals.format(value)
-    : smallAmount.format(value);
+  return glanceAmount(dec(balance));
 }
 
 function shortAddress(address: string): string {
@@ -96,14 +81,28 @@ export function WalletsPanel({
   /** Whether the HeyPay wallet can swap (USDC is enabled). */
   canSwap: boolean;
 }) {
+  const heypayCard = (
+    <HeyPayWalletCard holdings={heypay} selected={!paysWithOwn} canSwap={canSwap} />
+  );
+  const ownCard = own ? <OwnWalletCard own={own} selected={paysWithOwn} /> : <ConnectWalletCard />;
+
   return (
     <section aria-labelledby="wallets-heading" className="flex flex-col gap-stack-md">
-      <h2 id="wallets-heading" className="font-display text-headline-md">
+      <h2 id="wallets-heading" className="sr-only">
         Your wallets
       </h2>
-      <div className="grid grid-cols-1 gap-stack-md md:grid-cols-2">
-        {own ? <OwnWalletCard own={own} selected={paysWithOwn} /> : <ConnectWalletCard />}
-        <HeyPayWalletCard holdings={heypay} selected={!paysWithOwn} canSwap={canSwap} />
+      <div className="grid grid-cols-1 items-start gap-stack-md md:grid-cols-2">
+        {paysWithOwn ? (
+          <>
+            {ownCard}
+            {heypayCard}
+          </>
+        ) : (
+          <>
+            {heypayCard}
+            {ownCard}
+          </>
+        )}
       </div>
     </section>
   );
@@ -170,13 +169,16 @@ function HeyPayWalletCard({
         selected ? (
           <div className="flex flex-wrap gap-stack-sm">
             <Link href="/payer/prefund" className={clsx(pill, "bg-primary text-on-primary")}>
-              Prefund
+              Add money
               <Icon name="add_circle" />
             </Link>
             {canSwap && (
               <Link
                 href="/payer/swap"
-                className={clsx(pill, "border-2 border-primary text-primary hover:bg-primary/5")}
+                className={clsx(
+                  pill,
+                  "border-2 border-primary text-primary-ink hover:bg-primary/5",
+                )}
               >
                 Swap
                 <Icon name="swap_horiz" />
@@ -205,7 +207,7 @@ function WalletCard({
   action,
   testId,
 }: {
-  icon: string;
+  icon: IconName;
   title: string;
   subtitle: React.ReactNode;
   selected: boolean;
@@ -254,11 +256,13 @@ function WalletCard({
         <div className="flex flex-col">
           {/* The one number a glance needs, so it comes first and largest. */}
           <p className="flex flex-col" data-testid={`${testId}-total`}>
-            <span className="text-label-md uppercase text-on-surface-variant">Total</span>
+            <span className="text-label-md uppercase text-on-surface-variant">
+              {holdings.hasUnpricedBalance ? "Partial total" : "Total"}
+            </span>
             <span
               className={clsx(
                 "font-mono text-headline-md font-bold tabular-nums",
-                selected ? "text-primary" : "text-on-surface",
+                selected ? "text-primary-ink" : "text-on-surface",
               )}
             >
               ≈ {displayPhp(dec(holdings.totalPhp))}
@@ -274,7 +278,7 @@ function WalletCard({
                 <span className="flex items-center gap-stack-sm">
                   <span
                     aria-hidden
-                    className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/10 font-display text-label-md font-bold text-primary"
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/10 font-display text-label-md font-bold text-primary-ink"
                   >
                     {t.asset.slice(0, 1)}
                   </span>
@@ -330,7 +334,7 @@ function ConnectWalletCard() {
       <div className="mt-auto">
         <Link
           href="/payer/settings"
-          className={clsx(pill, "border-2 border-primary text-primary hover:bg-primary/5")}
+          className={clsx(pill, "border-2 border-primary text-primary-ink hover:bg-primary/5")}
         >
           Connect
           <Icon name="arrow_forward" />

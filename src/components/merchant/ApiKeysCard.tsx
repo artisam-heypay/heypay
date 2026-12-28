@@ -9,7 +9,7 @@ type Ending = { id: string; action: "rotate" | "revoke" };
 const day = new Intl.DateTimeFormat("en-PH", { dateStyle: "medium", timeZone: "Asia/Manila" });
 const buttonClass =
   "min-h-11 rounded-full px-stack-md text-body-md font-semibold disabled:opacity-60";
-const quiet = `${buttonClass} text-primary hover:bg-primary/5`;
+const quiet = `${buttonClass} text-primary-ink hover:bg-primary/5`;
 
 async function call(path: string, method: string, body?: unknown) {
   const res = await fetch(path, {
@@ -26,7 +26,7 @@ async function call(path: string, method: string, body?: unknown) {
 export function ApiKeysCard({ initial }: { initial: ApiKeyDto[] }) {
   const [keys, setKeys] = useState(initial);
   const [created, setCreated] = useState<NewApiKey | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
   const [ending, setEnding] = useState<Ending | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,7 +46,7 @@ export function ApiKeysCard({ initial }: { initial: ApiKeyDto[] }) {
 
   const show = ({ key, ...dto }: NewApiKey, replacedId?: string) => {
     setCreated({ key, ...dto });
-    setCopied(false);
+    setCopyStatus("idle");
     setKeys((all) => [dto, ...all.filter((k) => k.id !== replacedId)]);
   };
   const create = (mode: Mode) =>
@@ -63,9 +63,9 @@ export function ApiKeysCard({ initial }: { initial: ApiKeyDto[] }) {
   async function copy(key: string) {
     try {
       await navigator.clipboard.writeText(key);
-      setCopied(true);
+      setCopyStatus("copied");
     } catch {
-      // Clipboard unavailable: the key is on screen and can be selected.
+      setCopyStatus("failed");
     }
   }
 
@@ -89,12 +89,17 @@ export function ApiKeysCard({ initial }: { initial: ApiKeyDto[] }) {
               onClick={() => void copy(created.key)}
               className={`${buttonClass} bg-primary text-on-primary`}
             >
-              {copied ? "Copied" : "Copy key"}
+              {copyStatus === "copied" ? "Copied" : "Copy key"}
             </button>
             <button type="button" onClick={() => setCreated(null)} className={quiet}>
               I saved it
             </button>
           </div>
+          {copyStatus === "failed" && (
+            <p role="alert" className="text-body-sm text-error">
+              Couldn&apos;t copy. Select the key above to copy it.
+            </p>
+          )}
         </div>
       )}
 
@@ -182,7 +187,7 @@ export function ApiKeysCard({ initial }: { initial: ApiKeyDto[] }) {
           type="button"
           disabled={busy}
           onClick={() => void create("LIVE")}
-          className={`${buttonClass} border-2 border-primary px-stack-lg text-primary`}
+          className={`${buttonClass} border-2 border-primary px-stack-lg text-primary-ink hover:bg-primary/5`}
         >
           Create live key
         </button>

@@ -60,11 +60,9 @@ afterEach(() => {
 describe("PaymentRow", () => {
   it("expands to load the event timeline", async () => {
     render(
-      <table>
-        <tbody>
-          <PaymentRow row={row} />
-        </tbody>
-      </table>,
+      <ul>
+        <PaymentRow row={row} />
+      </ul>,
     );
     fireEvent.click(screen.getByRole("button", { name: /view timeline/i }));
     await waitFor(() =>
@@ -76,17 +74,15 @@ describe("PaymentRow", () => {
 
   it("asks whether the merchant was paid when the payment is on hold", async () => {
     render(
-      <table>
-        <tbody>
-          <PaymentRow
-            row={{
-              ...row,
-              status: "STELLAR_CONFIRMED",
-              failureReason: "manual_review:payout_lookup_inconclusive",
-            }}
-          />
-        </tbody>
-      </table>,
+      <ul>
+        <PaymentRow
+          row={{
+            ...row,
+            status: "STELLAR_CONFIRMED",
+            failureReason: "manual_review:payout_lookup_inconclusive",
+          }}
+        />
+      </ul>,
     );
     expect(screen.getByText(/On hold: payout lookup inconclusive/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /retry payment/i })).toBeNull();
@@ -94,17 +90,18 @@ describe("PaymentRow", () => {
     vi.mocked(fetch).mockResolvedValueOnce(
       new Response(JSON.stringify({ error: { message: "does not match" } }), { status: 409 }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Merchant was not paid" }));
+    fireEvent.click(screen.getByRole("button", { name: /Merchant was not paid/i }));
     fireEvent.click(screen.getByRole("button", { name: /confirm and refund/i }));
     expect(await screen.findByRole("alert")).toHaveTextContent("does not match");
+    fireEvent.click(screen.getByRole("button", { name: /cancel/i }));
 
     vi.mocked(fetch).mockResolvedValueOnce(
       new Response(JSON.stringify({ status: "PAYOUT_SUBMITTED" }), { status: 200 }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Merchant was paid" }));
+    fireEvent.click(screen.getByRole("button", { name: /Merchant was paid/i }));
     fireEvent.change(screen.getByLabelText(/transfer id/i), { target: { value: " tr_1 " } });
     fireEvent.click(screen.getByRole("button", { name: /confirm paid/i }));
-    expect(await screen.findByText("PAYOUT SUBMITTED")).toBeInTheDocument();
+    expect(await screen.findByText("Paying Out")).toBeInTheDocument();
     expect(fetch).toHaveBeenLastCalledWith(
       "/api/admin/payments/p1/resolve",
       expect.objectContaining({ body: JSON.stringify({ outcome: "paid", payoutRef: "tr_1" }) }),
@@ -114,16 +111,14 @@ describe("PaymentRow", () => {
 
   it("lets an admin accept the amount the merchant really got", async () => {
     render(
-      <table>
-        <tbody>
-          <PaymentRow row={{ ...row, failureReason: "manual_review:payout_amount_mismatch" }} />
-        </tbody>
-      </table>,
+      <ul>
+        <PaymentRow row={{ ...row, failureReason: "manual_review:payout_amount_mismatch" }} />
+      </ul>,
     );
     vi.mocked(fetch).mockResolvedValueOnce(
       new Response(JSON.stringify({ status: "PAYOUT_SUBMITTED" }), { status: 200 }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Merchant was paid" }));
+    fireEvent.click(screen.getByRole("button", { name: /Merchant was paid/i }));
     fireEvent.change(screen.getByLabelText(/pesos the merchant got/i), {
       target: { value: "95" },
     });
@@ -138,11 +133,9 @@ describe("PaymentRow", () => {
 
   it("retry asks for confirmation then POSTs", async () => {
     render(
-      <table>
-        <tbody>
-          <PaymentRow row={row} />
-        </tbody>
-      </table>,
+      <ul>
+        <PaymentRow row={row} />
+      </ul>,
     );
     fireEvent.click(screen.getByRole("button", { name: /retry payment/i }));
     fireEvent.click(screen.getByRole("button", { name: /confirm retry/i }));

@@ -1,4 +1,5 @@
 import { clsx } from "clsx";
+import type { IconName } from "@/lib/icons";
 
 export function Icon({
   name,
@@ -6,7 +7,7 @@ export function Icon({
   className,
   "aria-hidden": ariaHidden = true,
 }: {
-  name: string;
+  name: IconName;
   filled?: boolean;
   className?: string;
   "aria-hidden"?: boolean;

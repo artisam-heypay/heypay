@@ -1,9 +1,18 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { listAdminMerchants } from "@/server/admin/merchants";
 import { MerchantStatus } from "@/generated/prisma/client";
 import { MerchantStatusControl } from "@/components/admin/MerchantStatusControl";
 
+export const metadata: Metadata = { title: "Admin merchants" };
 export const dynamic = "force-dynamic";
+
+const MERCHANT_STATUS_LABELS: Record<MerchantStatus, string> = {
+  ACTIVE: "Active",
+  PENDING_REVIEW: "Pending review",
+  DRAFT: "Draft",
+  SUSPENDED: "Suspended",
+};
 
 export default async function AdminMerchantsPage({
   searchParams,
@@ -35,84 +44,113 @@ export default async function AdminMerchantsPage({
           defaultValue={sp.q ?? ""}
           placeholder="Search business name"
           aria-label="Search merchants"
-          className="flex-1 rounded-lg border border-outline-variant bg-surface-container-lowest px-stack-md py-2 text-body-md"
+          className="min-h-11 min-w-52 flex-1 rounded-lg border border-outline bg-surface-container-lowest px-stack-md py-2 text-body-md placeholder:text-on-surface-variant"
         />
         <select
           name="status"
           defaultValue={sp.status ?? ""}
           aria-label="Filter by status"
-          className="rounded-lg border border-outline-variant bg-surface-container-lowest px-stack-md py-2 text-body-md"
+          className="min-h-11 rounded-lg border border-outline bg-surface-container-lowest px-stack-md py-2 text-body-md text-on-surface"
         >
           <option value="">All statuses</option>
           {Object.values(MerchantStatus).map((s) => (
             <option key={s} value={s}>
-              {s}
+              {MERCHANT_STATUS_LABELS[s]}
             </option>
           ))}
         </select>
-        <button type="submit" className="rounded-lg bg-primary px-stack-lg py-2 text-on-primary">
+        <button
+          type="submit"
+          className="inline-flex min-h-11 items-center rounded-lg bg-primary px-stack-lg py-2 font-display font-bold text-on-primary"
+        >
           Filter
         </button>
+        {(sp.q || sp.status) && (
+          <Link
+            href="/admin/merchants"
+            className="inline-flex min-h-11 items-center rounded-lg px-stack-md text-body-sm font-medium text-primary-ink hover:bg-primary/5"
+          >
+            Clear
+          </Link>
+        )}
       </form>
 
-      <div className="mt-stack-lg overflow-x-auto tonal-card rounded-lg">
-        <table className="w-full min-w-[40rem] text-left">
-          <thead>
-            <tr className="bg-surface-container-low">
-              <th className="px-stack-md py-3 text-label-md uppercase text-outline">Business</th>
-              <th className="px-stack-md py-3 text-label-md uppercase text-outline">Owner</th>
-              <th className="px-stack-md py-3 text-label-md uppercase text-outline">
-                QR code pays
-              </th>
-              <th className="px-stack-md py-3 text-label-md uppercase text-outline">Settlement</th>
-              <th className="px-stack-md py-3 text-label-md uppercase text-outline">
-                Status / Action
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {page.items.map((m) => (
-              <tr key={m.id} className="border-t border-outline-variant">
-                <td className="px-stack-md py-3 text-body-md text-on-surface">{m.businessName}</td>
-                <td className="px-stack-md py-3 text-body-md text-on-surface-variant">
-                  {m.username}
-                </td>
-                <td className="px-stack-md py-3 text-body-md text-on-surface-variant">
-                  {[m.qrphMerchantName, m.qrphMerchantCity].filter(Boolean).join(", ") || "No name"}
-                </td>
-                <td className="px-stack-md py-3 font-mono text-mono-data text-on-surface-variant">
-                  {m.accountName}
-                  <br />
-                  {m.settlementBankName} ····{m.accountNumberLast4}
-                </td>
-                <td className="px-stack-md py-3">
+      <div className="mt-stack-lg tonal-card overflow-hidden rounded-lg">
+        <div
+          aria-hidden
+          className="hidden bg-surface-container-low px-stack-md py-3 text-left text-label-md uppercase text-on-surface-variant md:grid md:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.3fr)] md:items-center md:gap-stack-md"
+        >
+          <span>Business</span>
+          <span>Owner</span>
+          <span>QR code pays</span>
+          <span>Settlement</span>
+          <span>Status &amp; actions</span>
+        </div>
+
+        {page.items.length === 0 ? (
+          <p className="px-stack-md py-stack-lg text-center text-body-md text-on-surface-variant">
+            No merchants found.
+          </p>
+        ) : (
+          <ul className="divide-y divide-outline-variant">
+            {page.items.map((m) => {
+              const hasBank = Boolean(m.settlementBankName && m.accountNumberLast4);
+              const hasQr = Boolean(m.qrphMerchantName || m.qrphMerchantCity);
+              const canActivate = m.status !== "DRAFT" || (hasBank && hasQr);
+
+              return (
+                <li
+                  key={m.id}
+                  className="flex flex-col gap-stack-sm px-stack-md py-stack-md md:grid md:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.3fr)] md:items-center md:gap-stack-md"
+                >
+                  <div className="min-w-0">
+                    <p className="font-display text-body-md font-medium text-on-surface">
+                      {m.businessName}
+                    </p>
+                    <p className="text-body-sm text-on-surface-variant md:hidden">
+                      Owner: {m.username}
+                    </p>
+                  </div>
+                  <p className="hidden text-body-md text-on-surface-variant md:block">
+                    {m.username}
+                  </p>
+                  <p className="text-body-sm text-on-surface-variant md:text-body-md">
+                    {[m.qrphMerchantName, m.qrphMerchantCity].filter(Boolean).join(", ") ||
+                      "No QR linked"}
+                  </p>
+                  <div className="font-mono text-mono-data text-on-surface-variant">
+                    {hasBank ? (
+                      <>
+                        {m.accountName && <span className="block">{m.accountName}</span>}
+                        <span>
+                          {m.settlementBankName} •••• {m.accountNumberLast4}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="font-body text-body-sm text-on-surface-variant">
+                        Not set up yet
+                      </span>
+                    )}
+                  </div>
                   <MerchantStatusControl
                     id={m.id}
+                    businessName={m.businessName}
                     status={m.status}
+                    canActivate={canActivate}
                     seenAt={m.updatedAt.toISOString()}
                   />
-                </td>
-              </tr>
-            ))}
-            {page.items.length === 0 ? (
-              <tr>
-                <td
-                  colSpan={5}
-                  className="px-stack-md py-stack-lg text-center text-body-md text-on-surface-variant"
-                >
-                  No merchants found.
-                </td>
-              </tr>
-            ) : null}
-          </tbody>
-        </table>
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
 
       {page.nextCursor ? (
         <div className="mt-stack-lg flex justify-end">
           <Link
             href={`/admin/merchants?${new URLSearchParams({ ...(sp.q ? { q: sp.q } : {}), ...(sp.status ? { status: sp.status } : {}), cursor: page.nextCursor }).toString()}`}
-            className="rounded-lg border border-outline-variant px-stack-lg py-2 text-body-md text-primary hover:bg-surface-container-high"
+            className="inline-flex min-h-11 items-center rounded-lg border border-outline px-stack-lg py-2 font-display text-body-md font-semibold text-primary-ink hover:bg-surface-container-high"
           >
             Next page
           </Link>

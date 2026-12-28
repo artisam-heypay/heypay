@@ -1,44 +1,57 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Icon } from "@/components/ui";
 import type { SetupState } from "@/server/merchant/service";
 
-export function SetupBanner({ setup }: { setup: SetupState }) {
+export function SetupBanner({
+  setup,
+  merchantStatus,
+}: {
+  setup: SetupState;
+  /** Keep a "Review and submit" prompt visible while a complete draft has not been submitted yet. */
+  merchantStatus?: string | null;
+}) {
   // The onboarding page is where the banner sends the merchant: not shown there.
   const onOnboarding = usePathname()?.startsWith("/merchant/onboarding") ?? false;
-  if (setup.isComplete || onOnboarding) return null;
+  const unsubmittedDraft = setup.isComplete && merchantStatus === "DRAFT";
+  if ((setup.isComplete && !unsubmittedDraft) || onOnboarding) return null;
+
   const steps = [
-    { done: setup.hasBusiness, label: "Business identity" },
-    { done: setup.hasSettlement, label: "Settlement account" },
-    { done: setup.hasQrph, label: "Link QRPH" },
+    { done: setup.hasBusiness, label: "Your shop" },
+    { done: setup.hasSettlement, label: "Where we send your pesos" },
+    { done: setup.hasQrph, label: "Your QR code" },
   ];
   return (
     <div className="mb-stack-lg rounded-xl border border-secondary/30 bg-secondary-container/40 p-stack-lg">
       <div className="flex flex-wrap items-center justify-between gap-stack-md">
         <div>
-          <p className="font-display text-headline-md text-on-secondary-container">
-            Finish setting up your business
+          <p className="font-display text-headline-md text-secondary-ink">
+            {unsubmittedDraft ? "Ready to finish setup" : "Finish setting up your business"}
           </p>
           <p className="text-body-sm text-on-surface-variant">
-            Complete every step to start accepting payments.
+            {unsubmittedDraft
+              ? "Review your details and submit to start taking payments."
+              : "Complete every step to start accepting payments."}
           </p>
         </div>
         <Link
-          href="/merchant/onboarding"
-          className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-secondary px-stack-lg py-stack-sm text-body-md font-semibold text-on-secondary transition-transform hover:-translate-y-0.5"
+          href={unsubmittedDraft ? "/merchant/onboarding?step=4" : "/merchant/onboarding"}
+          className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-secondary px-stack-lg py-stack-sm font-display text-body-md font-semibold text-on-secondary transition-transform hover:-translate-y-0.5"
         >
-          Complete onboarding
-          <span className="material-symbols-outlined">arrow_forward</span>
+          {unsubmittedDraft ? "Review and submit" : "Complete onboarding"}
+          <Icon name="arrow_forward" />
         </Link>
       </div>
       <ul className="mt-stack-md flex flex-wrap gap-stack-md">
         {steps.map((s) => (
           <li key={s.label} className="flex items-center gap-stack-sm text-body-sm">
-            <span
-              className={`material-symbols-outlined ${s.done ? "icon-filled text-primary" : "text-outline"}`}
-            >
-              {s.done ? "check_circle" : "radio_button_unchecked"}
-            </span>
+            <Icon
+              name={s.done ? "check_circle" : "radio_button_unchecked"}
+              filled={s.done}
+              className={s.done ? "text-primary" : "text-outline"}
+            />
+            <span className="sr-only">{s.done ? "Done: " : "To do: "}</span>
             {s.label}
           </li>
         ))}

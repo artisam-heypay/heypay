@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { dec, displayAsset, displayPhp } from "@/lib/money";
+import { dec, displayAsset, displayAssetShort, displayPhp } from "@/lib/money";
 import { payingWalletChange, readRefusal, type RefusedRequest } from "@/lib/payment-refusal";
 import { EscrowCallBuildError } from "@/lib/client/escrow-call";
 import { buildEscrowDeposit, type EscrowDepositInstructions } from "@/lib/client/escrow-deposit";
@@ -110,6 +110,7 @@ export function ConfirmPayment(props: {
 
   const [processing, setProcessing] = useState(false);
   const [switching, setSwitching] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   // The last quote or confirmation the server turned down, and why.
   const [refused, setRefused] = useState<RefusedRequest | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
@@ -198,19 +199,31 @@ export function ConfirmPayment(props: {
         // overlay would cover the button that does. A payer who minimized it is on
         // another page by now, where only the overlay can tell them.
         if (onPage.current && (failed.refusal || ownWalletPays)) {
-          tracker.hide();
+          tracker.hide(props.paymentId);
           setRefused(failed);
           setProcessing(false);
           if (ownWalletPays) router.refresh();
           return;
         }
-        tracker.fail(failed.message);
+        tracker.fail(failed.message, props.paymentId);
         return;
       }
       const { status } = (await res.json()) as { status: PaymentStatus };
-      tracker.follow(status);
+      tracker.follow(status, props.paymentId);
     } catch {
-      tracker.fail("Network error.");
+      // The confirm request may already have reached the server. Poll the same
+      // payment ID instead of offering "Pay again" and risking a double payment.
+      tracker.follow("AUTHORIZED", props.paymentId, {
+        reconnecting: true,
+        onStillQuoted: () => {
+          if (!onPage.current) return;
+          setProcessing(false);
+          setRefused({
+            message: "No money was taken. Tap Pay to try again.",
+            refusal: null,
+          });
+        },
+      });
     }
   }
 
@@ -246,6 +259,7 @@ export function ConfirmPayment(props: {
 
     setProcessing(true);
     setRefused(null);
+    let submitted = false;
     try {
       const json = { "content-type": "application/json" };
       for (let attempt = 1; ; attempt++) {
@@ -280,6 +294,7 @@ export function ConfirmPayment(props: {
         const late = Date.now() >= Date.parse(instructions.validUntil);
         if (!late) {
           setSigningStep("sending");
+          submitted = true;
           const res = await fetch(`/api/payments/${props.paymentId}/signed`, {
             method: "POST",
             headers: json,
@@ -293,9 +308,10 @@ export function ConfirmPayment(props: {
               merchantName: props.merchantName,
               amountPhpDisplay: displayPhp(amountPhp),
             });
-            tracker.follow(status);
+            tracker.follow(status, props.paymentId);
             return;
           }
+          submitted = false;
           const body: unknown = await res.json().catch(() => null);
           if (wrongWallet(res, body)) return backToHeyPayWallet();
           if (signedRefusalReason(body) !== "expired") {
@@ -312,29 +328,46 @@ export function ConfirmPayment(props: {
         }
       }
     } catch {
-      stop({ message: "Network error. Nothing was sent. Try again.", refusal: null });
+      stop({
+        message: submitted
+          ? "We lost the connection. Check History before you try again."
+          : "Network error. Nothing was sent. Try again.",
+        refusal: null,
+      });
     }
   }
 
   async function cancel() {
-    await fetch(`/api/payments/${props.paymentId}/cancel`, {
+    setCancelling(true);
+    // A price nobody confirms runs out by itself, so the payer can leave even when
+    // this does not reach the server. If the payment was already confirmed elsewhere
+    // (409), refresh so PaymentDecided shows its real state.
+    const res = await fetch(`/api/payments/${props.paymentId}/cancel`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-    }).catch(() => {});
-    window.location.href = "/payer/dashboard";
+    }).catch(() => null);
+    if (res?.status === 409) {
+      setCancelling(false);
+      router.refresh();
+      return;
+    }
+    // Back must not lead to a payment that is over.
+    router.replace("/payer/dashboard");
   }
+
+  const busy = processing || switching || cancelling;
 
   return (
     <div className="flex flex-col gap-stack-lg">
       <AssetPicker
         options={props.assetOptions.map((o) => ({
           asset: o.asset,
-          balance: `${o.available} ${o.asset}`,
+          balance: displayAssetShort(dec(o.available), o.asset),
           canReceive: o.canReceive,
         }))}
         value={props.asset}
         onChange={(asset) => asset !== props.asset && switchAsset(asset)}
-        busy={switching || processing}
+        busy={busy}
       />
 
       <ConversionBreakdown
@@ -354,32 +387,11 @@ export function ConfirmPayment(props: {
         own={Boolean(props.ownWallet)}
       />
 
-      {expired ? (
-        // A payer who stopped to read gets a new price here, without scanning again.
-        <div className="flex flex-wrap items-center gap-stack-md">
-          <p role="status" className="text-body-md text-on-surface-variant">
-            This price ran out.
-          </p>
-          <Button
-            type="button"
-            size="md"
-            variant="outline-pill"
-            disabled={switching || processing}
-            onClick={() => switchAsset(props.asset)}
-          >
-            Get a new price
-          </Button>
-        </div>
-      ) : (
-        secondsLeft !== null && (
-          <p className="text-body-sm text-on-surface-variant">Rate locked for {secondsLeft}s</p>
-        )
-      )}
       {!processing && refused && (
         <PaymentRefusalNotice
           refused={refused}
           currentAsset={props.asset}
-          busy={switching}
+          busy={busy}
           onPayWith={switchAsset}
           onRetry={() => void switchAsset(refused.refusal?.asset ?? props.asset)}
           onUseHeypayWallet={(asset) => void switchAsset(asset)}
@@ -387,31 +399,69 @@ export function ConfirmPayment(props: {
       )}
 
       {signingStep && (
-        <p role="status" className="text-body-md text-on-surface-variant">
+        <p role="status" className="flex items-start gap-stack-sm text-body-md text-on-surface">
+          <Icon name="progress_activity" className="animate-spin text-primary" />
           {signingStepNote(signingStep, walletName)}
         </p>
       )}
 
-      <div className="flex flex-wrap gap-stack-md">
-        <button
-          type="button"
-          onClick={props.ownWallet ? signAndPay : confirm}
-          disabled={expired || insufficient || processing || switching}
-          aria-busy={processing || undefined}
-          className="inline-flex min-h-11 flex-1 items-center justify-center gap-stack-sm rounded-full bg-primary px-stack-lg py-4 font-display font-bold text-on-primary disabled:opacity-60"
-        >
-          {props.ownWallet ? `Sign with ${walletName}` : payLabel}
-          <Icon name={props.ownWallet ? "account_balance_wallet" : "lock"} />
-        </button>
-        {/* Not while a payment is being signed or sent: it may already be on its way. */}
-        <button
-          type="button"
-          onClick={cancel}
-          disabled={processing}
-          className="inline-flex min-h-11 items-center justify-center rounded-full border-2 border-primary px-stack-lg py-4 font-display font-bold text-primary hover:bg-primary/5 disabled:opacity-60"
-        >
-          Cancel
-        </button>
+      {/* Keep the countdown and Pay button in view on phones where Safari bars trim the screen. */}
+      <div className="sticky bottom-0 -mx-margin-mobile flex flex-col gap-stack-sm border-t border-outline-variant/60 glass px-margin-mobile py-stack-md sm:static sm:mx-0 sm:gap-stack-md sm:border-0 sm:bg-transparent sm:p-0 sm:backdrop-blur-none">
+        {expired ? (
+          // A payer who stopped to read gets a new price here, without scanning again.
+          <div className="flex flex-wrap items-center gap-stack-md">
+            <p role="status" className="text-body-md text-on-surface-variant">
+              This price ran out.
+            </p>
+            <Button
+              type="button"
+              size="md"
+              variant="outline-pill"
+              disabled={busy}
+              loading={switching}
+              onClick={() => switchAsset(props.asset)}
+            >
+              Get a new price
+            </Button>
+          </div>
+        ) : (
+          secondsLeft !== null && (
+            <p className="flex items-center gap-1 text-body-md text-on-surface-variant">
+              <Icon name="schedule" className="text-xl" />
+              <span>
+                This price is held for{" "}
+                <span className="font-mono font-bold tabular-nums text-on-surface">
+                  {Math.floor(secondsLeft / 60)}:{String(secondsLeft % 60).padStart(2, "0")}
+                </span>
+              </span>
+            </p>
+          )
+        )}
+
+        {/* The amount on the button needs the whole width of a phone to stay on one line. */}
+        <div className="flex flex-col gap-stack-sm sm:flex-row sm:gap-stack-md">
+          <Button
+            type="button"
+            longLabel
+            className="sm:flex-1"
+            onClick={props.ownWallet ? signAndPay : confirm}
+            disabled={expired || insufficient || busy}
+            aria-busy={processing || undefined}
+            trailingIcon={props.ownWallet ? "account_balance_wallet" : "lock"}
+          >
+            {props.ownWallet ? `Sign with ${walletName}` : payLabel}
+          </Button>
+          {/* Not while a payment is being signed or sent: it may already be on its way. */}
+          <Button
+            type="button"
+            variant="outline-pill"
+            onClick={cancel}
+            disabled={processing || switching}
+            loading={cancelling}
+          >
+            {cancelling ? "Cancelling…" : "Cancel"}
+          </Button>
+        </div>
       </div>
     </div>
   );

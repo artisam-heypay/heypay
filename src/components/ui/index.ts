@@ -1,8 +1,13 @@
+export { Badge } from "./Badge";
+export { BrandLockup } from "./BrandLockup";
 export { Button, type ButtonProps } from "./Button";
 export { Card, TonalCard } from "./Card";
 export { StatusBadge } from "./StatusBadge";
+export { Dialog, focusFirst } from "./Dialog";
 export { FloatingInput } from "./FloatingInput";
 export { MoneyAmount } from "./MoneyAmount";
+export { Notice } from "./Notice";
+export { PasswordInput } from "./PasswordInput";
 export { Icon } from "./Icon";
 export { GlassHeader } from "./GlassHeader";
 export { HeyPayLogo } from "./HeyPayLogo";

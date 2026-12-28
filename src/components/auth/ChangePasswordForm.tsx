@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { GoogleButton } from "@/components/auth/GoogleButton";
-import { Card, Icon } from "@/components/ui";
+import { Button, Card, Notice, PasswordInput } from "@/components/ui";
 import type { PasswordProof } from "@/server/auth/password-proof";
 
 const MIN_LEN = 8;
@@ -78,23 +78,15 @@ export function ChangePasswordForm({
 
   const messages = (
     <>
-      {error && (
-        <p role="alert" aria-live="polite" className="text-body-sm text-error">
-          {error}
-        </p>
-      )}
-      {success && (
-        <p aria-live="polite" className="text-body-sm text-primary">
-          {success}
-        </p>
-      )}
+      {error && <Notice tone="error">{error}</Notice>}
+      {success && <Notice tone="ok">{success}</Notice>}
     </>
   );
 
   return (
     <Card as="section" className={className}>
       <h2 id="password" className="scroll-mt-24 font-display text-headline-md">
-        {hasPassword ? "Change Password" : "Set a password"}
+        {hasPassword ? "Change password" : "Set a password"}
       </h2>
       {!hasPassword && (
         <p className="mt-stack-sm text-body-sm text-on-surface-variant">
@@ -111,71 +103,40 @@ export function ChangePasswordForm({
       ) : (
         <form onSubmit={submit} className="mt-stack-md flex flex-col gap-stack-md">
           {hasPassword && (
-            <Field
+            <PasswordInput
               id="current-password"
               label="Current password"
               autoComplete="current-password"
               value={current}
-              onChange={setCurrent}
+              onChange={(e) => setCurrent(e.target.value)}
             />
           )}
-          <Field
-            id="new-password"
-            label="New password"
-            autoComplete="new-password"
-            value={next}
-            onChange={setNext}
-          />
-          <Field
+          <div className="flex flex-col gap-stack-sm">
+            <PasswordInput
+              id="new-password"
+              label="New password"
+              autoComplete="new-password"
+              aria-describedby="new-password-hint"
+              value={next}
+              onChange={(e) => setNext(e.target.value)}
+            />
+            <p id="new-password-hint" className="text-body-sm text-on-surface-variant">
+              At least {MIN_LEN} characters.
+            </p>
+          </div>
+          <PasswordInput
             id="confirm-password"
             label="Confirm new password"
             autoComplete="new-password"
             value={confirm}
-            onChange={setConfirm}
+            onChange={(e) => setConfirm(e.target.value)}
           />
-          <p className="text-body-sm text-on-surface-variant">At least {MIN_LEN} characters.</p>
           {messages}
-          <button
-            type="submit"
-            aria-busy={busy || undefined}
-            disabled={busy}
-            className="inline-flex min-h-11 items-center justify-center gap-stack-sm rounded-full bg-primary px-stack-lg py-4 font-display font-bold text-on-primary disabled:opacity-60"
-          >
+          <Button type="submit" size="md" loading={busy} trailingIcon="lock">
             {hasPassword ? "Update password" : "Set password"}
-            <Icon name="lock" />
-          </button>
+          </Button>
         </form>
       )}
     </Card>
-  );
-}
-
-function Field({
-  id,
-  label,
-  value,
-  onChange,
-  autoComplete,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  autoComplete: string;
-}) {
-  return (
-    <div className="flex flex-col gap-stack-sm">
-      <label htmlFor={id} className="text-body-sm text-on-surface-variant">
-        {label}
-      </label>
-      <input
-        id={id}
-        type="password"
-        autoComplete={autoComplete}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="min-h-11 rounded-lg border border-outline-variant bg-surface-container-lowest px-stack-md py-3"
-      />
-    </div>
   );
 }

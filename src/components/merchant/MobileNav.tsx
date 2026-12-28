@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Icon } from "@/components/ui";
 import { MERCHANT_NAV, isActive } from "./SideNav";
 
 export function MobileNav() {
@@ -18,12 +19,10 @@ export function MobileNav() {
             href={item.href}
             aria-current={active ? "page" : undefined}
             className={`flex min-h-11 flex-1 flex-col items-center justify-center gap-0.5 text-label-md ${
-              active ? "text-primary" : "text-on-surface-variant"
+              active ? "text-primary-ink" : "text-on-surface-variant"
             }`}
           >
-            <span className={`material-symbols-outlined ${active ? "icon-filled" : ""}`}>
-              {item.icon}
-            </span>
+            <Icon name={item.icon} filled={active} className={active ? "text-primary" : ""} />
             {item.label}
           </Link>
         );

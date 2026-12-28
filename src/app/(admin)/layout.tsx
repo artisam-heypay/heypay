@@ -14,10 +14,19 @@ export default async function AdminLayout({ children }: { children: ReactNode })
 
   return (
     <div className="min-h-screen bg-background">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-surface-container-lowest focus:px-stack-md focus:py-2 focus:font-display focus:font-bold focus:text-primary-ink focus:shadow-lg"
+      >
+        Skip to content
+      </a>
       <AnalyticsIdentify userId={user.id} role={user.role} username={user.username} />
       <AdminSideNav />
       <AdminMobileNav />
-      <main className="px-margin-mobile pb-24 pt-stack-lg lg:ml-64 lg:px-margin-desktop lg:pb-stack-lg">
+      <main
+        id="main-content"
+        className="px-margin-mobile pb-24 pt-stack-lg lg:ml-64 lg:px-margin-desktop lg:pb-stack-lg"
+      >
         <div className="mx-auto max-w-7xl">{children}</div>
       </main>
     </div>

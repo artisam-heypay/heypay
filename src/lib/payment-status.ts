@@ -14,7 +14,7 @@ const LABELS: Record<PaymentStatus, string> = {
   PAYOUT_SUBMITTED: "Paying Out",
   SETTLED: "Settled",
   FAILED: "Failed",
-  REFUND_PENDING: "Refund Pending",
+  REFUND_PENDING: "Refunding",
   REFUNDED: "Refunded",
   CANCELLED: "Cancelled",
 };
@@ -51,8 +51,8 @@ export function statusLabel(s: PaymentStatus | string): string {
 }
 
 export function statusTone(s: PaymentStatus | string): StatusTone {
-  if (s === "SETTLED" || s === "REFUNDED") return "settled";
-  if (s === "FAILED" || s === "REFUND_PENDING") return "failed";
-  if (s === "CREATED" || s === "QUOTED" || s === "CANCELLED") return "neutral";
+  if (s === "SETTLED") return "settled";
+  if (s === "FAILED") return "failed";
+  if (s === "CREATED" || s === "QUOTED" || s === "CANCELLED" || s === "REFUNDED") return "neutral";
   return "pending";
 }

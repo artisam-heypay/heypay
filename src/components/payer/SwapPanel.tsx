@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { clsx } from "clsx";
 import { useRouter } from "next/navigation";
-import { Button, Card, FloatingInput, Icon } from "@/components/ui";
+import { Button, Card, FloatingInput, Icon, Notice } from "@/components/ui";
 import { dec, displayPhp } from "@/lib/money";
 import {
   swapAmountSchema,
@@ -100,7 +100,12 @@ function SwapForm({
 
   const to = other(from);
   const inPesos = unit === "php";
-  const valid = (inPesos ? swapPhpSchema : swapAmountSchema).safeParse(amount).success;
+  const parsedAmount = (inPesos ? swapPhpSchema : swapAmountSchema).safeParse(amount);
+  const valid = parsedAmount.success;
+  const amountError =
+    amount.trim().length > 0 && !valid
+      ? (parsedAmount.error.issues[0]?.message ?? "Enter a valid amount.")
+      : null;
 
   useEffect(() => {
     if (!valid) return;
@@ -244,6 +249,7 @@ function SwapForm({
           autoComplete="off"
           value={amount}
           disabled={busy}
+          error={amountError}
           onChange={(e) => reset({ amount: e.target.value })}
           aria-describedby="swap-direction"
         />
@@ -278,16 +284,15 @@ function SwapForm({
             </dl>
             <p className="text-body-sm text-on-surface-variant">
               {current.mode === "strict_send"
-                ? "If the price moves and you would get less than that, nothing is swapped."
-                : `You get exactly this amount. Any ${from} the swap does not need stays in your wallet.`}
+                ? `You pay ${current.amount} ${from} plus a small Stellar network fee in XLM. If the price moves and you would get less than that, nothing is swapped.`
+                : `You get exactly this amount plus a small Stellar network fee in XLM. Any ${from} the swap does not need stays in your wallet.`}
             </p>
           </>
+        ) : quoteError && valid ? (
+          <Notice tone="error">{quoteError}</Notice>
         ) : (
-          valid && (
-            <p className="text-body-sm text-on-surface-variant">
-              {quoteError ?? (quoting ? "Getting a price…" : "")}
-            </p>
-          )
+          valid &&
+          quoting && <p className="text-body-sm text-on-surface-variant">Getting a price…</p>
         )}
       </div>
 
@@ -312,26 +317,19 @@ function SwapForm({
         {busy ? "Swapping…" : `Swap to ${to}`}
       </Button>
 
-      {error && (
-        <p role="alert" className="text-body-sm text-error">
-          {error}
-        </p>
-      )}
+      {error && <Notice tone="error">{error}</Notice>}
       {done && (
-        <div role="status" className="flex items-start gap-stack-sm text-body-md text-primary">
-          <Icon name="check_circle" filled />
-          <p>
-            Swapped {done.sent} {done.from} for {done.received} {done.to}.{" "}
-            <a
-              href={done.txUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="rounded underline"
-            >
-              View transaction
-            </a>
-          </p>
-        </div>
+        <Notice tone="ok">
+          Swapped {done.sent} {done.from} for {done.received} {done.to}.{" "}
+          <a
+            href={done.txUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rounded font-medium text-primary-ink underline"
+          >
+            View transaction
+          </a>
+        </Notice>
       )}
     </Card>
   );

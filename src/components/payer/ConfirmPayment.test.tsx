@@ -137,7 +137,7 @@ describe("ConfirmPayment — refused payments", () => {
     expect(tracker.follow).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: "Add USDC" })).toHaveAttribute(
       "href",
-      "/payer/prefund",
+      "/payer/prefund?asset=USDC",
     );
 
     await user.click(screen.getByRole("button", { name: "Pay with XLM" }));
@@ -162,7 +162,10 @@ describe("ConfirmPayment — refused payments", () => {
     answer(new Response(JSON.stringify(body), { status }));
 
     await waitFor(() =>
-      expect(tracker.fail).toHaveBeenCalledWith("Not enough USDC — add more or pay with XLM."),
+      expect(tracker.fail).toHaveBeenCalledWith(
+        "Not enough USDC — add more or pay with XLM.",
+        "p1",
+      ),
     );
     expect(tracker.hide).not.toHaveBeenCalled();
   });
@@ -186,7 +189,10 @@ describe("ConfirmPayment — refused payments", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Not enough XLM for this payment. You're still paying with USDC.",
     );
-    expect(screen.getByRole("link", { name: "Add XLM" })).toHaveAttribute("href", "/payer/prefund");
+    expect(screen.getByRole("link", { name: "Add XLM" })).toHaveAttribute(
+      "href",
+      "/payer/prefund?asset=XLM",
+    );
     expect(screen.queryByRole("button", { name: /Pay with/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: PAY_BUTTON })).toBeEnabled();
     expect(replace).not.toHaveBeenCalled();
@@ -210,8 +216,28 @@ describe("ConfirmPayment — refused payments", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Not enough XLM for the network fee — add about 0.21 XLM.",
     );
-    expect(screen.getByRole("link", { name: "Add XLM" })).toHaveAttribute("href", "/payer/prefund");
+    expect(screen.getByRole("link", { name: "Add XLM" })).toHaveAttribute(
+      "href",
+      "/payer/prefund?asset=XLM",
+    );
     expect(screen.queryByRole("button", { name: /Pay with/ })).not.toBeInTheDocument();
+  });
+
+  it("follows the payment instead of failing when the confirm reply is lost in transit", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    renderConfirm("XLM");
+
+    await user.click(screen.getByRole("button", { name: PAY_BUTTON }));
+
+    await waitFor(() =>
+      expect(tracker.follow).toHaveBeenCalledWith(
+        "AUTHORIZED",
+        "p1",
+        expect.objectContaining({ reconnecting: true }),
+      ),
+    );
+    expect(tracker.fail).not.toHaveBeenCalled();
   });
 
   it("shows any other failed quote as its message alone", async () => {
@@ -353,7 +379,7 @@ describe("ConfirmPayment for a payer who pays from their own wallet", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /sign with freighter/i }));
 
-    await waitFor(() => expect(tracker.follow).toHaveBeenCalledWith("AUTHORIZED"));
+    await waitFor(() => expect(tracker.follow).toHaveBeenCalledWith("AUTHORIZED", "p1"));
     expect(requested(fetchMock)).toEqual(["/api/payments/p1/prepare", "/api/payments/p1/signed"]);
     // Built from what the server said the deposit must be, signed by the connected account.
     expect(buildEscrowDeposit).toHaveBeenCalledWith(INSTRUCTIONS);
@@ -463,7 +489,7 @@ describe("ConfirmPayment for a payer who pays from their own wallet", () => {
 
     await userEvent.click(screen.getByRole("button", { name: /sign with freighter/i }));
 
-    await waitFor(() => expect(tracker.follow).toHaveBeenCalledWith("AUTHORIZED"));
+    await waitFor(() => expect(tracker.follow).toHaveBeenCalledWith("AUTHORIZED", "p1"));
     expect(requested(fetchMock)).toEqual([
       "/api/payments/p1/prepare",
       "/api/payments/p1/signed",

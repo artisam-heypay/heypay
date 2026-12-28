@@ -2,6 +2,7 @@
 import { useState } from "react";
 import type { PayerSwapListItem } from "@/server/payer/swap";
 import { formatDay } from "@/lib/dates";
+import { Notice } from "@/components/ui";
 
 type LoadMore = (cursor: string) => Promise<{ items: PayerSwapListItem[]; nextCursor?: string }>;
 
@@ -17,14 +18,18 @@ export function SwapList({
   const [items, setItems] = useState(initial);
   const [cursor, setCursor] = useState<string | undefined>(initialCursor);
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   async function more() {
     if (!cursor) return;
     setBusy(true);
+    setLoadError(null);
     try {
       const res = await loadMore(cursor);
       setItems((prev) => [...prev, ...res.items]);
       setCursor(res.nextCursor);
+    } catch {
+      setLoadError("Couldn't load more. Try again.");
     } finally {
       setBusy(false);
     }
@@ -53,7 +58,7 @@ export function SwapList({
               href={item.txUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex min-h-11 items-center rounded text-body-sm text-primary underline"
+              className="inline-flex min-h-11 items-center rounded text-body-sm font-medium text-primary-ink underline"
             >
               View transaction
             </a>
@@ -61,12 +66,18 @@ export function SwapList({
         ))}
       </ul>
 
+      {loadError && (
+        <div className="mt-stack-md">
+          <Notice tone="error">{loadError}</Notice>
+        </div>
+      )}
+
       {cursor && (
         <button
           type="button"
           onClick={more}
           aria-busy={busy || undefined}
-          className="mt-stack-md inline-flex min-h-11 items-center justify-center rounded-full border-2 border-primary px-stack-lg py-3 font-display font-bold text-primary disabled:opacity-60"
+          className="mt-stack-md inline-flex min-h-11 items-center justify-center rounded-full border-2 border-primary px-stack-lg py-3 font-display font-bold text-primary-ink hover:bg-primary/5 disabled:opacity-60"
           disabled={busy}
         >
           {busy ? "Loading…" : "Load more"}

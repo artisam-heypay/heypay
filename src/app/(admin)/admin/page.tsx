@@ -1,14 +1,36 @@
+import type { Metadata } from "next";
+import Link from "next/link";
 import { getOverview } from "@/server/admin/overview";
 import { displayAssetTotal, displayPhp } from "@/lib/money";
+import { formatDayTime } from "@/lib/dates";
+import { bankRefusedPayout, MANUAL_REVIEW_FAILURE_PREFIX } from "@/lib/payment-status";
+import { Icon, StatusBadge } from "@/components/ui";
 import { StatCard } from "@/components/admin/StatCard";
-import { StatBadge } from "@/components/admin/StatBadge";
 
+export const metadata: Metadata = { title: "Admin overview" };
 export const dynamic = "force-dynamic";
+
+function ReasonText({ reason }: { reason: string | null }) {
+  if (!reason) return <span>—</span>;
+  if (bankRefusedPayout(reason)) {
+    return (
+      <span>
+        <span className="font-medium text-on-surface">
+          The shop&apos;s bank refused the transfer
+        </span>
+        <span className="block font-mono text-xs text-on-surface-variant">{reason}</span>
+      </span>
+    );
+  }
+  return <span>{reason}</span>;
+}
 
 export default async function AdminOverviewPage() {
   const o = await getOverview();
+  const hasAttention = o.heldPayments.length > 0 || o.counts.pendingReviewMerchants > 0;
+
   return (
-    <section aria-labelledby="admin-overview-heading">
+    <section aria-labelledby="admin-overview-heading" className="flex flex-col gap-stack-lg">
       <h1
         id="admin-overview-heading"
         className="font-display text-headline-lg-mobile text-on-surface lg:text-headline-lg"
@@ -16,7 +38,7 @@ export default async function AdminOverviewPage() {
         System Overview
       </h1>
 
-      <div className="mt-stack-lg grid grid-cols-1 gap-stack-lg sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-stack-lg sm:grid-cols-3">
         <StatCard
           label="Users"
           value={o.counts.users.toLocaleString()}
@@ -26,7 +48,7 @@ export default async function AdminOverviewPage() {
         <StatCard
           label="Merchants"
           value={o.counts.merchants.toLocaleString()}
-          sub={`${o.counts.activeMerchants} active`}
+          sub={`${o.counts.activeMerchants} active${o.counts.pendingReviewMerchants > 0 ? ` · ${o.counts.pendingReviewMerchants} pending review` : ""}`}
           icon="storefront"
         />
         <StatCard
@@ -35,6 +57,9 @@ export default async function AdminOverviewPage() {
           sub={`${o.counts.settledPayments} settled · ${o.counts.failedPayments} failed`}
           icon="payments"
         />
+      </div>
+
+      <div className="grid grid-cols-1 gap-stack-lg sm:grid-cols-2">
         <StatCard
           label="Settled Volume (XLM)"
           value={displayAssetTotal(o.volume.totalXlm, "XLM")}
@@ -47,54 +72,113 @@ export default async function AdminOverviewPage() {
         />
       </div>
 
-      <div className="mt-stack-lg tonal-card rounded-lg p-stack-lg">
+      {hasAttention && (
+        <div className="tonal-card flex flex-col gap-stack-md rounded-lg border border-error/25 p-stack-lg">
+          <div className="flex flex-wrap items-center justify-between gap-stack-sm">
+            <h2 className="font-display text-headline-md text-on-surface">Needs attention</h2>
+            {o.counts.pendingReviewMerchants > 0 && (
+              <Link
+                href="/admin/merchants?status=PENDING_REVIEW"
+                className="inline-flex min-h-11 items-center gap-1 rounded-full bg-secondary/10 px-stack-md py-1.5 font-display text-body-sm font-bold text-secondary-ink hover:bg-secondary/20"
+              >
+                <Icon name="storefront" className="text-lg" />
+                {o.counts.pendingReviewMerchants}{" "}
+                {o.counts.pendingReviewMerchants === 1 ? "shop" : "shops"} waiting for approval
+              </Link>
+            )}
+          </div>
+
+          {o.heldPayments.length > 0 && (
+            <ul className="divide-y divide-outline-variant">
+              {o.heldPayments.map((h) => (
+                <li
+                  key={h.id}
+                  className="flex flex-wrap items-center justify-between gap-stack-md py-stack-sm"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-stack-sm">
+                      <Link
+                        href={`/admin/payments?q=${encodeURIComponent(h.reference)}`}
+                        className="font-mono text-mono-data font-bold text-primary-ink hover:underline"
+                      >
+                        {h.reference}
+                      </Link>
+                      <span className="text-body-sm text-on-surface-variant">
+                        {formatDayTime(h.createdAt)}
+                      </span>
+                    </div>
+                    <p className="text-body-md text-on-surface">{h.merchantName}</p>
+                    <p className="text-body-sm text-error">
+                      On hold:{" "}
+                      {h.failureReason
+                        ?.slice(MANUAL_REVIEW_FAILURE_PREFIX.length)
+                        .replace(/_/g, " ")}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-stack-md">
+                    <span className="font-mono text-mono-data font-semibold tabular-nums text-on-surface">
+                      {displayPhp(h.amountPhp)}
+                    </span>
+                    <Link
+                      href={`/admin/payments?q=${encodeURIComponent(h.reference)}`}
+                      className="inline-flex min-h-11 items-center rounded-lg border border-outline px-stack-md py-2 font-display text-body-sm font-semibold text-on-surface hover:bg-surface-container-high"
+                    >
+                      Review
+                    </Link>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      <div className="tonal-card rounded-lg p-stack-lg">
         <h2 className="font-display text-headline-md text-on-surface">Recent Failures</h2>
         {o.recentFailures.length === 0 ? (
-          <p className="mt-stack-md text-body-md text-on-surface-variant">No failed payments. 🎉</p>
+          <p className="mt-stack-md text-body-md text-on-surface-variant">No failed payments.</p>
         ) : (
-          <div className="mt-stack-md overflow-x-auto">
-            <table className="w-full min-w-max text-left">
-              <thead>
-                <tr className="bg-surface-container-low">
-                  <th className="px-stack-md py-3 text-label-md uppercase text-outline">
-                    Reference
-                  </th>
-                  <th className="px-stack-md py-3 text-label-md uppercase text-outline">
-                    Merchant
-                  </th>
-                  <th className="px-stack-md py-3 text-label-md uppercase text-outline">Amount</th>
-                  <th className="px-stack-md py-3 text-label-md uppercase text-outline">Reason</th>
-                  <th className="px-stack-md py-3 text-label-md uppercase text-outline">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {o.recentFailures.map((f) => (
-                  <tr key={f.id} className="border-t border-outline-variant">
-                    <td className="px-stack-md py-3 font-mono text-mono-data text-on-surface">
+          <div className="mt-stack-md">
+            <div
+              aria-hidden
+              className="hidden bg-surface-container-low px-stack-md py-3 text-left text-label-md uppercase text-on-surface-variant md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,0.7fr)_minmax(0,1.5fr)_8.5rem] md:items-center md:gap-stack-md"
+            >
+              <span>Reference</span>
+              <span>Merchant</span>
+              <span>Amount</span>
+              <span>Reason</span>
+              <span>Status</span>
+            </div>
+            <ul className="divide-y divide-outline-variant">
+              {o.recentFailures.map((f) => (
+                <li
+                  key={f.id}
+                  className="flex flex-col gap-1 py-stack-md md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,0.7fr)_minmax(0,1.5fr)_8.5rem] md:items-center md:gap-stack-md md:px-stack-md"
+                >
+                  <div className="flex items-center justify-between gap-stack-sm md:block">
+                    <Link
+                      href={`/admin/payments?q=${encodeURIComponent(f.reference)}`}
+                      className="whitespace-nowrap font-mono text-mono-data font-bold text-primary-ink hover:underline"
+                    >
                       {f.reference}
-                    </td>
-                    <td className="px-stack-md py-3 text-body-md text-on-surface">
-                      {f.merchantName}
-                    </td>
-                    <td className="px-stack-md py-3 font-mono text-mono-data text-on-surface">
+                    </Link>
+                    <span className="whitespace-nowrap font-mono text-mono-data font-semibold tabular-nums text-on-surface md:hidden">
                       {displayPhp(f.amountPhp)}
-                    </td>
-                    <td className="px-stack-md py-3 text-body-sm text-on-surface-variant">
-                      {f.failureReason ?? "—"}
-                    </td>
-                    <td className="px-stack-md py-3">
-                      {f.status === "FAILED" ? (
-                        <StatBadge tone="error">Failed</StatBadge>
-                      ) : f.status === "REFUND_PENDING" ? (
-                        <StatBadge tone="pending">Refunding</StatBadge>
-                      ) : (
-                        <StatBadge tone="neutral">Refunded</StatBadge>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                    </span>
+                  </div>
+                  <p className="text-body-md text-on-surface">{f.merchantName}</p>
+                  <p className="hidden whitespace-nowrap font-mono text-mono-data tabular-nums text-on-surface md:block">
+                    {displayPhp(f.amountPhp)}
+                  </p>
+                  <p className="text-body-sm text-on-surface-variant">
+                    <ReasonText reason={f.failureReason} />
+                  </p>
+                  <div className="pt-1 md:pt-0">
+                    <StatusBadge status={f.status} />
+                  </div>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </div>
