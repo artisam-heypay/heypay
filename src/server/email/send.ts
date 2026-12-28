@@ -18,7 +18,18 @@ const API_URL = "https://api.brevo.com/v3/smtp/email";
 const SEND_TIMEOUT_MS = 10_000;
 const DEFAULT_SENDER_NAME = "HeyPay";
 
-export type Email = { to: string; subject: string; text: string; html: string };
+export type Email = {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+  /**
+   * A UUID that stays the same when this message is tried again. For 30 minutes
+   * Brevo sends only one message per key, so a try whose answer was lost is not
+   * sent twice: https://developers.brevo.com/docs/heterogenous-versions-batch-emails
+   */
+  idempotencyKey?: string;
+};
 
 type FetchImpl = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -90,6 +101,7 @@ export async function sendEmail(
         subject: email.subject,
         textContent: email.text,
         htmlContent: email.html,
+        ...(email.idempotencyKey && { headers: { idempotencyKey: email.idempotencyKey } }),
       }),
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
@@ -98,10 +110,13 @@ export async function sendEmail(
     throw emailNotSent();
   }
   if (!res.ok) {
+    const answer = await res.text().catch(() => "");
+    // Brevo already has the message with this key, from an earlier try.
+    if (email.idempotencyKey && answer.includes('"duplicate_parameter"')) return;
     // Brevo's error body names the cause (unconfirmed sender, bad key, an IP it
     // does not recognise) and holds no secret. The recipient address is left
     // out of the log.
-    console.error("[email] send refused", res.status, await res.text().catch(() => ""));
+    console.error("[email] send refused", res.status, answer);
     throw emailNotSent();
   }
 }
