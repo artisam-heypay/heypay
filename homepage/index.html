@@ -924,11 +924,34 @@
         height: 598px;
         border-radius: 40px;
         padding: 10px;
-        background: linear-gradient(155deg, #2b2927 0%, #161514 100%);
+        background: #0d0c0c;
         box-shadow:
-          0 28px 60px -14px rgba(29, 27, 26, 0.26),
-          0 12px 26px -8px rgba(0, 188, 212, 0.18),
-          inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+          0 0 0 1px #6e6a66,
+          0 0 0 3px #b9b4ae,
+          0 0 0 4px #7d7873,
+          0 34px 60px -18px rgba(29, 27, 26, 0.42),
+          0 10px 22px -8px rgba(29, 27, 26, 0.22);
+      }
+      /* side buttons */
+      .phone-frame::before,
+      .phone-frame::after {
+        content: "";
+        position: absolute;
+        width: 3px;
+        background: #a5a09a;
+      }
+      .phone-frame::before {
+        left: -7px;
+        top: 128px;
+        height: 46px;
+        border-radius: 2px 0 0 2px;
+        box-shadow: 0 58px 0 #a5a09a;
+      }
+      .phone-frame::after {
+        right: -7px;
+        top: 150px;
+        height: 74px;
+        border-radius: 0 2px 2px 0;
       }
       .phone-screen {
         position: relative;
@@ -1088,123 +1111,117 @@
         margin-top: 12px;
         flex: 1;
         border-radius: 18px;
-        background: radial-gradient(circle at 50% 45%, #3a3430 0%, #201d1b 100%);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        padding: 18px;
+        background: #cbb79f;
         overflow: hidden;
+      }
+      /* A 4:5 cafe photo with a blank sign; the sign's print is live HTML on top of it.
+         Sized in px so the print always lands on the sign. */
+      .scan-photo {
+        position: absolute;
+        left: 50%;
+        bottom: -14px;
+        width: 280px;
+        height: 350px;
+        margin-left: -133px;
+        background: url("./scan-counter.jpg") center / 100% 100% no-repeat;
       }
       .scan-corner {
         position: absolute;
+        z-index: 2;
         width: 20px;
         height: 20px;
-        border-color: var(--primary);
+        border-color: #ffffff;
         border-style: solid;
         border-width: 0;
       }
       .scan-corner.tl {
         top: 12px;
         left: 12px;
-        border-top-width: 3px;
-        border-left-width: 3px;
+        border-top-width: 2.5px;
+        border-left-width: 2.5px;
         border-top-left-radius: 6px;
       }
       .scan-corner.tr {
         top: 12px;
         right: 12px;
-        border-top-width: 3px;
-        border-right-width: 3px;
+        border-top-width: 2.5px;
+        border-right-width: 2.5px;
         border-top-right-radius: 6px;
       }
       .scan-corner.bl {
         bottom: 12px;
         left: 12px;
-        border-bottom-width: 3px;
-        border-left-width: 3px;
+        border-bottom-width: 2.5px;
+        border-left-width: 2.5px;
         border-bottom-left-radius: 6px;
       }
       .scan-corner.br {
         bottom: 12px;
         right: 12px;
-        border-bottom-width: 3px;
-        border-right-width: 3px;
+        border-bottom-width: 2.5px;
+        border-right-width: 2.5px;
         border-bottom-right-radius: 6px;
       }
-      .scan-standee {
-        width: 158px;
-        background: #ffffff;
-        border-radius: 12px;
-        padding: 12px 12px 10px;
+      .scan-print {
+        position: absolute;
+        left: 68px;
+        top: 74px;
+        width: 130px;
+        height: 181px;
+        padding-top: 17px;
         text-align: center;
-        box-shadow: 0 14px 30px rgba(0, 0, 0, 0.34);
-        position: relative;
-        z-index: 1;
+        mix-blend-mode: multiply;
       }
-      .scan-qrph-bar {
-        display: flex;
-        justify-content: center;
-        gap: 3px;
-        margin-bottom: 6px;
-      }
-      .scan-qrph-bar span {
-        height: 3px;
-        width: 18px;
-        border-radius: 2px;
-      }
-      .scan-standee-name {
+      .scan-print-name {
         font-family: var(--font-display);
-        font-size: 11px;
-        font-weight: 700;
-        color: var(--on-surface);
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        color: #1f1d1c;
+        white-space: nowrap;
       }
-      .scan-standee-sub {
-        font-size: 9px;
-        color: var(--outline);
-        margin-top: 1px;
-        letter-spacing: 0.06em;
-        text-transform: uppercase;
+      .scan-print-sub {
+        font-size: 8.5px;
+        color: #57504c;
+        margin-top: 2px;
       }
       .scan-qr-svg {
-        width: 108px;
-        height: 108px;
-        margin: 8px auto 0;
+        width: 101.5px;
+        height: 101.5px;
+        margin: 10px auto 0;
         display: block;
       }
       .scan-laser {
         position: absolute;
         left: 14px;
         right: 14px;
-        top: 22%;
-        height: 2px;
-        background: linear-gradient(90deg, transparent, #00e5ff, #00bcd4, transparent);
-        box-shadow: 0 0 12px 2px rgba(0, 188, 212, 0.65);
-        z-index: 2;
-        animation: scan-beam 2.8s ease-in-out infinite;
+        top: 0;
+        height: 56px;
+        z-index: 1;
+        background: linear-gradient(180deg, rgba(0, 188, 212, 0), rgba(0, 188, 212, 0.2));
+        border-bottom: 1.5px solid rgba(77, 225, 243, 0.95);
+        animation: scan-beam 3s cubic-bezier(0.45, 0, 0.55, 1) infinite;
       }
       .scan-detected {
         position: absolute;
-        bottom: 12px;
+        bottom: 11px;
         left: 50%;
         transform: translateX(-50%);
         z-index: 3;
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        padding: 4px 10px;
+        gap: 5px;
+        padding: 4px 11px 4px 7px;
         border-radius: 999px;
-        background: rgba(29, 27, 26, 0.84);
-        backdrop-filter: blur(8px);
-        color: #ffffff;
-        font-size: 10px;
+        background: #ffffff;
+        color: var(--on-surface);
+        font-size: 10.5px;
         font-weight: 600;
         white-space: nowrap;
       }
-      .scan-detected .dot {
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
-        background: var(--primary);
+      .scan-detected .material-symbols-outlined {
+        font-size: 15px;
+        color: var(--tertiary);
       }
       .scan-actions {
         display: grid;
@@ -1620,12 +1637,18 @@
         }
       }
       @keyframes scan-beam {
-        0%,
-        100% {
-          top: 18%;
+        0% {
+          transform: translateY(14px);
+          opacity: 0;
         }
-        50% {
-          top: 78%;
+        12%,
+        80% {
+          opacity: 1;
+        }
+        92%,
+        100% {
+          transform: translateY(236px);
+          opacity: 0;
         }
       }
 
@@ -2019,6 +2042,9 @@
         .reveal {
           opacity: 1;
           transform: none;
+        }
+        .scan-laser {
+          display: none;
         }
         html {
           scroll-behavior: auto;
@@ -2416,71 +2442,34 @@
                         </p>
 
                         <div class="scan-finder" aria-hidden="true">
+                          <div class="scan-photo">
+                            <div class="scan-print">
+                              <div class="scan-print-name">Kape Tiago Coffee</div>
+                              <div class="scan-print-sub">Scan to pay with QRPH</div>
+                              <!-- Encodes https://heypayfi.xyz, never a payment code -->
+                              <svg
+                                class="scan-qr-svg"
+                                viewBox="0 0 29 29"
+                                shape-rendering="crispEdges"
+                                xmlns="http://www.w3.org/2000/svg"
+                              >
+                                <path
+                                  fill="#1f1d1c"
+                                  d="M0 0h7v1h-7zM13 0h1v1h-1zM15 0h2v1h-2zM18 0h2v1h-2zM22 0h7v1h-7zM0 1h1v1h-1zM6 1h1v1h-1zM9 1h1v1h-1zM12 1h2v1h-2zM15 1h2v1h-2zM18 1h1v1h-1zM20 1h1v1h-1zM22 1h1v1h-1zM28 1h1v1h-1zM0 2h1v1h-1zM2 2h3v1h-3zM6 2h1v1h-1zM8 2h2v1h-2zM13 2h1v1h-1zM20 2h1v1h-1zM22 2h1v1h-1zM24 2h3v1h-3zM28 2h1v1h-1zM0 3h1v1h-1zM2 3h3v1h-3zM6 3h1v1h-1zM8 3h1v1h-1zM11 3h3v1h-3zM15 3h3v1h-3zM19 3h1v1h-1zM22 3h1v1h-1zM24 3h3v1h-3zM28 3h1v1h-1zM0 4h1v1h-1zM2 4h3v1h-3zM6 4h1v1h-1zM10 4h2v1h-2zM13 4h5v1h-5zM19 4h1v1h-1zM22 4h1v1h-1zM24 4h3v1h-3zM28 4h1v1h-1zM0 5h1v1h-1zM6 5h1v1h-1zM9 5h2v1h-2zM12 5h1v1h-1zM14 5h1v1h-1zM16 5h3v1h-3zM20 5h1v1h-1zM22 5h1v1h-1zM28 5h1v1h-1zM0 6h7v1h-7zM8 6h1v1h-1zM10 6h1v1h-1zM12 6h1v1h-1zM14 6h1v1h-1zM16 6h1v1h-1zM18 6h1v1h-1zM20 6h1v1h-1zM22 6h7v1h-7zM9 7h1v1h-1zM11 7h1v1h-1zM14 7h2v1h-2zM19 7h1v1h-1zM3 8h2v1h-2zM6 8h2v1h-2zM11 8h3v1h-3zM15 8h1v1h-1zM18 8h3v1h-3zM25 8h2v1h-2zM0 9h4v1h-4zM8 9h1v1h-1zM11 9h1v1h-1zM15 9h3v1h-3zM20 9h2v1h-2zM23 9h2v1h-2zM27 9h1v1h-1zM2 10h1v1h-1zM6 10h1v1h-1zM9 10h2v1h-2zM14 10h4v1h-4zM21 10h6v1h-6zM8 11h2v1h-2zM13 11h1v1h-1zM23 11h1v1h-1zM25 11h1v1h-1zM28 11h1v1h-1zM0 12h2v1h-2zM3 12h1v1h-1zM6 12h1v1h-1zM11 12h3v1h-3zM15 12h1v1h-1zM18 12h5v1h-5zM25 12h1v1h-1zM27 12h1v1h-1zM0 13h1v1h-1zM2 13h2v1h-2zM5 13h1v1h-1zM9 13h2v1h-2zM14 13h1v1h-1zM22 13h1v1h-1zM24 13h1v1h-1zM26 13h3v1h-3zM0 14h1v1h-1zM5 14h2v1h-2zM8 14h6v1h-6zM15 14h1v1h-1zM18 14h2v1h-2zM21 14h1v1h-1zM23 14h1v1h-1zM25 14h1v1h-1zM28 14h1v1h-1zM0 15h1v1h-1zM3 15h2v1h-2zM8 15h5v1h-5zM14 15h4v1h-4zM20 15h3v1h-3zM24 15h5v1h-5zM0 16h2v1h-2zM4 16h3v1h-3zM9 16h1v1h-1zM11 16h2v1h-2zM14 16h3v1h-3zM19 16h2v1h-2zM25 16h1v1h-1zM27 16h1v1h-1zM0 17h1v1h-1zM3 17h1v1h-1zM7 17h2v1h-2zM12 17h1v1h-1zM16 17h2v1h-2zM20 17h2v1h-2zM24 17h2v1h-2zM0 18h5v1h-5zM6 18h2v1h-2zM9 18h2v1h-2zM13 18h2v1h-2zM16 18h2v1h-2zM20 18h1v1h-1zM23 18h1v1h-1zM25 18h1v1h-1zM28 18h1v1h-1zM0 19h5v1h-5zM7 19h1v1h-1zM11 19h1v1h-1zM16 19h1v1h-1zM18 19h1v1h-1zM21 19h3v1h-3zM26 19h1v1h-1zM0 20h3v1h-3zM5 20h4v1h-4zM13 20h1v1h-1zM15 20h3v1h-3zM20 20h7v1h-7zM28 20h1v1h-1zM8 21h2v1h-2zM11 21h2v1h-2zM18 21h1v1h-1zM20 21h1v1h-1zM24 21h3v1h-3zM0 22h7v1h-7zM8 22h1v1h-1zM11 22h1v1h-1zM14 22h1v1h-1zM16 22h5v1h-5zM22 22h1v1h-1zM24 22h1v1h-1zM26 22h1v1h-1zM0 23h1v1h-1zM6 23h1v1h-1zM9 23h2v1h-2zM13 23h1v1h-1zM16 23h1v1h-1zM18 23h3v1h-3zM24 23h2v1h-2zM28 23h1v1h-1zM0 24h1v1h-1zM2 24h3v1h-3zM6 24h1v1h-1zM8 24h2v1h-2zM12 24h1v1h-1zM16 24h2v1h-2zM19 24h6v1h-6zM27 24h2v1h-2zM0 25h1v1h-1zM2 25h3v1h-3zM6 25h1v1h-1zM8 25h2v1h-2zM15 25h2v1h-2zM23 25h1v1h-1zM25 25h1v1h-1zM27 25h1v1h-1zM0 26h1v1h-1zM2 26h3v1h-3zM6 26h1v1h-1zM9 26h3v1h-3zM15 26h1v1h-1zM17 26h2v1h-2zM20 26h2v1h-2zM23 26h2v1h-2zM27 26h2v1h-2zM0 27h1v1h-1zM6 27h1v1h-1zM9 27h6v1h-6zM16 27h2v1h-2zM20 27h1v1h-1zM24 27h1v1h-1zM26 27h1v1h-1zM28 27h1v1h-1zM0 28h7v1h-7zM13 28h2v1h-2zM16 28h1v1h-1zM20 28h5v1h-5z"
+                                />
+                              </svg>
+                            </div>
+                          </div>
+                          <span class="scan-laser"></span>
+
                           <span class="scan-corner tl"></span>
                           <span class="scan-corner tr"></span>
                           <span class="scan-corner bl"></span>
                           <span class="scan-corner br"></span>
-                          <span class="scan-laser"></span>
-
-                          <div class="scan-standee">
-                            <div class="scan-qrph-bar">
-                              <span style="background: #0038a8"></span>
-                              <span style="background: #ce1126"></span>
-                              <span style="background: #fcd116"></span>
-                            </div>
-                            <div class="scan-standee-name">Kape Tiago Coffee</div>
-                            <div class="scan-standee-sub">QRPH Merchant</div>
-                            <svg
-                              class="scan-qr-svg"
-                              viewBox="0 0 25 25"
-                              fill="none"
-                              xmlns="http://www.w3.org/2000/svg"
-                            >
-                              <rect width="25" height="25" fill="#ffffff" />
-                              <!-- Top-left finder -->
-                              <rect x="1" y="1" width="7" height="7" rx="1" fill="#1d1b1a" />
-                              <rect x="2" y="2" width="5" height="5" fill="#ffffff" />
-                              <rect x="3" y="3" width="3" height="3" fill="#1d1b1a" />
-                              <!-- Top-right finder -->
-                              <rect x="17" y="1" width="7" height="7" rx="1" fill="#1d1b1a" />
-                              <rect x="18" y="2" width="5" height="5" fill="#ffffff" />
-                              <rect x="19" y="3" width="3" height="3" fill="#1d1b1a" />
-                              <!-- Bottom-left finder -->
-                              <rect x="1" y="17" width="7" height="7" rx="1" fill="#1d1b1a" />
-                              <rect x="2" y="18" width="5" height="5" fill="#ffffff" />
-                              <rect x="3" y="19" width="3" height="3" fill="#1d1b1a" />
-                              <!-- Data modules -->
-                              <rect x="10" y="1" width="2" height="2" fill="#1d1b1a" />
-                              <rect x="13" y="2" width="2" height="2" fill="#1d1b1a" />
-                              <rect x="10" y="5" width="3" height="2" fill="#1d1b1a" />
-                              <rect x="14" y="6" width="2" height="2" fill="#1d1b1a" />
-                              <rect x="1" y="10" width="2" height="2" fill="#1d1b1a" />
-                              <rect x="4" y="10" width="3" height="2" fill="#1d1b1a" />
-                              <rect x="2" y="13" width="2" height="2" fill="#1d1b1a" />
-                              <rect x="6" y="13" width="2" height="2" fill="#1d1b1a" />
-                              <!-- Center brand tile -->
-                              <rect x="10" y="10" width="5" height="5" rx="1" fill="#00bcd4" />
-                              <rect x="11.5" y="11.5" width="2" height="2" fill="#ffffff" />
-                              <!-- Right & bottom modules -->
-                              <rect x="17" y="10" width="2" height="3" fill="#1d1b1a" />
-                              <rect x="20" y="10" width="4" height="2" fill="#1d1b1a" />
-                              <rect x="19" y="13" width="2" height="2" fill="#1d1b1a" />
-                              <rect x="22" y="13" width="2" height="3" fill="#1d1b1a" />
-                              <rect x="10" y="17" width="2" height="3" fill="#1d1b1a" />
-                              <rect x="13" y="16" width="3" height="2" fill="#1d1b1a" />
-                              <rect x="14" y="19" width="2" height="2" fill="#1d1b1a" />
-                              <rect x="17" y="17" width="3" height="3" fill="#1d1b1a" />
-                              <rect x="21" y="18" width="3" height="2" fill="#1d1b1a" />
-                              <rect x="10" y="22" width="3" height="2" fill="#1d1b1a" />
-                              <rect x="15" y="22" width="2" height="2" fill="#1d1b1a" />
-                              <rect x="19" y="21" width="2" height="3" fill="#1d1b1a" />
-                              <rect x="22" y="22" width="2" height="2" fill="#1d1b1a" />
-                            </svg>
-                          </div>
 
                           <div class="scan-detected">
-                            <span class="dot"></span>
-                            QRPH merchant detected
+                            <span class="material-symbols-outlined">check_circle</span>
+                            Merchant found
                           </div>
                         </div>
 
