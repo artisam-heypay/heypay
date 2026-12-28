@@ -32,6 +32,10 @@
    `evidence/<date>-<slug>/`) — never embed or store screenshots inside
    `AGENT.md`. Keep evidence files clear, dated, and linked in the final summary
    or issue comment.
+10. **Short, simple replies.** Always answer in plain words that a non-coder can
+    understand, and make the reply as short as possible. Lead with the answer,
+    explain any technical term you must use, and never leave out risks, failed
+    checks, or decisions the user needs to make.
 
 ---
 
