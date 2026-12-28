@@ -32,7 +32,7 @@ describe("SideNav", () => {
   });
 
   it("opens an email to support, not a page that does not exist", () => {
-    render(<SideNav username="alice" />);
+    render(<SideNav username="alice" swaps />);
     expect(screen.getByRole("link", { name: /Support/ })).toHaveAttribute(
       "href",
       "mailto:hello@artisam.xyz",
