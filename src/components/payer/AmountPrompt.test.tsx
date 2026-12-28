@@ -29,6 +29,19 @@ describe("AmountPrompt", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it("fills in a round amount at a tap, and offers none over the limit", () => {
+    const onSubmit = vi.fn();
+    render(<AmountPrompt onSubmit={onSubmit} maxPhp="100.00" />);
+    expect(screen.queryByRole("button", { name: "₱200" })).not.toBeInTheDocument();
+
+    const hundred = screen.getByRole("button", { name: "₱100" });
+    fireEvent.click(hundred);
+    expect(hundred).toHaveAttribute("aria-pressed", "true");
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Continue/ }));
+    expect(onSubmit).toHaveBeenCalledWith("100.00");
+  });
+
   it("refuses an empty or zero amount", () => {
     const onSubmit = vi.fn();
     render(<AmountPrompt onSubmit={onSubmit} />);

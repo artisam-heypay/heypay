@@ -1,8 +1,8 @@
 "use client";
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import jsQR from "jsqr";
-import { Button, Icon } from "@/components/ui";
+import { Button, HeyPayMark, Icon, ShopLogo } from "@/components/ui";
 import { dec, displayPhp } from "@/lib/money";
 import { readRefusal, type RefusedRequest } from "@/lib/payment-refusal";
 import { ScanFrame } from "./ScanFrame";
@@ -10,10 +10,16 @@ import { MerchantNotRegistered } from "./MerchantNotRegistered";
 import { AmountPrompt } from "./AmountPrompt";
 import { PaymentRefusalNotice } from "./PaymentRefusalNotice";
 import { FaucetCard } from "./FaucetCard";
+import { useKeyboardOpen } from "./useKeyboardOpen";
 import { PayWithChoice, type PayChoice } from "./PayWithChoice";
 
 type Decoded = {
-  merchant: { id: string; businessName?: string | null } | null;
+  merchant: {
+    id: string;
+    businessName?: string | null;
+    city?: string | null;
+    logoKey?: string | null;
+  } | null;
   decoded: { amountPhp?: string | null };
   /** Set when the code is a store's checkout, which has a page of its own. */
   checkoutId?: string | null;
@@ -23,6 +29,8 @@ type Decoded = {
 type Shop = {
   id: string;
   name: string | null;
+  city: string | null;
+  logoKey: string | null;
   /** The code carried its own amount, so there is none to type or change. */
   fixedAmount: boolean;
 };
@@ -42,6 +50,17 @@ function cameraProblem(err: unknown): string {
     : "The camera did not start. Upload a photo of the code instead.";
 }
 
+/** A step in one column, with the practice shop's code beside it where there is one. */
+function Column({ aside, children }: { aside: ReactNode; children: ReactNode }) {
+  if (!aside) return <div className="mx-auto max-w-lg">{children}</div>;
+  return (
+    <div className="mx-auto grid max-w-5xl items-start gap-stack-lg lg:grid-cols-[minmax(0,32rem)_18rem] lg:justify-center">
+      {children}
+      {aside}
+    </div>
+  );
+}
+
 /**
  * Paying a shop's code, up to the confirm screen: scan it, type the amount when
  * the code carries none, and pick a coin when the wallet can pay in more than one.
@@ -50,13 +69,20 @@ function cameraProblem(err: unknown): string {
 export function Scanner({
   faucetXlm = null,
   limitsNote = null,
+  maxPhp = null,
+  testShop = null,
 }: {
   /** The free test XLM the payer can still claim, or null when there is none to offer. */
   faucetXlm?: string | null;
   /** What one payment, and one day, can come to. */
   limitsNote?: string | null;
+  /** The most one payment can be, or null for no limit. */
+  maxPhp?: string | null;
+  /** The practice shop's code, shown beside every step but the amount. */
+  testShop?: ReactNode;
 }) {
   const router = useRouter();
+  const keyboardOpen = useKeyboardOpen();
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -162,6 +188,8 @@ export function Scanner({
       const found: Shop = {
         id: data.merchant.id,
         name: data.merchant.businessName ?? null,
+        city: data.merchant.city ?? null,
+        logoKey: data.merchant.logoKey ?? null,
         fixedAmount: fixed !== null,
       };
       setShop(found);
@@ -300,24 +328,32 @@ export function Scanner({
     }
   }
 
-  if (notRegistered) return <MerchantNotRegistered onScanAgain={reset} />;
+  if (notRegistered) {
+    return (
+      <Column aside={testShop}>
+        <MerchantNotRegistered onScanAgain={reset} />
+      </Column>
+    );
+  }
 
   if (shop && choice) {
     return (
-      <PayWithChoice
-        heading="h1"
-        amountPhp={amountPhp}
-        merchantName={shop.name}
-        options={choice}
-        pending={pending}
-        backLabel={shop.fixedAmount ? "Scan again" : "Change amount"}
-        onPick={(asset) => {
-          setPending(asset);
-          void quoteAndGo(shop, amountPhp, asset);
-        }}
-        // Back to the amount, which shows again once no choice is open.
-        onBack={shop.fixedAmount ? reset : () => setChoice(null)}
-      />
+      <Column aside={testShop}>
+        <PayWithChoice
+          heading="h1"
+          amountPhp={amountPhp}
+          merchantName={shop.name}
+          options={choice}
+          pending={pending}
+          backLabel={shop.fixedAmount ? "Scan again" : "Change amount"}
+          onPick={(asset) => {
+            setPending(asset);
+            void quoteAndGo(shop, amountPhp, asset);
+          }}
+          // Back to the amount, which shows again once no choice is open.
+          onBack={shop.fixedAmount ? reset : () => setChoice(null)}
+        />
+      </Column>
     );
   }
 
@@ -334,136 +370,168 @@ export function Scanner({
     );
     const claimable = refused && !pricing && shortOfXlm(refused.failure) ? faucetXlm : null;
     return (
-      <div className="flex flex-col gap-stack-lg">
-        <div>
-          <h1 className="break-words font-display text-headline-lg-mobile text-balance lg:text-headline-lg">
-            Pay {shop.name ?? "this shop"}
-          </h1>
-          {limitsNote && (
-            <p className="mt-stack-sm text-body-sm text-on-surface-variant">{limitsNote}</p>
-          )}
+      // The step fills the window: who is paid, on the brand's colour, beside how
+      // much. On a phone the shop is a band above the amount, as tall as there is room for.
+      <div
+        data-full-bleed
+        data-keyboard={keyboardOpen || undefined}
+        className="tall:flex tall:min-h-[calc(100dvh-6rem)] tall:flex-col lg:grid lg:min-h-dvh lg:grid-cols-[2fr_3fr]"
+      >
+        <div className="relative flex overflow-hidden bg-primary p-margin-mobile text-on-primary-container tall:flex-1 lg:flex-col lg:gap-stack-lg lg:p-margin-desktop">
+          <div className="relative z-10 flex min-w-0 items-center gap-stack-md pr-24 tall:flex-1 tall:flex-col tall:items-start tall:justify-between tall:pr-[48%] lg:flex-col lg:items-start lg:gap-stack-lg lg:pr-0">
+            {shop.logoKey ? (
+              <ShopLogo logoKey={shop.logoKey} />
+            ) : (
+              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-surface-container-lowest text-primary-ink">
+                <Icon name="storefront" className="text-3xl" />
+              </span>
+            )}
+            <div className="min-w-0 max-w-full">
+              <h1 className="break-words font-display text-headline-lg-mobile text-balance lg:text-headline-lg xl:text-display-lg">
+                Pay {shop.name ?? "this shop"}
+              </h1>
+              {shop.city && <p className="mt-1 break-words text-body-md">{shop.city}</p>}
+            </div>
+          </div>
+          <div className="absolute right-margin-mobile top-1/2 h-20 w-20 -translate-y-1/2 tall:inset-y-margin-mobile tall:top-margin-mobile tall:h-auto tall:w-[45%] tall:translate-y-0 lg:relative lg:right-auto lg:top-auto lg:h-auto lg:min-h-48 lg:w-full lg:flex-1 lg:translate-y-0">
+            <HeyPayMark
+              className="animate-mark-in h-full w-full text-white lg:absolute lg:bottom-0 lg:right-0 lg:max-h-[32rem] lg:max-w-[32rem]"
+              dotClassName={pricing ? "animate-status-pulse" : undefined}
+            />
+          </div>
         </div>
 
-        {shop.fixedAmount ? (
-          <>
-            <div>
-              <p className="text-label-md uppercase text-on-surface-variant">Amount to pay</p>
-              <p className="font-display text-headline-lg text-on-surface">
-                {displayPhp(dec(amountPhp))}
-              </p>
-            </div>
-            {pricing && (
-              <p
-                role="status"
-                className="flex items-center gap-stack-sm text-body-md text-on-surface-variant"
-              >
-                <Icon name="progress_activity" className="animate-spin text-primary" />
-                Getting the price…
-              </p>
+        <div className="flex min-w-0 flex-col justify-center px-margin-mobile py-stack-lg lg:p-margin-desktop">
+          <div className="mx-auto flex w-full max-w-lg flex-col gap-stack-lg lg:max-w-xl 2xl:max-w-2xl">
+            {shop.fixedAmount ? (
+              <>
+                <div>
+                  <p className="text-label-md uppercase text-on-surface-variant">Amount to pay</p>
+                  <p className="font-display text-headline-lg tabular-nums text-on-surface lg:text-6xl lg:font-bold">
+                    {displayPhp(dec(amountPhp))}
+                  </p>
+                </div>
+                {pricing && (
+                  <p
+                    role="status"
+                    className="flex items-center gap-stack-sm text-body-md text-on-surface-variant"
+                  >
+                    <Icon name="progress_activity" className="animate-spin text-primary" />
+                    Getting the price…
+                  </p>
+                )}
+                {refusal}
+              </>
+            ) : (
+              <AmountPrompt
+                // A new shop starts with an empty amount.
+                key={shop.id}
+                initial={amountPhp}
+                busy={pricing}
+                refusal={refusal}
+                maxPhp={maxPhp}
+                onSubmit={(php) => void quoteAndGo(shop, php)}
+              />
             )}
-            {refusal}
-          </>
-        ) : (
-          <AmountPrompt
-            // A new shop starts with an empty amount.
-            key={shop.id}
-            initial={amountPhp}
-            busy={pricing}
-            refusal={refusal}
-            onSubmit={(php) => void quoteAndGo(shop, php)}
-          />
-        )}
 
-        {claimable && <FaucetCard amountXlm={claimable} />}
-        {/* A typed amount is tried again with its own button. */}
-        {shop.fixedAmount && refused && !pricing && (claimable || !refused.failure.refusal) && (
-          <Button
-            type="button"
-            className="self-start"
-            size="md"
-            variant="outline-pill"
-            // Claim, then try the same payment again without scanning the code again.
-            onClick={() => void quoteAndGo(shop, amountPhp, refused.asset)}
-          >
-            Try again
-          </Button>
-        )}
+            {limitsNote && (
+              <p className="text-body-sm text-pretty text-on-surface-variant">{limitsNote}</p>
+            )}
 
-        <button
-          type="button"
-          onClick={reset}
-          disabled={pricing}
-          className="inline-flex min-h-11 items-center gap-1 self-start rounded-full px-stack-sm font-display text-body-md font-bold text-primary-ink hover:bg-primary/5 disabled:opacity-50"
-        >
-          <Icon name="arrow_back" />
-          Scan again
-        </button>
+            {claimable && <FaucetCard amountXlm={claimable} />}
+            {/* A typed amount is tried again with its own button. */}
+            {shop.fixedAmount && refused && !pricing && (claimable || !refused.failure.refusal) && (
+              <Button
+                type="button"
+                className="self-start"
+                size="md"
+                variant="outline-pill"
+                // Claim, then try the same payment again without scanning the code again.
+                onClick={() => void quoteAndGo(shop, amountPhp, refused.asset)}
+              >
+                Try again
+              </Button>
+            )}
+
+            <button
+              type="button"
+              onClick={reset}
+              disabled={pricing}
+              className="inline-flex min-h-11 items-center gap-1 self-start rounded-full px-stack-sm font-display text-body-md font-bold text-primary-ink hover:bg-primary/5 disabled:opacity-50"
+            >
+              <Icon name="arrow_back" />
+              Scan again
+            </button>
+          </div>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="flex flex-col gap-stack-lg">
-      <div>
-        <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">Scan to Pay</h1>
-        <p className="mt-stack-sm text-body-md text-on-surface-variant">
-          Point your camera at a shop&apos;s QRPH code, or upload a photo of it. You see the exact
-          price before you pay.
-        </p>
-        {limitsNote && (
-          <p className="mt-stack-sm text-body-sm text-on-surface-variant">{limitsNote}</p>
-        )}
-      </div>
-
-      <div className="flex flex-col gap-stack-md">
-        <ScanFrame live={cameraOn}>
-          <video
-            ref={videoRef}
-            className="absolute inset-0 h-full w-full object-cover"
-            playsInline
-            muted
-          />
-        </ScanFrame>
-        <canvas ref={canvasRef} className="hidden" />
-
-        {/* Over the buttons, where a payer who just pressed one is looking. */}
-        <div aria-live="polite" className="empty:hidden">
-          {reading ? (
-            <p className="flex items-center gap-stack-sm text-body-md text-on-surface-variant">
-              <Icon name="progress_activity" className="animate-spin text-primary" />
-              Finding the shop…
-            </p>
-          ) : problem ? (
-            <p className="flex items-start gap-stack-sm text-body-md text-on-surface">
-              <Icon name="info" className="text-primary" />
-              {problem}
-            </p>
-          ) : null}
+    <Column aside={testShop}>
+      <div className="flex flex-col gap-stack-lg">
+        <div>
+          <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">Scan to Pay</h1>
+          <p className="mt-stack-sm text-body-md text-on-surface-variant">
+            Point your camera at a shop&apos;s QRPH code, or upload a photo of it. You see the exact
+            price before you pay.
+          </p>
+          {limitsNote && (
+            <p className="mt-stack-sm text-body-sm text-on-surface-variant">{limitsNote}</p>
+          )}
         </div>
 
-        <div className="flex flex-wrap gap-stack-sm sm:gap-stack-md">
-          <button
-            type="button"
-            onClick={cameraOn ? stopCamera : startCamera}
-            disabled={reading}
-            className="inline-flex min-h-11 flex-1 items-center justify-center gap-stack-sm whitespace-nowrap rounded-full bg-primary px-stack-md py-3 font-display font-bold text-on-primary disabled:opacity-60"
-          >
-            <Icon name={cameraOn ? "close" : "photo_camera"} />
-            {cameraOn ? "Stop camera" : "Use camera"}
-          </button>
-          <label className="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-stack-sm whitespace-nowrap rounded-full border-2 border-primary px-stack-md py-3 font-display font-bold text-primary-ink hover:bg-primary/5 has-[:disabled]:cursor-default has-[:disabled]:opacity-60">
-            <Icon name="upload" />
-            Upload image
-            <input
-              type="file"
-              accept="image/*"
-              onChange={onFile}
-              disabled={reading}
-              className="sr-only"
+        <div className="flex flex-col gap-stack-md">
+          <ScanFrame live={cameraOn}>
+            <video
+              ref={videoRef}
+              className="absolute inset-0 h-full w-full object-cover"
+              playsInline
+              muted
             />
-          </label>
+          </ScanFrame>
+          <canvas ref={canvasRef} className="hidden" />
+
+          {/* Over the buttons, where a payer who just pressed one is looking. */}
+          <div aria-live="polite" className="empty:hidden">
+            {reading ? (
+              <p className="flex items-center gap-stack-sm text-body-md text-on-surface-variant">
+                <Icon name="progress_activity" className="animate-spin text-primary" />
+                Finding the shop…
+              </p>
+            ) : problem ? (
+              <p className="flex items-start gap-stack-sm text-body-md text-on-surface">
+                <Icon name="info" className="text-primary" />
+                {problem}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap gap-stack-sm sm:gap-stack-md">
+            <button
+              type="button"
+              onClick={cameraOn ? stopCamera : startCamera}
+              disabled={reading}
+              className="inline-flex min-h-11 flex-1 items-center justify-center gap-stack-sm whitespace-nowrap rounded-full bg-primary px-stack-md py-3 font-display font-bold text-on-primary disabled:opacity-60"
+            >
+              <Icon name={cameraOn ? "close" : "photo_camera"} />
+              {cameraOn ? "Stop camera" : "Use camera"}
+            </button>
+            <label className="inline-flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-stack-sm whitespace-nowrap rounded-full border-2 border-primary px-stack-md py-3 font-display font-bold text-primary-ink hover:bg-primary/5 has-[:disabled]:cursor-default has-[:disabled]:opacity-60">
+              <Icon name="upload" />
+              Upload image
+              <input
+                type="file"
+                accept="image/*"
+                onChange={onFile}
+                disabled={reading}
+                className="sr-only"
+              />
+            </label>
+          </div>
         </div>
       </div>
-    </div>
+    </Column>
   );
 }

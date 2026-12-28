@@ -262,6 +262,36 @@ describe("Scanner", () => {
     expect(quotes(fetchMock).map((q) => q.amountPhp)).toEqual(["300.00", "200.00"]);
   });
 
+  it("says where the shop is, and puts the practice code away once a shop is found", async () => {
+    mockApi({
+      "/api/qrph/decode": [
+        {
+          status: 200,
+          body: {
+            merchant: {
+              id: "m1",
+              businessName: "Nena's Store",
+              city: "Quezon City",
+              logoKey: "k1",
+            },
+            decoded: { amountPhp: null },
+          },
+        },
+      ],
+    });
+    const { container } = render(<Scanner testShop={<p>Practice code</p>} />);
+    expect(screen.getByText("Practice code")).toBeInTheDocument();
+    await uploadQr();
+
+    expect(await screen.findByRole("heading", { name: "Pay Nena's Store" })).toBeInTheDocument();
+    expect(screen.getByText("Quezon City")).toBeInTheDocument();
+    expect(container.querySelector("img")).toHaveAttribute("src", "/api/merchant/logo/k1");
+    expect(screen.queryByText("Practice code")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
+    expect(screen.getByText("Practice code")).toBeInTheDocument();
+  });
+
   it("offers no amount to change when the code carried it", async () => {
     mockApi({
       "/api/qrph/decode": [DECODED],

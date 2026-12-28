@@ -25,9 +25,10 @@ export default async function PayerLayout({ children }: { children: React.ReactN
       <SideNav username={user.username} swaps={swaps} />
       <main
         id="main-content"
-        className="px-margin-mobile pb-24 pt-stack-lg lg:ml-64 lg:px-margin-desktop lg:pb-margin-desktop"
+        // A step marked data-full-bleed fills the window up to the menu.
+        className="px-margin-mobile pb-24 pt-stack-lg has-[[data-full-bleed]]:px-0 has-[[data-full-bleed]]:pt-0 lg:ml-64 lg:px-margin-desktop lg:pb-margin-desktop lg:has-[[data-full-bleed]]:pb-0"
       >
-        <div className="mx-auto w-full max-w-7xl">
+        <div className="mx-auto w-full max-w-7xl has-[[data-full-bleed]]:max-w-none">
           <OwnWalletNameProvider name={walletName}>
             <PaymentTrackerProvider userId={user.id}>{children}</PaymentTrackerProvider>
           </OwnWalletNameProvider>

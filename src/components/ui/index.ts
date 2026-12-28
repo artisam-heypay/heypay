@@ -10,5 +10,5 @@ export { Notice } from "./Notice";
 export { PasswordInput } from "./PasswordInput";
 export { Icon } from "./Icon";
 export { GlassHeader } from "./GlassHeader";
-export { HeyPayLogo } from "./HeyPayLogo";
+export { HeyPayLogo, HeyPayMark } from "./HeyPayLogo";
 export { ShopLogo } from "./ShopLogo";

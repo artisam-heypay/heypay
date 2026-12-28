@@ -7,6 +7,7 @@ import { decodeQrph, decodeQrphImage, type QrphDecoded } from "@/server/qrph/dec
 import { resolveMerchant } from "@/server/qrph/resolve";
 import { db } from "@/server/db";
 import { badRequest } from "@/lib/errors";
+import { shopPlace } from "@/lib/payee";
 import { captureUserEvent } from "@/server/observability/analytics";
 
 const rawSchema = z.object({ raw: z.string().min(1) });
@@ -54,6 +55,8 @@ export const POST = route(async (req) => {
           id: merchant.id,
           businessName: merchant.businessName,
           qrphMerchantName: merchant.qrphMerchantName,
+          city: shopPlace(merchant),
+          logoKey: merchant.logoKey,
           amountPhp: decoded.amountPhp ?? null,
         }
       : null,

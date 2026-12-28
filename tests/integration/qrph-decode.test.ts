@@ -60,13 +60,18 @@ describe("POST /api/qrph/decode", () => {
       crcValid: true,
       amountPhp: "100",
     });
-    resolveMerchant.mockResolvedValue(merchant);
+    resolveMerchant.mockResolvedValue({ ...merchant, location: "Quezon City", logoKey: "k1" });
 
     const res = await decode(post({ raw: "X" }), noParams);
     const body = await res.json();
     expect(res.status).toBe(200);
     expect(body.decoded.amountPhp).toBe("100");
-    expect(body.merchant).toMatchObject({ id: merchant.id, businessName: "Test Store" });
+    expect(body.merchant).toMatchObject({
+      id: merchant.id,
+      businessName: "Test Store",
+      city: "Quezon City",
+      logoKey: "k1",
+    });
   });
 
   it("returns merchant: null when unresolved", async () => {

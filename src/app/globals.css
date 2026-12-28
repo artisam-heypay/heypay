@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+/* A phone or tablet with height to spare, while no keyboard covers it: a step can
+   grow to fill the screen. Mark the step data-keyboard while one is open. */
+@custom-variant tall {
+  @media (width < 64rem) and (min-height: 42rem) {
+    &:not([data-keyboard], [data-keyboard] *) {
+      @slot;
+    }
+  }
+}
+
 @theme {
   /* ---- Brand ---- */
   --color-primary: #00bcd4;
@@ -184,6 +194,16 @@ input::-ms-reveal {
   }
   .animate-status-pulse {
     animation: status-pulse 1.6s ease-in-out infinite;
+  }
+
+  @keyframes mark-in {
+    from {
+      opacity: 0;
+      transform: scale(0.88) rotate(-10deg);
+    }
+  }
+  .animate-mark-in {
+    animation: mark-in 700ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   @keyframes scan {

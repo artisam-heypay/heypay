@@ -1,10 +1,14 @@
 "use client";
 import { useState, type FormEvent, type ReactNode } from "react";
+import { clsx } from "clsx";
 import { Button } from "@/components/ui";
 import { dec, Decimal } from "@/lib/money";
 
 // PHP carries centavos.
 const AMOUNT_PATTERN = /^\d+(\.\d{1,2})?$/;
+
+/** Round amounts to tap instead of typing. */
+const QUICK_AMOUNTS = ["50", "100", "200", "500"];
 
 /** Strips currency symbol, commas and spaces so "₱1,200" parses as "1200". */
 function cleanAmount(raw: string): string {
@@ -29,6 +33,7 @@ export function AmountPrompt({
   busy = false,
   initial = "",
   refusal,
+  maxPhp = null,
 }: {
   onSubmit: (amountPhp: string) => void;
   /** The payment is being priced: the amount stays on screen and cannot change. */
@@ -37,9 +42,13 @@ export function AmountPrompt({
   initial?: string;
   /** Why the last amount could not be paid. */
   refusal?: ReactNode;
+  /** The most one payment can be: no quick amount goes over it. */
+  maxPhp?: string | null;
 }) {
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string | null>(null);
+
+  const quickAmounts = QUICK_AMOUNTS.filter((php) => !maxPhp || dec(php).lessThanOrEqualTo(maxPhp));
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -72,7 +81,7 @@ export function AmountPrompt({
         >
           <span
             aria-hidden
-            className="font-display text-headline-lg-mobile text-on-surface-variant"
+            className="font-display text-headline-lg-mobile text-on-surface-variant tall:text-4xl tall:font-bold lg:text-6xl lg:font-bold"
           >
             ₱
           </span>
@@ -92,7 +101,7 @@ export function AmountPrompt({
             placeholder="0.00"
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? "pay-amount-error" : "pay-amount-hint"}
-            className="min-h-14 w-full min-w-0 bg-transparent font-display text-headline-lg-mobile tabular-nums text-on-surface outline-none placeholder:text-on-surface-variant"
+            className="min-h-14 w-full min-w-0 bg-transparent font-display text-headline-lg-mobile tabular-nums text-on-surface outline-none placeholder:text-on-surface-variant tall:min-h-20 tall:text-4xl tall:font-bold lg:min-h-28 lg:text-6xl lg:font-bold"
           />
         </div>
         {error ? (
@@ -105,6 +114,33 @@ export function AmountPrompt({
           </p>
         )}
       </div>
+      {quickAmounts.length > 0 && (
+        <div role="group" aria-label="Quick amounts" className="flex flex-wrap gap-stack-sm">
+          {quickAmounts.map((php) => {
+            const picked = parseAmount(value)?.equals(php) ?? false;
+            return (
+              <button
+                key={php}
+                type="button"
+                aria-pressed={picked}
+                disabled={busy}
+                onClick={() => {
+                  setValue(php);
+                  setError(null);
+                }}
+                className={clsx(
+                  "min-h-11 flex-1 rounded-full border-2 px-stack-md font-display text-body-md font-bold tabular-nums transition-colors disabled:opacity-60 lg:min-h-14 lg:text-body-lg",
+                  picked
+                    ? "border-primary bg-primary-container text-on-primary-container"
+                    : "border-outline-variant bg-surface-container-lowest text-primary-ink hover:border-primary",
+                )}
+              >
+                ₱{php}
+              </button>
+            );
+          })}
+        </div>
+      )}
       {!busy && !error && refusal}
       <Button type="submit" loading={busy} trailingIcon="arrow_forward">
         {busy ? "Getting the price…" : "Continue"}

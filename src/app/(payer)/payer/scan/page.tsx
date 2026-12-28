@@ -5,7 +5,7 @@ import { getFaucetStatus } from "@/server/payer/faucet";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
 import { Scanner } from "@/components/payer/Scanner";
 import { TestShopQrCard } from "@/components/payer/TestShopQrCard";
-import { pilotLimitsNote } from "@/server/payments/pilot-limits";
+import { pilotLimits, pilotLimitsNote } from "@/server/payments/pilot-limits";
 import { isMainnet } from "@/server/stellar/horizon";
 
 export const metadata: Metadata = { title: "Scan to Pay" };
@@ -24,15 +24,11 @@ export default async function PayerScanPage() {
     faucet.enabled && !faucet.claimed && !(own && ownWalletAccount(own)) ? faucet.amountXlm : null;
 
   return (
-    <div
-      className={
-        showTestShop
-          ? "mx-auto grid max-w-5xl items-start gap-stack-lg lg:grid-cols-[minmax(0,32rem)_18rem] lg:justify-center"
-          : "mx-auto flex max-w-lg flex-col gap-stack-lg"
-      }
-    >
-      <Scanner faucetXlm={faucetXlm} limitsNote={pilotLimitsNote()} />
-      {showTestShop && <TestShopQrCard />}
-    </div>
+    <Scanner
+      faucetXlm={faucetXlm}
+      limitsNote={pilotLimitsNote()}
+      maxPhp={pilotLimits().perPayment?.toFixed(2) ?? null}
+      testShop={showTestShop ? <TestShopQrCard /> : null}
+    />
   );
 }
