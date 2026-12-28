@@ -106,4 +106,5 @@ it.each([
   expect(screen.queryAllByText("09171234567")).toHaveLength(shown ? 1 : 0);
   expect(screen.queryAllByText(/no real money moves/)).toHaveLength(shown ? 1 : 0);
   expect(screen.queryAllByText(/Xendit/)).toHaveLength(shown ? 2 : 0);
+  expect(screen.queryAllByText(/HeyPay emails you here/)).toHaveLength(shown ? 0 : 1);
 });

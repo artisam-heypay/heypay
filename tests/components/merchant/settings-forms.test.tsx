@@ -54,6 +54,14 @@ describe("SettingsForms", () => {
     );
   });
 
+  it("says HeyPay emails the shop at the address it saved", () => {
+    render(<SettingsForms merchant={merchant} />);
+    expect(screen.getByLabelText("Shop email")).toHaveValue("bean@example.com");
+    expect(
+      screen.getByText(/HeyPay emails you here each time a customer pays you/),
+    ).toBeInTheDocument();
+  });
+
   it("saves the shop location, and says what customers see without one", async () => {
     render(<SettingsForms merchant={merchant} />);
 
