@@ -301,7 +301,8 @@ export function SettingsForms({
             }}
           />
           <p className="text-body-sm text-on-surface-variant">
-            Every payout is listed under Transactions.
+            HeyPay emails you here each time a customer pays you. Every payout is also listed under
+            Transactions.
           </p>
         </div>
         {note.bank && (

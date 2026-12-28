@@ -54,7 +54,7 @@ export const settlementSchema = z.object({
     .string()
     .trim()
     .regex(/^[0-9]{6,20}$/, "Enter the account or mobile number: 6 to 20 digits"),
-  // Receives Xendit's payout receipt for every settled payment.
+  // Gets one email for every settled payment.
   payoutEmail: z
     .string()
     .trim()

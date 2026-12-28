@@ -389,11 +389,11 @@ export function OnboardingWizard({
                 autoComplete="email"
                 error={fieldErrors.payoutEmail}
               />
-              {testMode && (
-                <p className="text-body-sm text-on-surface-variant">
-                  Xendit emails a receipt here each time a payment is paid out to you.
-                </p>
-              )}
+              <p className="text-body-sm text-on-surface-variant">
+                {testMode
+                  ? "Xendit emails a receipt here each time a payment is paid out to you."
+                  : "HeyPay emails you here each time a customer pays you."}
+              </p>
             </>
           )}
 
