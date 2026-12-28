@@ -81,7 +81,9 @@ it("lists GCash and Maya first, and names each bank without overflowing", () => 
   fireEvent.click(screen.getByRole("button", { name: /Continue/i }));
   return screen.findAllByRole("radio").then((radios) => {
     expect(radios.slice(0, 2).map((r) => (r as HTMLInputElement).value)).toEqual(["GCASH", "MAYA"]);
-    expect(screen.getByRole("radio", { name: /BPI/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("radio", { name: /Bank of the Philippine Islands/ }),
+    ).toBeInTheDocument();
   });
 });
 

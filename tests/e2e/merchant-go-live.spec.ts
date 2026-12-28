@@ -28,7 +28,7 @@ test("merchant completes onboarding, goes live, and sees a settlement", async ({
   await page.getByRole("button", { name: /next|continue/i }).click();
 
   // Step 2 — Settlement account
-  await page.getByRole("radio", { name: /BPI/i }).click();
+  await page.getByRole("radio", { name: /Bank of the Philippine Islands/ }).click();
   await page.getByLabel(/account name/i).fill("HeyPay Demo Inc");
   await page.getByLabel(/account number/i).fill("1234567890");
   await page.getByLabel(/payout receipt email/i).fill("merchant-e2e@example.com");

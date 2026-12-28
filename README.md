@@ -55,7 +55,7 @@ Everything below is implemented and running:
 **Merchant**
 
 - 4-step onboarding wizard (business identity → settlement bank → QRPH link → review/go-live) with a live payer-facing preview pane (`src/app/(merchant)/merchant/onboarding`, `src/components/merchant/onboarding/*`).
-- Settlement account setup against the Xendit-supported list — banks (BPI, BDO, UnionBank, Metrobank, Landbank, PNB, Security Bank, CTBC, RCBC) and e-wallets (GCash, Maya) — with the account number envelope-encrypted at rest and only a masked last-4 exposed (`src/server/merchant/banks.ts`, `src/server/rails/xendit-channels.ts`, `src/app/api/merchant/settlement`).
+- Settlement account setup against the Xendit-supported list — banks (BPI, BDO, UnionBank, Metrobank, Landbank, PNB, Security Bank, CTBC, RCBC, GoTyme, MariBank, Chinabank, EastWest, PSBank, DBP, CIMB, BanKo, BDO Network Bank) and e-wallets (GCash, Maya, ShopeePay, GrabPay) — with the account number envelope-encrypted at rest and only a masked last-4 exposed (`src/server/merchant/banks.ts`, `src/server/rails/xendit-channels.ts`, `src/app/api/merchant/settlement`).
 - **Payout receipt email**: collected during settlement setup and required to go live; Xendit sends its payout receipt there on every successful payout (`src/lib/schemas/merchant.ts`, `src/server/merchant/service.ts`).
 - QRPH upload/link with CRC validation and cross-merchant uniqueness enforcement — both on the exact code and on the QR's embedded merchant id (`src/app/api/merchant/qrph`).
 - Go-live completeness gate (`ACTIVE` or `PENDING_REVIEW` behind `MERCHANT_REVIEW_GATE`, on by default for mainnet) (`src/app/api/merchant/go-live`).
