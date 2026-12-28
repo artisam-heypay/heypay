@@ -100,14 +100,10 @@ test("merchant completes onboarding, goes live, and sees a settlement", async ({
 
   // --- Settlement appears in the merchant's business transactions ---
   await page.goto("/merchant/transactions");
-  await expect(page.getByText(/₱\s*175(\.00)?/).first()).toBeVisible({ timeout: 30_000 });
-  // Scope to the table so we match the row's status badge, not the filter's <option>SETTLED.
-  await expect(
-    page
-      .locator("table")
-      .getByText(/settled/i)
-      .first(),
-  ).toBeVisible();
+  // A phone and a wide screen each have their own amount in the row; only one shows.
+  const paid = page.getByRole("listitem").filter({ hasText: /\+₱\s*175(\.00)?/ });
+  await expect(paid.first()).toBeVisible({ timeout: 30_000 });
+  await expect(paid.first().getByText(/^Paid to /)).toBeVisible();
 
   await merchantCtx.dispose();
   await payerCtx.dispose();

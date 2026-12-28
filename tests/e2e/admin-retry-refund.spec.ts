@@ -15,7 +15,7 @@ const ADMIN = {
   password: process.env.ADMIN_PASSWORD ?? "admin-e2e-pass",
 };
 
-test("admin views a failed payment and refunds it", async ({ page, baseURL }) => {
+test("a failed payment refunds itself and the admin sees it", async ({ page, baseURL }) => {
   test.slow();
 
   // --- Setup: merchant + funded payer; create a payment that the mock rail will FAIL ---
@@ -68,16 +68,12 @@ test("admin views a failed payment and refunds it", async ({ page, baseURL }) =>
   // --- Admin logs in and finds the payment ---
   await login(page, ADMIN);
   await page.goto("/admin/payments");
-  const row = page.locator(`tr[data-payment-id="${paymentId}"]`).first();
+  const row = page.locator(`[data-payment-id="${paymentId}"]`).first();
   await expect(row).toBeVisible({ timeout: 15_000 });
-  // Badge renders the status with underscores replaced by spaces.
-  await expect(row.getByText(/FAILED|REFUND[_ ]?PENDING|REFUNDED/)).toBeVisible();
+  await expect(row.getByText(/^(failed|refunding|refunded)$/i).first()).toBeVisible();
 
-  // --- Admin triggers the refund through the console UI (real admin session + CSRF).
-  // A post-XLM failure also auto-refunds (SPEC §8.2), so the click may race the worker;
-  // either way the payment must reach REFUNDED. ---
-  await row.getByRole("button", { name: /refund payment/i }).click();
-  await page.getByRole("button", { name: /confirm refund/i }).click();
+  // The worker is already refunding, so the console must not offer a second refund.
+  await expect(row.getByRole("button", { name: /refund payment/i })).toHaveCount(0);
 
   // --- Observe the payment reach REFUNDED (poll via the payer's own session) ---
   await expect
@@ -97,9 +93,11 @@ test("admin views a failed payment and refunds it", async ({ page, baseURL }) =>
     await login(page, ADMIN);
     await page.goto("/admin/payments");
   }
-  await expect(page.locator(`tr[data-payment-id="${paymentId}"]`).first()).toContainText(
-    /REFUNDED/,
-    { timeout: 15_000 },
+  await expect(page.locator(`[data-payment-id="${paymentId}"]`).first()).toContainText(
+    /refunded/i,
+    {
+      timeout: 15_000,
+    },
   );
 
   await payerCtx.dispose();
