@@ -35,7 +35,7 @@ describe("SideNav", () => {
     render(<SideNav username="alice" swaps />);
     expect(screen.getByRole("link", { name: /Support/ })).toHaveAttribute(
       "href",
-      "mailto:hello@artisam.xyz",
+      "mailto:heypay@artisam.xyz",
     );
   });
 });
