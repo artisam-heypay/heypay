@@ -7,12 +7,14 @@ import {
   bullConnection,
   depositPollQueue,
   reconcileQueue,
+  type MerchantPaidEmailJobData,
   type SettleJobData,
 } from "@/server/queue/queues";
 import { processSettleJob } from "@/server/queue/jobs/settle";
 import { processDepositPollJob } from "@/server/queue/jobs/deposit-poller";
 import { processReconcileJob } from "@/server/queue/jobs/reconcile";
 import { processWalletActivateJob } from "@/server/queue/jobs/wallet-activate";
+import { processMerchantPaidEmailJob } from "@/server/queue/jobs/merchant-paid-email";
 import { ensureBucket } from "@/server/storage/s3";
 import { captureException } from "@/server/observability/error-tracking";
 import { flushLogs, startLogShipping } from "@/server/observability/logs";
@@ -59,7 +61,21 @@ async function main() {
     { connection: bullConnection, concurrency: 1 },
   );
 
-  for (const w of [settleWorker, depositWorker, reconcileWorker, walletActivateWorker]) {
+  const merchantPaidEmailWorker = new Worker(
+    QUEUE_NAMES.merchantPaidEmail,
+    async (job) => {
+      await processMerchantPaidEmailJob({ data: job.data as MerchantPaidEmailJobData });
+    },
+    { connection: bullConnection, concurrency: 5 },
+  );
+
+  for (const w of [
+    settleWorker,
+    depositWorker,
+    reconcileWorker,
+    walletActivateWorker,
+    merchantPaidEmailWorker,
+  ]) {
     w.on("failed", (job, err) => {
       console.error(`[worker] ${w.name} job ${job?.id} failed`, err.message);
       captureException(err, {
@@ -79,7 +95,9 @@ async function main() {
     { repeat: { every: 5 * 60_000 }, jobId: "reconcile-cron" },
   );
 
-  console.log("[worker] started: settle, deposit-poll, reconcile, wallet-activate");
+  console.log(
+    "[worker] started: settle, deposit-poll, reconcile, wallet-activate, merchant-paid-email",
+  );
 
   const shutdown = async (signal: string) => {
     console.log(`[worker] ${signal} received, shutting down`);
@@ -88,6 +106,7 @@ async function main() {
       depositWorker.close(),
       reconcileWorker.close(),
       walletActivateWorker.close(),
+      merchantPaidEmailWorker.close(),
     ]);
     await bullConnection.quit();
     await flushLogs();

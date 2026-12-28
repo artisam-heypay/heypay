@@ -731,8 +731,8 @@ export function createPaymongoProvider(
 
   type PayoutInput = Parameters<PaymentRailProvider["createPayout"]>[0];
 
-  // PayMongo sends no payout receipt of its own, so `receiptEmail` has
-  // nowhere to go on this rail; HeyPay's own receipt is the merchant's proof.
+  // PayMongo sends no payout receipt of its own, so `receiptEmail` is not used
+  // here; HeyPay emails the merchant itself (jobs/merchant-paid-email.ts).
   async function payOut({
     ref,
     phpAmount,

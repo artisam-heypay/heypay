@@ -72,6 +72,7 @@ async function makePayment(
     payoutEmail?: string | null;
     payoutRef?: string;
     status?: PaymentStatus;
+    settledAt?: Date;
     noMerchant?: boolean;
   } = {},
 ) {
@@ -92,7 +93,7 @@ async function makePayment(
       stellarTxHash: "DEPOSITHASH",
       payoutRef: opts.payoutRef ?? "tr_abc123",
       status: opts.status ?? "PAYOUT_SUBMITTED",
-      settledAt: opts.status ? new Date() : null,
+      settledAt: opts.settledAt ?? (opts.status ? new Date() : null),
     },
   });
   return { user, wallet, payment };
@@ -149,14 +150,22 @@ afterEach(() => {
 });
 
 describe("the email a shop gets for a payment", () => {
-  it("goes to the saved address, with what the shop needs to find the payment", async () => {
-    const { user, wallet, payment } = await makePayment();
+  it("is sent when the payment settles", async () => {
+    const { payment } = await makePayment();
+    expect(brevo.requests).toBe(0);
     await settle(payment.id);
-    // 23:30 UTC on the 27th is the morning of the 28th in the Philippines.
-    await db.payment.update({
-      where: { id: payment.id },
-      data: { settledAt: new Date("2026-12-27T23:30:00Z") },
+    await runEmailQueue();
+    expect((await read(payment.id)).status).toBe("SETTLED");
+    expect(brevo.inbox.map((message) => message.to)).toEqual([[{ email: SHOP_EMAIL }]]);
+  });
+
+  it("goes to the saved address, with what the shop needs to find the payment", async () => {
+    const { user, wallet, payment } = await makePayment({
+      status: "SETTLED",
+      // The morning of the 28th in the Philippines.
+      settledAt: new Date("2026-12-27T23:30:00Z"),
     });
+    await settle(payment.id);
     await runEmailQueue();
 
     expect(brevo.inbox).toHaveLength(1);
@@ -329,11 +338,16 @@ describe("when the email cannot be sent", () => {
     expect(await merchantPaidEmailQueue.getDelayedCount()).toBe(0);
   });
 
-  it("settles, once, when the email cannot even be queued", async () => {
+  it("settles all the same, and reports it, when the email cannot even be queued", async () => {
     vi.spyOn(merchantPaidEmailQueue, "add").mockRejectedValue(new Error("redis is down"));
     const { payment } = await makePayment();
     await expect(settle(payment.id)).resolves.toBeUndefined();
+    await expect(settle(payment.id)).resolves.toBeUndefined();
     expect((await read(payment.id)).status).toBe("SETTLED");
+    const reported = vi
+      .mocked(console.error)
+      .mock.calls.filter(([, context]) => JSON.stringify(context)?.includes("redis is down"));
+    expect(reported).toHaveLength(2);
     expect(createPayout).not.toHaveBeenCalled();
   });
 

@@ -28,6 +28,9 @@ import {
 const API_BASE = "https://api.xendit.co";
 const QUOTE_TTL_MS = 90_000;
 
+/** Whether a saved `payoutRef` is a Xendit payout. The other rails number theirs differently. */
+export const isXenditPayout = (payoutRef: string) => payoutRef.startsWith("disb-");
+
 const payoutSchema = z
   .object({
     id: z.string().min(1),

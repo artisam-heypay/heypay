@@ -18,11 +18,16 @@ export interface SettleJobData {
   persistManualReview?: ManualReviewPersistPayload;
 }
 
+export interface MerchantPaidEmailJobData {
+  paymentId: string;
+}
+
 export const QUEUE_NAMES = {
   settle: "settle",
   depositPoll: "deposit-poll",
   reconcile: "reconcile",
   walletActivate: "wallet-activate",
+  merchantPaidEmail: "merchant-paid-email",
 } as const;
 
 // BullMQ requires maxRetriesPerRequest: null on the shared connection.
@@ -52,6 +57,13 @@ export const reconcileQueue = new Queue(QUEUE_NAMES.reconcile, {
 export const walletActivateQueue = new Queue(QUEUE_NAMES.walletActivate, {
   connection: bullConnection,
   defaultJobOptions: defaultJobOpts,
+});
+
+export const merchantPaidEmailQueue = new Queue(QUEUE_NAMES.merchantPaidEmail, {
+  connection: bullConnection,
+  // Ten tries take 17 minutes. The usual five are over in 30 seconds, and nothing looks
+  // at a settled payment again. Must stay under the 30 minutes Brevo remembers a key.
+  defaultJobOptions: { ...defaultJobOpts, attempts: 10 },
 });
 
 export interface PaymentLockHandle {
@@ -386,4 +398,19 @@ export async function clearPendingManualReviewHold(paymentId: string): Promise<v
 export async function enqueueWalletActivation(userId: string): Promise<void> {
   // jobId drops a second request for the same payer.
   await walletActivateQueue.add("activate", { userId }, { jobId: userId });
+}
+
+/**
+ * Queue the email that tells a shop it was paid (see jobs/merchant-paid-email.ts).
+ * Bounded, because it is called while settling: Redis being down must not hold that up.
+ */
+export async function enqueueMerchantPaidEmail(paymentId: string): Promise<void> {
+  const enqueue = async (): Promise<void> => {
+    // jobId drops a second request for the same payment, also after the first is done.
+    // A job that used up its tries is cleared, or it would block every later one.
+    const existing = await merchantPaidEmailQueue.getJob(paymentId);
+    if (existing && (await existing.isFailed())) await existing.remove();
+    await merchantPaidEmailQueue.add("email", { paymentId }, { jobId: paymentId });
+  };
+  await withCommandTimeout(enqueue(), REDIS_HOLD_CMD_TIMEOUT_MS, "enqueueMerchantPaidEmail");
 }

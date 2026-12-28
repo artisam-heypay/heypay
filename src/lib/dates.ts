@@ -16,6 +16,18 @@ export function formatDay(date: Date | string): string {
   });
 }
 
+/** "Oct 16, 2026, 9:37 AM" */
+export function formatDayTimeYear(date: Date | string): string {
+  return new Date(date).toLocaleString(LOCALE, {
+    timeZone: TIME_ZONE,
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 /** "Oct 16, 9:37 AM" */
 export function formatDayTime(date: Date | string): string {
   return new Date(date).toLocaleString(LOCALE, {

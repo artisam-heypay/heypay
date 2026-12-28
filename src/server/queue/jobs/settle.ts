@@ -391,7 +391,11 @@ export async function processSettleJob(job: { data: SettleJobData }): Promise<vo
       if (isTerminal(payment.status)) {
         await clearPendingManualReviewHoldEverywhere(payment.id);
         // A fast-settled payment is final already; only Xendit's own answer is still owed.
-        if (payment.status === PaymentStatus.SETTLED) await verifyFastSettle(payment);
+        if (payment.status === PaymentStatus.SETTLED) {
+          // For a worker that died after settling the payment, before queueing its email.
+          if (!payment.merchantEmailedAt) await queueMerchantPaidEmail(payment);
+          await verifyFastSettle(payment);
+        }
         if (payment.status === PaymentStatus.REFUNDED) await verifyExpiredPayout(payment);
         return;
       }
@@ -1609,7 +1613,7 @@ async function markSettled(
   const netPhp = status.netPhp
     ? dec(status.netPhp.toString())
     : dec(p.amountPhp.toString()).minus(feePhp);
-  return db.$transaction(async (tx) => {
+  const settled = await db.$transaction(async (tx) => {
     if (await isUnderManualReview(tx, p.id)) return false;
     const claimed = await tx.payment.updateMany({
       where: {
@@ -1637,6 +1641,22 @@ async function markSettled(
     );
     return true;
   });
+  if (settled) await queueMerchantPaidEmail(p);
+  return settled;
+}
+
+/** Never throws: the payment is settled, whether or not its email could be queued. */
+async function queueMerchantPaidEmail(p: PaymentWithRels): Promise<void> {
+  try {
+    await queues.enqueueMerchantPaidEmail(p.id);
+  } catch (err) {
+    captureException(err, {
+      source: "settle",
+      paymentId: p.id,
+      reference: p.reference,
+      step: "queue_merchant_email",
+    });
+  }
 }
 
 /**
