@@ -261,7 +261,8 @@ model Merchant {
   accountName          String
   accountNumber        String                      // store encrypted; mask in UI
   accountNumberLast4   String
-  // Receives Xendit's payout receipt email for every settled payment.
+  // Gets one email for every settled payment: from HeyPay, or from Xendit itself on
+  // the Xendit rail (jobs/merchant-paid-email.ts).
   payoutEmail          String?
 
   createdAt         DateTime       @default(now())
@@ -396,6 +397,9 @@ model Payment {
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
   settledAt         DateTime?
+  // Set when HeyPay emails the shop that this payment was paid to it, just before
+  // the send, so two workers never send two. Cleared again if the send fails.
+  merchantEmailedAt DateTime?
 
   events            PaymentEvent[]
   @@index([payerId, createdAt])
