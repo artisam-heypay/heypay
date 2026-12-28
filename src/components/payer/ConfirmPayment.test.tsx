@@ -198,6 +198,30 @@ describe("ConfirmPayment — refused payments", () => {
     expect(replace).not.toHaveBeenCalled();
   });
 
+  it("too little of a tapped XLM: says how much to add and what stays locked", async () => {
+    const user = userEvent.setup();
+    mockApi({
+      "/api/payments/quote": [
+        refused(409, "Not enough XLM — add about 0.47 XLM or pay with USDC.", {
+          reason: "insufficient_balance",
+          asset: "XLM",
+          payWith: "USDC",
+          addXlm: "0.47",
+          lockedXlm: "1.5000000",
+        }),
+      ],
+    });
+    renderConfirm("USDC");
+
+    await user.click(screen.getByRole("radio", { name: /XLM/ }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Not enough XLM for this payment. Add about 0.47 XLM. " +
+        "1.5 XLM stays in your wallet as the network's minimum balance. " +
+        "You're still paying with USDC.",
+    );
+  });
+
   it("short network fee: links to add XLM, with no other asset to offer", async () => {
     const user = userEvent.setup();
     mockApi({

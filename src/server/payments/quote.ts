@@ -334,13 +334,16 @@ async function assertFundsAvailable(
   const spendable = (xlm: { available: Decimal }) => Decimal.max(xlm.available.minus(lockedXlm), 0);
 
   if (!isIssuedAsset(asset)) {
-    const available = spendable(await getAssetBalance(db, walletId, asset));
+    const xlm = await getAssetBalance(db, walletId, asset);
+    const available = spendable(xlm);
     const required = amountAsset.plus(xlmFees);
     if (available.lessThan(required)) {
       // A payment starts in XLM, so this is where a payer who keeps their money
       // in USDC is turned away. Offer them the asset they do hold.
       const held = await heldIssuedAsset(walletId);
-      throw paymentRefused("insufficient_balance", asset, { available, required }, undefined, held);
+      const missingXlm = required.plus(lockedXlm).minus(xlm.available);
+      const amounts = { available, required, lockedXlm, missingXlm };
+      throw paymentRefused("insufficient_balance", asset, amounts, undefined, held);
     }
     return;
   }
@@ -367,6 +370,7 @@ async function assertFundsAvailable(
     throw paymentRefused("insufficient_fee", asset, {
       availableXlm: spendableXlm,
       requiredXlm: xlmFees,
+      lockedXlm,
     });
   }
 }

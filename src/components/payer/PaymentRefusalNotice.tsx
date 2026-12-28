@@ -3,7 +3,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { Button, Notice } from "@/components/ui";
 import type { PaymentAsset } from "@/lib/assets";
-import { isOwnWalletRefusal, type RefusedRequest } from "@/lib/payment-refusal";
+import { isOwnWalletRefusal, lockedXlmNote, type RefusedRequest } from "@/lib/payment-refusal";
 import { TurnOnAsset } from "./TurnOnAsset";
 
 const linkClass =
@@ -20,8 +20,10 @@ function otherAssetMessage(refused: RefusedRequest, currentAsset: string): strin
   if (!refusal || refusal.asset === currentAsset) return message;
   const still = `You're still paying with ${currentAsset}.`;
   switch (refusal.reason) {
-    case "insufficient_balance":
-      return `Not enough ${refusal.asset} for this payment. ${still}`;
+    case "insufficient_balance": {
+      const add = refusal.addXlm ? ` Add about ${refusal.addXlm} XLM.` : "";
+      return `Not enough ${refusal.asset} for this payment.${add}${lockedXlmNote(refusal)} ${still}`;
+    }
     case "asset_mismatch":
       return `${refusal.asset} can't be used here. ${still}`;
     default:

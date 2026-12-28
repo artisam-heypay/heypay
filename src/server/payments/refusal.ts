@@ -19,11 +19,16 @@ function alternativeTo(asset: PaymentAsset): PaymentAsset | undefined {
   return asset !== "XLM" && isAssetEnabled("XLM") ? "XLM" : undefined;
 }
 
+/** Rounded up, so that adding what the payer is told to add is enough. */
+const aboutXlm = (amount: Decimal) => amount.toDecimalPlaces(2, Decimal.ROUND_UP).toString();
+
 /**
  * `amounts` are added to the error details as 7-decimal strings, and `cause`
  * says where an asset mismatch was found. A short balance is a conflict (409):
  * the same request succeeds once the wallet is topped up. The other reasons are
- * a bad request (400), like every other refused route.
+ * a bad request (400), like every other refused route. When XLM is what is
+ * short, pass `lockedXlm`: the balance the payer sees includes it, so the message
+ * has to say it cannot be spent. For a payment in XLM pass `missingXlm` too.
  */
 export function paymentRefused(
   reason: PaymentRefusalReason,
@@ -41,9 +46,9 @@ export function paymentRefused(
     // Fees are XLM for every asset, so another asset does not help a short fee.
     ...(reason !== "insufficient_fee" && { payWith }),
     ...(reason === "insufficient_fee" &&
-      amounts.requiredXlm && {
-        feeXlm: amounts.requiredXlm.toDecimalPlaces(2, Decimal.ROUND_UP).toString(),
-      }),
+      amounts.requiredXlm && { feeXlm: aboutXlm(amounts.requiredXlm) }),
+    ...(amounts.missingXlm && { addXlm: aboutXlm(amounts.missingXlm) }),
+    ...(amounts.lockedXlm?.greaterThan(0) && { lockedXlm: amounts.lockedXlm.toFixed(7) }),
   };
   const details = {
     ...refusal,

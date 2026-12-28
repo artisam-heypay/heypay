@@ -84,7 +84,14 @@ export async function confirmPayment(input: ConfirmPaymentInput): Promise<Confir
           isIssuedAsset(asset) && !balance.canReceive
             ? "payer_no_trustline"
             : "insufficient_balance";
-        throw paymentRefused(reason, asset, { available, required: needed });
+        throw paymentRefused(reason, asset, {
+          available,
+          required: needed,
+          ...(!isIssuedAsset(asset) && {
+            lockedXlm,
+            missingXlm: needed.plus(lockedXlm).minus(balance.available),
+          }),
+        });
       }
       await reserveAsset(tx, wallet.id, asset, assetHold);
 
@@ -96,6 +103,7 @@ export async function confirmPayment(input: ConfirmPaymentInput): Promise<Confir
           throw paymentRefused("insufficient_fee", asset, {
             availableXlm: spendableXlm,
             requiredXlm: xlmFees,
+            lockedXlm,
           });
         }
         await reserveAsset(tx, wallet.id, "XLM", networkFeeXlm);

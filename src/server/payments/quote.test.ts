@@ -610,7 +610,9 @@ describe("createQuote (USDC edge cases)", () => {
 
     await expect(usdcQuote(user.id, merchant.id)).rejects.toMatchObject({
       status: 409,
-      message: "Not enough XLM for the network fee — add about 0.21 XLM.",
+      message:
+        "Not enough XLM for the network fee — add about 0.21 XLM. " +
+        "1.5 XLM stays in your wallet as the network's minimum balance.",
       details: {
         reason: "insufficient_fee",
         asset: "USDC",
@@ -652,6 +654,43 @@ describe("createQuote (USDC edge cases)", () => {
     expect(res.asset).toBe("USDC");
   });
 
+  it("an XLM payment short only because of the locked minimum says so", async () => {
+    process.env.ESCROW_ENABLED = "true";
+    process.env.ESCROW_CONTRACT_ID = XLM_ESCROW;
+    // Shows 1.95 XLM, more than the 0.92 XLM the payment takes; 0.45 can be spent.
+    const { user } = await makePayer({
+      cachedXlm: "1.9479846",
+      assets: { USDC: { cached: "0.0976251" } },
+    });
+    const { merchant } = await makeMerchant();
+    lockedXlm.mockResolvedValue(dec("1.5"));
+    getQuote.mockImplementation(async (i: { sell: PaymentAsset; phpAmount: Decimal }) => ({
+      ...(await liveQuote(i)),
+      rate: dec("7"),
+    }));
+
+    await expect(
+      createQuote({ payerId: user.id, merchantId: merchant.id, amountPhp: dec("5") }),
+    ).rejects.toMatchObject({
+      status: 409,
+      message:
+        "Not enough XLM — add about 0.47 XLM or pay with USDC. " +
+        "1.5 XLM stays in your wallet as the network's minimum balance.",
+      details: { reason: "insufficient_balance", addXlm: "0.47", lockedXlm: "1.5000000" },
+    });
+  });
+
+  it("counts what is below the locked minimum in how much XLM to add", async () => {
+    // 1 of the 2 XLM is held, so the balance is 0.5 under the minimum: 1 + 0.5 is missing.
+    const { user } = await makePayer({ cachedXlm: "2.0000000", reservedXlm: "1.0000000" });
+    const { merchant } = await makeMerchant();
+    lockedXlm.mockResolvedValue(dec("1.5"));
+
+    await expect(
+      createQuote({ payerId: user.id, merchantId: merchant.id, amountPhp: dec("12") }),
+    ).rejects.toMatchObject({ details: { available: "0.0000000", addXlm: "1.51" } });
+  });
+
   it("an XLM payment short of XLM is not told to pay with XLM", async () => {
     const { user } = await makePayer({ cachedXlm: "1.0000000" });
     const { merchant } = await makeMerchant();
@@ -660,7 +699,7 @@ describe("createQuote (USDC edge cases)", () => {
       createQuote({ payerId: user.id, merchantId: merchant.id, amountPhp: dec("100") }),
     ).rejects.toMatchObject({
       status: 409,
-      message: "Not enough XLM — add more.",
+      message: "Not enough XLM — add about 7.34 XLM.",
       details: { reason: "insufficient_balance", asset: "XLM" },
     });
   });
@@ -676,7 +715,7 @@ describe("createQuote (USDC edge cases)", () => {
       createQuote({ payerId: user.id, merchantId: merchant.id, amountPhp: dec("100") }),
     ).rejects.toMatchObject({
       status: 409,
-      message: "Not enough XLM — add more or pay with USDC.",
+      message: "Not enough XLM — add about 7.34 XLM or pay with USDC.",
       details: { reason: "insufficient_balance", asset: "XLM", payWith: "USDC" },
     });
   });
@@ -690,7 +729,7 @@ describe("createQuote (USDC edge cases)", () => {
 
     await expect(
       createQuote({ payerId: user.id, merchantId: merchant.id, amountPhp: dec("100") }),
-    ).rejects.toMatchObject({ message: "Not enough XLM — add more." });
+    ).rejects.toMatchObject({ message: "Not enough XLM — add about 7.34 XLM." });
   });
 });
 

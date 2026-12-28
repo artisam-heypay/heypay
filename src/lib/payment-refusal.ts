@@ -5,6 +5,7 @@
 // error's `details`, so a screen can offer the next step (a button or a link)
 // next to the message.
 import { ALL_ASSETS, type PaymentAsset } from "@/lib/assets";
+import { dec } from "@/lib/money";
 
 export type PaymentRefusalReason =
   /** The payer's wallet has no trustline for the asset yet. */
@@ -60,6 +61,10 @@ export type PaymentRefusal = {
   payWith?: PaymentAsset;
   /** Roughly how much XLM the network fees need, for `insufficient_fee`. */
   feeXlm?: string;
+  /** Roughly how much more XLM the payment needs, for `insufficient_balance` in XLM. */
+  addXlm?: string;
+  /** The part of the wallet's XLM the network lets nothing spend, when XLM is short. */
+  lockedXlm?: string;
   /** For an own-wallet refusal: an asset the payer's HeyPay wallet could pay this in. */
   heypayAsset?: PaymentAsset;
 };
@@ -69,8 +74,18 @@ export function isOwnWalletRefusal(refusal: PaymentRefusal | null | undefined): 
   return OWN_WALLET_REASONS.some((r) => r === refusal?.reason);
 }
 
+/**
+ * Why a wallet that shows enough XLM is still short, or "" when nothing is
+ * locked. The balance on screen includes the locked part.
+ */
+export function lockedXlmNote({ lockedXlm }: PaymentRefusal): string {
+  if (!lockedXlm) return "";
+  return ` ${dec(lockedXlm).toString()} XLM stays in your wallet as the network's minimum balance.`;
+}
+
 /** What the payer reads: what is wrong, then what to do about it. */
-export function refusalMessage({ reason, asset, cause, payWith, feeXlm }: PaymentRefusal): string {
+export function refusalMessage(refusal: PaymentRefusal): string {
+  const { reason, asset, cause, payWith, feeXlm, addXlm } = refusal;
   switch (reason) {
     case "payer_no_trustline":
       return `Turn on ${asset} first.`;
@@ -83,13 +98,14 @@ export function refusalMessage({ reason, asset, cause, payWith, feeXlm }: Paymen
       return payWith
         ? `This shop is paid in a different currency. Pay with ${payWith} instead.`
         : "This shop is paid in a different currency.";
-    case "insufficient_balance":
-      return payWith
-        ? `Not enough ${asset} — add more or pay with ${payWith}.`
-        : `Not enough ${asset} — add more.`;
+    case "insufficient_balance": {
+      const add = addXlm ? `add about ${addXlm} XLM` : "add more";
+      const orPayWith = payWith ? ` or pay with ${payWith}` : "";
+      return `Not enough ${asset} — ${add}${orPayWith}.${lockedXlmNote(refusal)}`;
+    }
     case "insufficient_fee":
       return feeXlm
-        ? `Not enough XLM for the network fee — add about ${feeXlm} XLM.`
+        ? `Not enough XLM for the network fee — add about ${feeXlm} XLM.${lockedXlmNote(refusal)}`
         : "Not enough XLM for the network fee — add more XLM.";
     case "own_wallet_short":
       return `Your wallet does not have enough ${asset} for this payment. Add ${asset} to it, then try again.`;
@@ -121,6 +137,8 @@ export function readRefusal(body: unknown, fallback: string): RefusedRequest {
       asset: details.asset,
       payWith: details.payWith,
       feeXlm: details.feeXlm,
+      addXlm: details.addXlm,
+      lockedXlm: details.lockedXlm,
       ...(heypayAsset && { heypayAsset }),
     },
   };
