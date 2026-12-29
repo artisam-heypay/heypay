@@ -30,6 +30,11 @@ vi.mock("@/server/payer/swap", () => ({
   resolveUnconfirmedSwaps: () => resolveUnconfirmedSwaps(),
 }));
 
+const resolveUnconfirmedTransfers = vi.hoisted(() =>
+  vi.fn(async () => ({ checked: 0, resolved: 0 })),
+);
+vi.mock("@/server/payer/send", () => ({ resolveUnconfirmedTransfers }));
+
 import { processReconcileJob } from "./reconcile";
 
 async function makeInFlightPayment(opts: {
@@ -67,7 +72,7 @@ async function makeInFlightPayment(opts: {
   });
 }
 
-describe("processReconcileJob — swap leg", () => {
+describe("processReconcileJob — unresolved swaps and sends", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     await resetDb();
@@ -79,12 +84,35 @@ describe("processReconcileJob — swap leg", () => {
     expect(res).toMatchObject({ swapsChecked: 2, swapsResolved: 1 });
   });
 
-  it("still checks wallets when the swap leg throws", async () => {
+  it("still checks sends and wallets when the swap leg throws", async () => {
+    resolveUnconfirmedTransfers.mockResolvedValueOnce({ checked: 3, resolved: 2 });
     resolveUnconfirmedSwaps.mockRejectedValue(new Error("no such table"));
     await makePayer({ cachedXlm: "10.0000000" });
     getBalances.mockResolvedValue(horizonXlm("10"));
     const res = await processReconcileJob();
-    expect(res).toMatchObject({ checked: 1, drift: 0, swapsChecked: 0, swapsResolved: 0 });
+    expect(res).toMatchObject({
+      checked: 1,
+      drift: 0,
+      swapsChecked: 0,
+      swapsResolved: 0,
+      transfersChecked: 3,
+      transfersResolved: 2,
+    });
+  });
+
+  it("still reports swaps and checks wallets when sends throw", async () => {
+    resolveUnconfirmedSwaps.mockResolvedValue({ checked: 2, resolved: 1 });
+    resolveUnconfirmedTransfers.mockRejectedValueOnce(new Error("unavailable"));
+    await makePayer({ cachedXlm: "10.0000000" });
+    getBalances.mockResolvedValue(horizonXlm("10"));
+    expect(await processReconcileJob()).toMatchObject({
+      checked: 1,
+      drift: 0,
+      swapsChecked: 2,
+      swapsResolved: 1,
+      transfersChecked: 0,
+      transfersResolved: 0,
+    });
   });
 });
 

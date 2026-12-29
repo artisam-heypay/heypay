@@ -12,6 +12,7 @@ import { dec } from "@/lib/money";
 import { enabledAssets } from "@/lib/assets";
 import { isAssetConfigured } from "@/server/stellar/assets";
 import { getAssetBalances } from "@/server/wallet/balances";
+import { resolveUnconfirmedTransfers } from "@/server/payer/send";
 import { resolveUnconfirmedSwaps } from "@/server/payer/swap";
 import {
   escalatePayoutManualReview,
@@ -45,13 +46,16 @@ export type ReconcileResult = {
   drift: number; // wallets whose cached balance differed from Horizon
   paymentsChecked: number; // stale in-flight payments inspected (PHP payout leg)
   paymentDrift: number; // payments the rail had moved past, or that were stuck
+  transfersChecked: number;
+  transfersResolved: number;
   swapsChecked: number; // swaps whose outcome was unknown when they were sent
   swapsResolved: number; // of those, the ones recorded or freed in this run
 };
 
 export async function processReconcileJob(): Promise<ReconcileResult> {
-  // First, so a swap settled here is not then reported as wallet drift.
-  const swap = await reconcileSwaps();
+  // Resolve both kinds of hold before comparing the wallets with Horizon.
+  const swap = await reconcileHolds("reconcile.swaps", resolveUnconfirmedSwaps);
+  const transfer = await reconcileHolds("reconcile.transfers", resolveUnconfirmedTransfers);
   const wallet = await reconcileWallets();
   const payment = await reconcilePayments();
   return {
@@ -59,19 +63,22 @@ export async function processReconcileJob(): Promise<ReconcileResult> {
     drift: wallet.drift,
     paymentsChecked: payment.checked,
     paymentDrift: payment.drift,
+    transfersChecked: transfer.checked,
+    transfersResolved: transfer.resolved,
     swapsChecked: swap.checked,
     swapsResolved: swap.resolved,
   };
 }
 
-// Swap leg: a swap Horizon could not confirm when it was sent keeps its amount
-// on hold. Ask again, and record it or free the hold. A failure here must not
-// stop the wallet and payout legs.
-async function reconcileSwaps(): Promise<{ checked: number; resolved: number }> {
+// A failed lookup must not stop the other holds, wallets or payouts.
+async function reconcileHolds(
+  source: string,
+  resolve: () => Promise<{ checked: number; resolved: number }>,
+) {
   try {
-    return await resolveUnconfirmedSwaps();
+    return await resolve();
   } catch (err) {
-    captureException(err, { source: "reconcile.swaps" });
+    captureException(err, { source });
     return { checked: 0, resolved: 0 };
   }
 }
