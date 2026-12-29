@@ -28,7 +28,7 @@
     "contract:bindings": "scripts/escrow-bindings.sh",
     "escrow:deploy:treasury": "scripts/escrow-deploy-treasury.sh",
     "docs:guide": "tsx scripts/render-testing-guide.ts",
-    "deploy:prepare": "prisma migrate deploy && node --conditions=react-server --import tsx prisma/copy-invites.ts",
+    "deploy:prepare": "prisma migrate deploy && node --conditions=react-server --import tsx prisma/copy-invites.ts && node --conditions=react-server --import tsx prisma/check-shop-codes.ts",
     "icons": "tsx scripts/build-icons.ts",
     "faucet": "node --conditions=react-server --import tsx scripts/faucet.ts",
     "wallet:sponsor": "node --conditions=react-server --import tsx scripts/wallet-sponsor.ts",
