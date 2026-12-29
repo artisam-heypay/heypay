@@ -6,6 +6,7 @@ import { db } from "@/server/db";
 import { dec } from "@/lib/money";
 import { enabledAssets } from "@/lib/assets";
 import { getWalletSummary } from "@/server/payer/data";
+import { accountOfCode } from "@/server/payments/code-payee";
 import { pilotLimitsNote } from "@/server/payments/pilot-limits";
 import { getAssetRate } from "@/server/payments/rate";
 import { rail } from "@/server/rails";
@@ -95,6 +96,7 @@ export default async function ConfirmPaymentPage({
         <PayeeHeading
           name={name}
           city={payeeCity(payment)}
+          account={payment.qrphRaw && !payment.merchant ? accountOfCode(payment.qrphRaw) : null}
           logoKey={payment.merchant?.logoKey ?? null}
         />
         {pilotNote && (

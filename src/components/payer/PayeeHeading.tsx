@@ -4,10 +4,13 @@ import { ShopLogo } from "@/components/ui";
 export function PayeeHeading({
   name,
   city,
+  account = null,
   logoKey,
 }: {
   name: string;
   city: string | null;
+  /** Which account is paid, when no shop stands behind the name. */
+  account?: string | null;
   logoKey: string | null;
 }) {
   return (
@@ -16,6 +19,7 @@ export function PayeeHeading({
       <div className="min-w-0">
         <p className="break-words font-display text-headline-md">{name}</p>
         {city && <p className="text-body-sm text-on-surface-variant">{city}</p>}
+        {account && <p className="break-words text-body-sm text-on-surface">{account}</p>}
       </div>
     </div>
   );

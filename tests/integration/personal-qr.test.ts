@@ -8,6 +8,7 @@ import { makeMerchant, makePayer, resetDb } from "../helpers/db";
 import { personalQr, PERSONAL_CODES, storeQr, tlv } from "../helpers/qrph";
 import { db } from "@/server/db";
 import { dec, type Decimal } from "@/lib/money";
+import { encodeCheckoutQr } from "@/server/qrph/encode";
 import type { MerchantStatus } from "@/generated/prisma/client";
 
 const user = vi.hoisted(() => ({ id: "", username: "ana", role: "PAYER", isActive: true }));
@@ -123,7 +124,8 @@ describe("a personal code no shop owns", () => {
     const html = renderToStaticMarkup(
       await ConfirmPaymentPage({ params: Promise.resolve({ paymentId: id }) }),
     );
-    for (const text of [gcash.name, gcash.city, "HeyPay has not verified this payee"]) {
+    const account = `GCash account ending in ${gcash.account.slice(-4)}`;
+    for (const text of [gcash.name, gcash.city, account, "HeyPay has not verified this payee"]) {
       expect(html).toContain(text);
     }
 
@@ -169,10 +171,22 @@ describe("a personal code no shop owns", () => {
 describe("a code that cannot be paid", () => {
   const REFUSED: [string, string, RegExp][] = [
     ["is damaged", `${CODE.slice(0, -4)}0000`, /damaged/],
+    ["has a NUL character in it", personalQr({ ...gcash, name: "AN\0A" }), /damaged/],
     ["is not a QR Ph code", "https://example.com", /not a QR Ph code/],
     ["is not in pesos", personalQr(gcash, { "53": "840" }), /not in Philippine pesos/],
     ["names nobody", personalQr(gcash, { "59": "" }), /does not say who it pays/],
     ["names only invisible characters", personalQr({ ...gcash, name: "\u200B" }), /who it pays/],
+    ["names only a blank letter", personalQr({ ...gcash, name: "\u3164" }), /who it pays/],
+    ["names only a blank symbol", personalQr({ ...gcash, name: "\u2800" }), /who it pays/],
+    ["has a blank account", personalQr({ ...gcash, account: "   " }), /which account it pays/],
+    [
+      "has a space in the account",
+      personalQr({ ...gcash, account: `${gcash.account} ` }),
+      /which account it pays/,
+    ],
+    ["names no country", personalQr(gcash, { "58": "" }), /missing something/],
+    ["is of another format", personalQr(gcash, { "00": "02" }), /missing something/],
+    ["has an unknown kind of use", personalQr(gcash, { "01": "13" }), /missing something/],
     [
       "gives no account",
       personalQr(gcash, { "27": tlv("00", "com.p2pqrpay") + tlv("01", gcash.bic) }),
@@ -256,6 +270,11 @@ describe("how much one payment can be", () => {
     expect((await quote({ qrRaw: CODE, amountPhp: most })).status).toBe(200);
   });
 
+  it("reads a cap that was pasted with quotes around it", async () => {
+    vi.stubEnv("UNREGISTERED_QR_MAX_PHP", '"200"');
+    expect((await decode(CODE)).body.recipient.maxPhp).toBe("200.00");
+  });
+
   it("at least 10 pesos, the least PayMongo is known to pay such a code", async () => {
     const under = await quote({ qrRaw: CODE, amountPhp: "9.99" });
     expect(under.status).toBe(400);
@@ -302,6 +321,50 @@ describe("a code a HeyPay shop linked", () => {
       await expectNothingStarted();
     },
   );
+
+  it.each([
+    ["its bank code without XXX", { bic: gcash.bic.slice(0, 8) }],
+    ["its account in lowercase", { account: gcash.account.toLowerCase() }],
+  ])("is not paid around the shop with %s", async (_, change) => {
+    await shopWith(
+      { qrphRaw: "OLD", qrphMerchantId: `${gcash.bic}:${gcash.account}` },
+      "SUSPENDED",
+    );
+    const raw = personalQr({ ...gcash, ...change });
+    expect((await decode(raw)).body).toMatchObject({ merchant: null, recipient: null });
+    expect((await quote({ qrRaw: raw, amountPhp: "100" })).status).toBe(404);
+    await expectNothingStarted();
+  });
+});
+
+describe("a code HeyPay made for a store's order", () => {
+  it("leads to the order, and is not paid as an ordinary payment", async () => {
+    const shop = await shopWith({ qrphRaw: CODE });
+    const id = `chk_${"a1".repeat(10)}`;
+    const qrPayload = encodeCheckoutQr(CODE, { id, amountPhp: dec("100") });
+    await db.checkout.create({
+      data: {
+        id,
+        merchantId: shop.id,
+        mode: "LIVE",
+        orderRef: "1042",
+        amountPhp: "100.00",
+        qrPayload,
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+    const lower = qrPayload.slice(0, -4) + qrPayload.slice(-4).toLowerCase();
+    expect(lower).not.toBe(qrPayload);
+    for (const raw of [qrPayload, lower]) {
+      expect((await decode(raw)).body.checkoutId).toBe(id);
+      const quoted = await quote({ qrRaw: raw, amountPhp: "100" });
+      expect(quoted).toMatchObject({
+        status: 400,
+        body: { error: { message: expect.stringContaining("order at a store") } },
+      });
+    }
+    await expectNothingStarted();
+  });
 });
 
 describe("with QR_PAYOUT_RAIL not set", () => {

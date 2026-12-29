@@ -3,7 +3,12 @@ import { z } from "zod";
 import { route, json } from "@/lib/http";
 import { requireRole } from "@/server/auth/sessions";
 import { assertSameOrigin } from "@/server/auth/csrf";
-import { decodeQrph, decodeQrphImage, type QrphDecoded } from "@/server/qrph/decode";
+import {
+  decodeQrph,
+  decodeQrphImage,
+  withStandardCrc,
+  type QrphDecoded,
+} from "@/server/qrph/decode";
 import { resolveMerchant } from "@/server/qrph/resolve";
 import { codeMaxPhp, codeRecipient } from "@/server/payments/code-payee";
 import { db } from "@/server/db";
@@ -34,7 +39,7 @@ export const POST = route(async (req) => {
   // Only the exact code HeyPay made for a checkout leads to it.
   const checkout = decoded.checkoutId
     ? await db.checkout.findFirst({
-        where: { id: decoded.checkoutId, qrPayload: decoded.raw },
+        where: { id: decoded.checkoutId, qrPayload: withStandardCrc(decoded.raw) },
         select: { id: true, merchant: true },
       })
     : null;
