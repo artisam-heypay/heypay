@@ -266,6 +266,42 @@ test("two concurrent retries share one checkout and keep the original key", asyn
   assert.equal((await s.page(path)).order.status, "OPEN");
 });
 
+for (const status of ["EXPIRED", "FAILED"]) {
+  test(`two restarts after ${status} create one fresh checkout for the same item`, async (t) => {
+    const s = await shop(t);
+    s.fake.override = { status };
+    const path = await s.order();
+    s.fake.override = {};
+    const restart = () => s.get(path + "/restart", { method: "POST", body: "item=other" });
+    const [a, b] = await Promise.all([restart(), restart()]);
+    const next = a.headers.get("location");
+    assert.equal(a.status, 303);
+    assert.notEqual(next, path);
+    assert.equal(b.headers.get("location"), next);
+    const { order } = await s.page(next);
+    assert.equal(order.status, "OPEN");
+    assert.equal(order.itemId, "boat");
+    assert.equal(order.amountPhp, "20.00");
+    assert.equal(s.checkouts.size, 2);
+    await s.restart();
+    assert.equal((await restart()).headers.get("location"), next);
+  });
+}
+
+test("a stale restart button cannot replace an order that was paid late", async (t) => {
+  const s = await shop(t);
+  s.fake.override = { status: "EXPIRED" };
+  const path = await s.order();
+  s.checkouts.values().next().value.status = "PAID";
+  const restart = () => s.get(path + "/restart", { method: "POST" });
+  s.fake.down = true;
+  assert.equal((await restart()).status, 503);
+  s.fake.down = false;
+  assert.equal((await restart()).headers.get("location"), path);
+  assert.equal((await s.page(path)).order.status, "PAID");
+  assert.equal(s.checkouts.size, 1);
+});
+
 test("checkout replies must agree on order, amount and mode", async (t) => {
   const s = await shop(t);
   for (const change of [{ orderRef: "other" }, { amountPhp: "0.01" }, { mode: "TEST" }]) {

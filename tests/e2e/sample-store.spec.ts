@@ -3,6 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, expect } from "@playwright/test";
+import QRCode from "qrcode";
+import { ITEMS } from "../../examples/sample-store/src/items.mjs";
+import { openOrders } from "../../examples/sample-store/src/orders.mjs";
 import {
   ensureActiveMerchant,
   fundWithFriendbot,
@@ -49,6 +52,48 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await stopStore();
   await rm(dataDir, { recursive: true, force: true });
+});
+
+test("the QR disappears at zero while the store checks for a late payment", async ({ page }) => {
+  const directory = join(dataDir, "countdown");
+  await startStore({ DATA_DIR: directory, HEYPAY_API_KEY: "", HEYPAY_WEBHOOK_SECRET: "" });
+  const orders = openOrders(directory);
+  try {
+    const sticker = ITEMS.find((item) => item.id === "calamansi");
+    if (!sticker) throw new Error("Missing Calamansi sticker");
+    const order = orders.create(sticker);
+    const payUrl = "https://example.com/pay/" + order.id;
+    const checkout = {
+      id: "chk_" + order.id,
+      mode: "TEST" as const,
+      payUrl,
+      qrDataUrl: await QRCode.toDataURL(payUrl),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    };
+    orders.put({ ...order, checkout, status: "OPEN" });
+    await page.clock.install();
+    await page.goto(STORE + "/orders/" + order.id);
+    const timer = page.getByRole("timer");
+    await expect(timer).toHaveText(/^[0-9]+:[0-9]{2}$/);
+    const initial = await timer.innerText();
+    await page.clock.fastForward(2000);
+    await expect(timer).not.toHaveText(initial);
+    await expect(page.getByRole("img", { name: /QR code/ })).toBeVisible();
+    await page.route("**/status", (route) => route.abort(), { times: 1 });
+    await page.getByRole("button", { name: "Check status" }).click();
+    await page.getByRole("button", { name: "Retry now" }).click();
+    await expect(page.getByText("Just checked")).toBeVisible();
+
+    await page.clock.fastForward(60_000);
+    await expect(page.getByRole("heading", { name: "The time to pay has ended" })).toBeVisible();
+    await expect(page.getByRole("img", { name: /QR code/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Pay with HeyPay" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Get a new QR code" })).toHaveCount(0);
+    orders.put({ ...order, checkout, status: "PAID" });
+    await expect(page.getByRole("heading", { name: "Paid", exact: true })).toBeVisible();
+  } finally {
+    orders.close();
+  }
 });
 
 test("an order in the sample store turns to Paid from HeyPay's signed message", async ({

@@ -70,6 +70,9 @@ test("a new order shows the problem and a Try again button", () => {
 
 test("an open order can be paid by link or by QR code", () => {
   const page = render();
+  assert.match(page, />Pay ₱20.00<\/h1>/);
+  assert.match(page.replace(/<[^>]+>/g, ""), /Waiting for payment/);
+  assert.doesNotMatch(page, /\/restart/);
   assert.match(page, /href="https:\/\/app\.example\.com\/pay\/[^"]+"[^>]*rel="noopener"/);
   assert.match(page, />Pay with HeyPay<\/a/);
   assert.match(page, /src="data:image\/png;base64,iVBORw0KGgo="/);
@@ -122,7 +125,8 @@ test("a refunded order links to the refund", () => {
 for (const status of ["FAILED", "EXPIRED"]) {
   test(`an order that is ${status} offers to order again`, () => {
     const page = render({ status });
-    assert.match(page, /href="\/"[^>]*>Order again</);
+    assert.match(page, /action="\/orders\/TALA-1001\/restart"/);
+    assert.match(page, />Get a new QR code<\/button>/);
     assert.doesNotMatch(page, /Pay with HeyPay|<figure>/);
   });
 }
@@ -225,5 +229,5 @@ test("an order whose time to pay is over never offers to pay", () => {
   const page = render({ checkout: makeCheckout({ expiresAt: "2020-01-01T00:00:00.000Z" }) });
   assert.match(page, /The time to pay has ended/);
   assert.match(page, /asking HeyPay if your payment arrived/);
-  assert.doesNotMatch(page, /Pay with HeyPay|data:image/);
+  assert.doesNotMatch(page, /Pay with HeyPay|data:image|\/restart/);
 });

@@ -118,7 +118,7 @@ const STATUS_VIEWS = {
     body: newBody,
   },
   OPEN: {
-    heading: "Your order is ready to pay",
+    heading: "Pay",
     body: openBody,
   },
   PROCESSING: {
@@ -140,7 +140,7 @@ const STATUS_VIEWS = {
     body: failedBody,
   },
   EXPIRED: {
-    heading: "The time to pay has ended",
+    heading: "QR code expired",
     body: expiredBody,
   },
 };
@@ -160,8 +160,10 @@ function viewOf({ status, checkout }) {
 /** @param {{ order: Order, item: Item, problem?: string | null, testMode: boolean }} props */
 export function orderPage({ order, item, problem, testMode }) {
   const view = viewOf(order);
+  const payable = view === STATUS_VIEWS.OPEN;
+  const heading = payable ? `${view.heading} ${peso(order.amountPhp)}` : view.heading;
   return page({
-    title: `${view.heading} | Order ${order.id} | Tala Stickers`,
+    title: `${heading} | Order ${order.id} | Tala Stickers`,
     testMode,
     script: html`<script src="/order.js" type="module"></script>`,
     main: html`
@@ -171,17 +173,17 @@ export function orderPage({ order, item, problem, testMode }) {
         data-status="${order.status}"
         data-has-proof="${Boolean(order.payment?.proof)}"
         data-status-url="${orderPath(order)}/status"
-        data-announcement="${view.announcement ?? view.heading}"
+        data-announcement="${view.announcement ?? heading}"
       >
         <img class="order-sticker" src="${item.image}" alt="" />
         <div class="order-summary">
-          <h1 tabindex="-1">${view.heading}</h1>
+          <h1 tabindex="-1">${heading}</h1>
           <dl>
             <div>
               <dt>Sticker</dt>
               <dd>${item.name}</dd>
             </div>
-            <div>
+            <div data-amount ${payable ? "hidden" : ""}>
               <dt>Amount</dt>
               <dd>${peso(order.amountPhp)}</dd>
             </div>
@@ -211,39 +213,54 @@ function newBody({ order, problem }) {
 function openBody({ order, testMode }) {
   const payUrl = safeUrl(order.checkout?.payUrl);
   return html`<div class="order-body">
+      ${updatesNote("if your payment arrived", html`Waiting<span> for payment</span>`, order.checkout?.expiresAt)}
       ${testMode ? html`<p>This is a test order. It cannot be paid with real money.</p>` : null}
       ${
         payUrl
-          ? html`<a class="button" href="${payUrl}" target="_blank" rel="noopener"
+          ? html`<a
+                class="button"
+                href="${payUrl}"
+                target="_blank"
+                rel="noopener"
+                aria-describedby="new-tab"
                 >Pay with HeyPay</a
               >
-              <p>HeyPay opens in a new tab. Keep this page open.</p>`
+              <p id="new-tab">Opens in a new tab. Keep this page open.</p>`
           : html`<p>The payment link does not work. <a href="/">Go back and order again.</a></p>`
       }
-      ${payUntil(order.checkout?.expiresAt)} ${updatesNote("if your payment arrived")}
     </div>
-    ${qrCode(order)}`;
+    ${qrCode(order)}
+    <template id="checking" data-heading="${CHECKING_VIEW.heading}">${checkingBody()}</template>`;
 }
 
 function checkingBody() {
   return html`<div class="order-body">
     <p>The store is asking HeyPay if your payment arrived. Do not pay or order again yet.</p>
-    ${updatesNote("the answer")}
+    ${updatesNote("the answer", "Checking payment status")}
   </div>`;
 }
 
 function payUntil(expiresAt) {
   const date = new Date(expiresAt ?? NaN);
   if (Number.isNaN(date.getTime())) return null;
-  return html`<p>
+  return html`<span class="deadline" data-now="${Date.now()}">
     You can pay until
     <time datetime="${date.toISOString()}">${philippineTime.format(date)} (Philippine time)</time>.
-  </p>`;
+  </span>`;
 }
 
-/** order.js replaces this sentence when it runs, because then the page updates by itself. */
-function updatesNote(reason) {
-  return html`<p data-updates-note>Reload this page to see ${reason}.</p>`;
+function updatesNote(reason, label, expiresAt) {
+  return html`<div class="payment-status">
+    <p data-updates-note>Reload this page to see ${reason}.</p>
+    <div class="activity" hidden>
+      <progress aria-labelledby="activity-label"></progress>
+      <span id="activity-label">${label}</span>
+      <span data-checked hidden>Just checked</span>
+    </div>
+    <p data-connection-error hidden>Connection lost. Retrying automatically.</p>
+    ${payUntil(expiresAt)}
+    <button type="button" data-check hidden>Check status</button>
+  </div>`;
 }
 
 function qrCode(order) {
@@ -251,12 +268,14 @@ function qrCode(order) {
   if (!picture?.startsWith("data:image/png;base64,")) return null;
   return html`<figure>
     <img
+      width="320"
+      height="320"
       src="${picture}"
       alt="QR code to pay ${peso(order.amountPhp)} for order ${order.id} with HeyPay"
     />
     <figcaption>
-      Scan it in the HeyPay app. Another wallet, such as GCash, would pay the shop directly and this
-      order would not turn to Paid.
+      <strong>Scan with the HeyPay app</strong>
+      Other wallets like GCash pay the shop directly and won’t mark this order as paid.
     </figcaption>
   </figure>`;
 }
@@ -264,7 +283,7 @@ function qrCode(order) {
 function processingBody() {
   return html`<div class="order-body">
     <p><strong>Do not pay again.</strong> HeyPay is sending your payment to the store.</p>
-    ${updatesNote("if your payment arrived")}
+    ${updatesNote("if your payment arrived", "Confirming payment")}
   </div>`;
 }
 
@@ -286,7 +305,7 @@ function proofLink(order, label) {
   const proof = order.payment?.proof;
   if (!proof) {
     return html`<p>The link to the public record on Stellar will appear here soon.</p>
-      ${updatesNote("the link")}`;
+      ${updatesNote("the link", "Waiting for the Stellar link")}`;
   }
   const url = safeUrl(proof.url);
   if (!url) return html`<p>Stellar transaction: <code>${proof.txHash}</code></p>`;
@@ -310,19 +329,24 @@ function paymentSource(order) {
 
 const backToStore = () => html`<p><a href="/">Back to the store</a></p>`;
 
-const orderAgain = () => html`<a class="button" href="/">Order again</a>`;
+function restart(order) {
+  return html`<form method="post" action="${orderPath(order)}/restart">
+      <button data-busy="Creating a new QR code">Get a new QR code</button>
+    </form>
+    ${backToStore()}`;
+}
 
-function failedBody() {
+function failedBody({ order }) {
   return html`<div class="order-body">
-    <p>This order can no longer be paid. Check your HeyPay wallet before you order again.</p>
-    ${orderAgain()}
+    <p>Check your HeyPay wallet before starting a new order for the same sticker.</p>
+    ${restart(order)}
   </div>`;
 }
 
-function expiredBody() {
+function expiredBody({ order }) {
   return html`<div class="order-body">
-    <p>This order was not paid in time, so it was closed. You can make a new one.</p>
-    ${orderAgain()}
+    <p>This order closed without payment. Get a new code to order the same sticker.</p>
+    ${restart(order)}
   </div>`;
 }
 

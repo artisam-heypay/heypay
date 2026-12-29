@@ -16,6 +16,8 @@ export type Order = {
   /** The order number the customer sees, sent to HeyPay as `orderRef`. */
   id: string;
   itemId: string;
+  /** Repeated restarts of a closed order lead to the same new checkout. */
+  replacementId?: string;
   amountPhp: string;
   status: OrderStatus;
   createdAt: string;

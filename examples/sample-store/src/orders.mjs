@@ -112,5 +112,14 @@ export function openOrders(dataDir) {
     }
   }
 
-  return { create, get, getLate, put, once, close: () => db.close() };
+  /** @param {Order} order @param {Item} item */
+  function replace(order, item) {
+    const existing = order.replacementId && get(order.replacementId);
+    if (existing) return existing;
+    const next = create(item);
+    put({ ...order, replacementId: next.id });
+    return next;
+  }
+
+  return { create, replace, get, getLate, put, once, close: () => db.close() };
 }

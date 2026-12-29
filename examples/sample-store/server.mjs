@@ -106,11 +106,19 @@ export function createStore({ config, views, items, log = console.log }) {
     if (!pending.has(order.id)) {
       const task = api
         .checkout(order)
-        .catch(() => log("Could not reach HeyPay or confirm checkout for " + order.id))
+        .then(() => true)
+        .catch(() => {
+          log("Could not reach HeyPay or confirm checkout for " + order.id);
+          return false;
+        })
         .finally(() => pending.delete(order.id));
       pending.set(order.id, task);
     }
     return pending.get(order.id);
+  }
+
+  function canRestart(order) {
+    return ["FAILED", "EXPIRED"].includes(order.status);
   }
 
   function visitor(req) {
@@ -164,7 +172,9 @@ export function createStore({ config, views, items, log = console.log }) {
         : send(200, views.storePage({ items, testMode }));
     }
 
-    const match = /^\/orders\/(TS-[0-9A-HJKMNP-TV-Z]{8})(?:\/(status|checkout))?$/.exec(path);
+    const match = /^\/orders\/(TS-[0-9A-HJKMNP-TV-Z]{8})(?:\/(status|checkout|restart))?$/.exec(
+      path,
+    );
     if (path !== "/orders" && !match) {
       const file = await asset(path);
       if (!file) return missing();
@@ -172,7 +182,7 @@ export function createStore({ config, views, items, log = console.log }) {
     }
 
     res.setHeader("Cache-Control", "no-store");
-    const method = !match || match[2] === "checkout" ? "POST" : "GET";
+    const method = !match || ["checkout", "restart"].includes(match[2]) ? "POST" : "GET";
     if (req.method !== method) return wrongMethod(method);
     if (method === "POST") {
       if (req.headers["sec-fetch-site"] === "cross-site") {
@@ -188,8 +198,28 @@ export function createStore({ config, views, items, log = console.log }) {
       // Each new order settles an old one, so that a lost payment is found and the rest can go.
       const late = orders.getLate();
       if (late && mayChange(late) && canRefresh(late.id, visitor(req))) void sync(late);
-      const order = match ? orders.get(match[1]) : orders.create(item);
+      let order = match ? orders.get(match[1]) : orders.create(item);
       if (!order) return missing();
+      if (match?.[2] === "restart" && canRestart(order)) {
+        if (!config.apiKey || order.checkout?.mode !== config.mode) {
+          return message(
+            503,
+            "Cannot restart this order",
+            "The store can’t check this payment right now.",
+          );
+        }
+        // A last-second payment may have settled since this tab showed the retry button.
+        if (!order.replacementId && !(await sync(order))) {
+          return message(503, "Could not check your payment", "Go back and try again.");
+        }
+        order = orders.get(order.id);
+        if (!order) return missing();
+        if (canRestart(order)) {
+          const sticker = items.find((item) => item.id === order.itemId);
+          if (!sticker) return missing();
+          order = orders.replace(order, sticker);
+        }
+      }
       if (order.status === "NEW") await sync(order);
       res.writeHead(303, { Location: "/orders/" + order.id });
       return res.end();
