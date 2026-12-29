@@ -81,6 +81,7 @@ test("payer scans a personal QR no merchant owns, sees the warning, and pays it"
   await expect(page).toHaveURL(/\/payer\/pay\/.+\/confirm/, { timeout: 30_000 });
   await expect(page.getByText("JU** D.").first()).toBeVisible();
   await expect(page.getByText(/HeyPay has not verified this payee/)).toBeVisible();
+  await expect(page.getByText(/^GCash account ending in .{4}$/)).toBeVisible();
   const paymentId = page.url().match(/pay\/([^/]+)\/confirm/)![1]!;
 
   await page.getByRole("button", { name: /^Pay (up to )?\d/ }).click();
