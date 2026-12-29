@@ -15,7 +15,7 @@ const allowed = {
   NEW: anyStatus,
   OPEN: anyStatus,
   PROCESSING: anyStatus,
-  EXPIRED: anyStatus,
+  EXPIRED: ["PROCESSING", "EXPIRED", "FAILED", "REFUNDED", "PAID"],
   FAILED: ["FAILED", "REFUNDED", "PAID"],
   REFUNDED: ["REFUNDED", "PAID"],
   PAID: ["PAID"],

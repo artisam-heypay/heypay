@@ -89,8 +89,8 @@ export async function createCheckout(order) {
     body: JSON.stringify({ amountPhp: order.total, orderRef: order.id }),
     signal: AbortSignal.timeout(10_000),
   });
-  const answer = await res.json();
-  if (!res.ok) throw new Error(`HeyPay answered ${res.status}: ${answer.error.message}`);
+  const answer = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(`HeyPay answered ${res.status}: ${answer?.error?.message}`);
   return answer;
 }
 
@@ -190,7 +190,7 @@ function handle(event) {
     order.mode === event.mode;
   if (!matches) return console.log(`${event.type} ${payment.reference} is not for an order here`);
 
-  const isOver = (status) => !["OPEN", "PROCESSING"].includes(status);
+  const isOver = (status) => ["PAID", "REFUNDED", "FAILED", "EXPIRED"].includes(status);
   if (order.status === "PAID" || !isOver(checkoutStatus)) return;
   if (isOver(order.status) && checkoutStatus !== "PAID") return;
   order.status = checkoutStatus;
@@ -319,8 +319,8 @@ export async function getCheckout(id) {
     headers: { Authorization: `Bearer ${process.env.HEYPAY_API_KEY}` },
     signal: AbortSignal.timeout(10_000),
   });
-  const answer = await res.json();
-  if (!res.ok) throw new Error(`HeyPay answered ${res.status}: ${answer.error.message}`);
+  const answer = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(`HeyPay answered ${res.status}: ${answer?.error?.message}`);
   return answer;
 }
 
