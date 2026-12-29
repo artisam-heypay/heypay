@@ -14,6 +14,7 @@ const ICON: Record<string, IconName> = {
   rates: "currency_exchange",
   redis: "memory",
   queue: "stacks",
+  worker: "settings",
   storage: "cloud",
 };
 
@@ -23,6 +24,7 @@ const IMPACT: Record<string, string> = {
   rates: "New payment quotes can't lock an exchange rate.",
   redis: "Background jobs and rate limits are affected.",
   queue: "Pending settlements may be delayed.",
+  worker: "Payments can't finish until it is back.",
   storage: "New shop logos and QR photos can't be uploaded.",
 };
 
