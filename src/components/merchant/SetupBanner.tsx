@@ -23,7 +23,7 @@ export function SetupBanner({
     { done: setup.hasQrph, label: "Your QR code" },
   ];
   return (
-    <div className="mb-stack-lg rounded-xl border border-primary/40 bg-tint p-stack-lg">
+    <div className="mb-stack-lg rounded-xl border border-primary/40 bg-tint p-stack-lg group-has-[[data-full-bleed]]/main:m-margin-mobile">
       <div className="flex flex-wrap items-center justify-between gap-stack-md">
         <div>
           <p className="font-display text-headline-md text-ink">

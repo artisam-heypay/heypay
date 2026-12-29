@@ -3,6 +3,8 @@ import Link from "next/link";
 import { requireRole } from "@/server/auth/sessions";
 import { shopQrSvg } from "@/server/merchant/qr-svg";
 import { requireMerchant } from "@/server/merchant/service";
+import { SUPPORTED_BANKS } from "@/server/merchant/banks";
+import { shopPlace } from "@/lib/payee";
 import { BusinessQrCard } from "@/components/merchant/BusinessQrCard";
 
 export const metadata: Metadata = { title: "My QR" };
@@ -27,5 +29,23 @@ export default async function MerchantQrPage() {
 
   const qrSvg = await shopQrSvg(merchant.qrphRaw);
 
-  return <BusinessQrCard qrSvg={qrSvg} businessName={merchant.businessName} />;
+  const bank = SUPPORTED_BANKS.find((b) => b.code === merchant.settlementBankCode);
+
+  return (
+    <BusinessQrCard
+      qrSvg={qrSvg}
+      businessName={merchant.businessName}
+      place={shopPlace(merchant)}
+      logoKey={merchant.logoKey}
+      isLive={merchant.status === "ACTIVE"}
+      payout={
+        merchant.accountNumberLast4
+          ? {
+              bank: bank?.short ?? merchant.settlementBankName,
+              last4: merchant.accountNumberLast4,
+            }
+          : null
+      }
+    />
+  );
 }

@@ -30,9 +30,10 @@ export default async function MerchantLayout({ children }: { children: React.Rea
       <MobileTopBar home="/merchant/dashboard" on={MERCHANT_NAV.map((item) => item.href)} />
       <main
         id="main-content"
-        className="px-margin-mobile pb-24 pt-stack-lg lg:ml-64 lg:px-margin-desktop lg:pb-stack-lg"
+        // A page marked data-full-bleed fills the window up to the menu.
+        className="group/main px-margin-mobile pb-24 pt-stack-lg has-[[data-full-bleed]]:px-0 has-[[data-full-bleed]]:pb-16 has-[[data-full-bleed]]:pt-0 lg:ml-64 lg:px-margin-desktop lg:pb-stack-lg lg:has-[[data-full-bleed]]:pb-0"
       >
-        <div className="mx-auto max-w-7xl">
+        <div className="mx-auto max-w-7xl has-[[data-full-bleed]]:max-w-none">
           <SetupBanner setup={setup} merchantStatus={merchant?.status} />
           {children}
         </div>
