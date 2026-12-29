@@ -70,6 +70,7 @@ const allowLocal = (): boolean => process.env.WEBHOOK_ALLOW_LOCAL === "true" && 
 /** An address HeyPay will not send to. Its message is written for the merchant. */
 export class WebhookUrlError extends Error {}
 const NOT_PUBLIC = "This address is not on the public internet.";
+const NOT_FOUND = "This web address could not be found.";
 
 /** The address as HeyPay will call it; throws a WebhookUrlError when it will not. */
 export function parseWebhookUrl(raw: string): URL {
@@ -96,22 +97,45 @@ export function parseWebhookUrl(raw: string): URL {
   return url;
 }
 
+/**
+ * Every address of a host, IPv4 first. Asked of the DNS server directly: `dns.lookup`
+ * holds one of the four threads the whole process shares, so a shop whose name is slow
+ * to answer would make the settle job's own calls wait.
+ */
+async function resolveHost(hostname: string): Promise<dns.LookupAddress[]> {
+  // Names like localhost are only in the hosts file, which a DNS server does not read.
+  if (allowLocal()) return dns.promises.lookup(hostname, { all: true });
+  const resolver = new dns.promises.Resolver({ timeout: 2_000, tries: 2 });
+  const [v4, v6] = await Promise.allSettled([
+    resolver.resolve4(hostname),
+    resolver.resolve6(hostname),
+  ]);
+  const found = [
+    ...(v4.status === "fulfilled" ? v4.value.map((address) => ({ address, family: 4 })) : []),
+    ...(v6.status === "fulfilled" ? v6.value.map((address) => ({ address, family: 6 })) : []),
+  ];
+  if (found.length === 0) throw new WebhookUrlError(NOT_FOUND);
+  return found;
+}
+
 /** Resolves a host for the connection, and refuses it if any answer is not public. */
 const checkedLookup: LookupFunction = (hostname, options, callback) => {
-  dns.lookup(hostname, { ...options, all: true }, (err, addresses) => {
-    if (err) return callback(err, "", 0);
-    if (!allowLocal() && !addresses.every((a) => isPublicAddress(a.address))) {
-      return callback(new WebhookUrlError(NOT_PUBLIC), "", 0);
-    }
-    if (options.all) return callback(null, addresses);
-    callback(null, addresses[0]!.address, addresses[0]!.family);
-  });
+  resolveHost(hostname).then(
+    (addresses) => {
+      if (!allowLocal() && !addresses.every((a) => isPublicAddress(a.address))) {
+        return callback(new WebhookUrlError(NOT_PUBLIC), "", 0);
+      }
+      if (options.all) return callback(null, addresses);
+      callback(null, addresses[0]!.address, addresses[0]!.family);
+    },
+    (err: NodeJS.ErrnoException) => callback(err, "", 0),
+  );
 };
 
 function reasonFor(err: unknown): string {
   if (err instanceof WebhookUrlError) return err.message;
   const code = String((err as NodeJS.ErrnoException).code ?? "");
-  if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "This web address could not be found.";
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") return NOT_FOUND;
   if (code === "ECONNREFUSED") return "The server refused the connection.";
   if (/CERT|SSL|TLS|UNABLE_TO|SELF_SIGNED/.test(code)) {
     return "The server's security certificate is not valid.";

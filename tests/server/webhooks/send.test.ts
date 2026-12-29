@@ -39,18 +39,21 @@ afterEach(async () => {
 
 /** Makes every host name resolve to these addresses, one list for each lookup. */
 function resolveTo(...answers: string[][]) {
-  let n = 0;
-  return vi.spyOn(dns, "lookup").mockImplementation(((
-    _host: string,
-    _opts: unknown,
-    cb: (err: null, found: { address: string; family: number }[]) => void,
-  ) => {
-    const found = answers[Math.min(n++, answers.length - 1)]!;
-    cb(
-      null,
-      found.map((address) => ({ address, family: address.includes(":") ? 6 : 4 })),
-    );
+  const asked = vi.fn(
+    (_host: string) => answers[Math.min(asked.mock.calls.length, answers.length) - 1]!,
+  );
+  const isV6 = (address: string) => address.includes(":");
+  // With local addresses allowed, the hosts file is read too.
+  vi.spyOn(dns.promises, "lookup").mockImplementation((async (host: string) =>
+    asked(host).map((address) => ({ address, family: isV6(address) ? 6 : 4 }))) as never);
+  const { prototype } = dns.promises.Resolver;
+  let found: string[] = [];
+  vi.spyOn(prototype, "resolve4").mockImplementation((async (host: string) => {
+    found = asked(host);
+    return found.filter((a) => !isV6(a));
   }) as never);
+  vi.spyOn(prototype, "resolve6").mockImplementation((async () => found.filter(isV6)) as never);
+  return asked;
 }
 
 describe("signWebhook", () => {
@@ -153,6 +156,21 @@ describe("postWebhook", () => {
     };
     expect(await postWebhook(origin, {}, "{}")).toMatchObject({ statusCode: 200 });
     expect(sent).toBeLessThan(20_000_000);
+  });
+
+  it("asks the DNS server itself, never through the threads the whole process shares", async () => {
+    vi.stubEnv("WEBHOOK_ALLOW_LOCAL", "");
+    const shared = [vi.spyOn(dns, "lookup"), vi.spyOn(dns.promises, "lookup")];
+    const failing = Object.assign(new Error("no such name"), { code: "ENOTFOUND" });
+    const { prototype } = dns.promises.Resolver;
+    const asked = vi.spyOn(prototype, "resolve4").mockRejectedValue(failing);
+    vi.spyOn(prototype, "resolve6").mockRejectedValue(failing);
+    expect(await postWebhook("https://shop.example/", {}, "{}")).toMatchObject({
+      statusCode: null,
+      error: "This web address could not be found.",
+    });
+    expect(asked).toHaveBeenCalledWith("shop.example");
+    for (const lookup of shared) expect(lookup).not.toHaveBeenCalled();
   });
 
   it("connects to the address it checked, asking the DNS only once", async () => {
