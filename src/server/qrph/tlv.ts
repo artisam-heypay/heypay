@@ -4,19 +4,38 @@ export type TlvNode = { tag: string; length: number; value: string };
 
 /**
  * Lengths count characters. Some issuers count UTF-8 bytes instead, which only
- * differs when a name has a letter like "ñ", so that reading is tried second.
+ * differs when a name has a letter like "ñ". A code that reads both ways, and says
+ * something else each time, is refused: PayMongo might pay the other reading.
  */
 export function parseTlv(input: string): TlvNode[] {
-  try {
-    return readNodes(input);
-  } catch (err) {
-    const bytes = Buffer.from(input, "utf8");
-    if (bytes.length === input.length) throw err;
-    return readNodes(bytes.toString("latin1")).map((node) => ({
-      ...node,
-      value: Buffer.from(node.value, "latin1").toString("utf8"),
-    }));
+  const bytes = Buffer.from(input, "utf8");
+  if (bytes.length === input.length) return readNodes(input);
+  const byBytes = attempt(() => readByteNodes(bytes));
+  const byCharacters = attempt(() => readNodes(input));
+  if (byBytes && byCharacters && !sameNodes(byBytes, byCharacters)) {
+    throw new Error("TLV reads two ways");
   }
+  return byCharacters ?? byBytes ?? readNodes(input);
+}
+
+function attempt(read: () => TlvNode[]): TlvNode[] | null {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
+}
+
+const sameNodes = (a: TlvNode[], b: TlvNode[]) =>
+  a.length === b.length && a.every((n, i) => n.tag === b[i]!.tag && n.value === b[i]!.value);
+
+function readByteNodes(bytes: Buffer): TlvNode[] {
+  // Fatal: a length that ends inside a letter is not a reading.
+  const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  return readNodes(bytes.toString("latin1")).map((node) => ({
+    ...node,
+    value: utf8.decode(Buffer.from(node.value, "latin1")),
+  }));
 }
 
 function readNodes(input: string): TlvNode[] {

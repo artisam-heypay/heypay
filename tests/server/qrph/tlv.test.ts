@@ -27,6 +27,18 @@ describe("parseTlv", () => {
     expect(() => parseTlv("0099AB")).toThrow(/overrun|truncated|length/i);
   });
 
+  it("reads lengths that count bytes, for a name with ñ", () => {
+    expect(toMap(parseTlv("5904PEÑA6002PH"))["59"]).toBe("PEÑA"); // counted in characters
+    expect(toMap(parseTlv("5905PEÑA6002PH"))["59"]).toBe("PEÑA"); // counted in bytes
+  });
+
+  it("refuses text that reads as two different codes", () => {
+    // By characters tag 80 hides everything after it; by bytes tag 81 follows it.
+    const hidden = "810400AB";
+    const both = `80${String(2 * hidden.length).padStart(2, "0")}${"ñ".repeat(hidden.length)}${hidden}`;
+    expect(() => parseTlv(both)).toThrow(/two ways/);
+  });
+
   it("throws on a non-numeric length", () => {
     expect(() => parseTlv("00XX01")).toThrow(/length/i);
   });

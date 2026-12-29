@@ -129,6 +129,12 @@ describe("decodeQrph — personal receive codes", () => {
     expect(d).toMatchObject({ kind: "personal", pointOfInit: "dynamic", amountPhp: "120.50" });
   });
 
+  it("does not call a code personal that card schemes can also pay", () => {
+    const withVisa = personalQr(PERSONAL_CODES.gcash, { "02": "4000001234567890" });
+    expect(decodeQrph(withVisa).kind).toBe("store");
+    expect(decodeQrph(personalQr(PERSONAL_CODES.gcash, { "25": "X" })).kind).toBe("store");
+  });
+
   it("calls every other code a store's", () => {
     const { bic, account } = PERSONAL_CODES.gcash;
     const own = tlv("00", "com.p2pqrpay") + tlv("01", bic) + tlv("04", account);

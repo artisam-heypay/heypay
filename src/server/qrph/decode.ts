@@ -2,7 +2,7 @@ import "server-only";
 import jsQR from "jsqr";
 import sharp from "sharp";
 import { badRequest } from "@/lib/errors";
-import { crc16ccitt } from "./crc";
+import { crcFits } from "./crc";
 import { checkoutIdIn } from "./encode";
 import { parseTemplate, parseTlv, toMap } from "./tlv";
 
@@ -19,6 +19,8 @@ export type QrphDecoded = {
    * "store", also one that lists more than one way to pay.
    */
   kind: "personal" | "store";
+  /** Whether its format, its use (once or many times) and its country are filled in as the standard says. */
+  wellFormed: boolean;
   /** The bank or e-wallet that holds the account, by its SWIFT code. */
   bic?: string;
   /** The account number the code pays into. */
@@ -64,15 +66,21 @@ function ownerIdOf(sub: Record<string, string>): string | undefined {
   return first ?? sub["02"] ?? sub["03"];
 }
 
+/** The code with its checksum as the standard writes it: some issuers print it in lowercase. */
+export function withStandardCrc(raw: string): string {
+  return raw.slice(0, -4) + raw.slice(-4).toUpperCase();
+}
+
 export function decodeQrph(raw: string): QrphDecoded {
   const trimmed = raw.trim();
   // Every EMVCo code starts with its payload format, tag 00.
   if (!trimmed.startsWith("0002") || trimmed.length > MAX_LENGTH) throw badRequest(NOT_QRPH);
+  // The database cannot store this character.
+  if (trimmed.includes("\0")) throw badRequest(DAMAGED);
   // CRC is always the final tag: "63" "04" + 4 hex chars (8 chars total).
   if (trimmed.slice(-8, -4) !== "6304") throw badRequest(DAMAGED);
-  const provided = trimmed.slice(-4).toUpperCase();
-  const computed = crc16ccitt(trimmed.slice(0, -4)); // includes "6304"
-  if (provided !== computed) throw badRequest(DAMAGED);
+  // The checked part includes "6304".
+  if (!crcFits(trimmed.slice(0, -4), trimmed.slice(-4))) throw badRequest(DAMAGED);
 
   let map: Record<string, string>;
   let accounts: { tag: string; sub: Record<string, string> }[];
@@ -106,7 +114,10 @@ export function decodeQrph(raw: string): QrphDecoded {
     merchantId ??= ownerIdOf(sub);
   }
   const [first] = accounts;
+  // Tags 02 to 25 are card schemes' own accounts, such as Visa's.
+  const onCards = Object.keys(map).some((tag) => tag >= "02" && tag <= "25");
   const personal =
+    !onCards &&
     accounts.length === 1 &&
     first?.tag === PERSONAL_TAG &&
     first.sub["00"]?.toLowerCase() === PERSONAL_SCHEME;
@@ -120,6 +131,10 @@ export function decodeQrph(raw: string): QrphDecoded {
     merchantId,
     acquirerId,
     kind: personal ? "personal" : "store",
+    wellFormed:
+      map["00"] === "01" &&
+      (map["01"] === undefined || map["01"] === "11" || map["01"] === "12") &&
+      map["58"] !== undefined,
     bic: first?.sub["01"] && PH_BIC.test(first.sub["01"]) ? first.sub["01"] : undefined,
     account: first?.sub["04"],
     country,
