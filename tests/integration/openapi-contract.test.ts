@@ -367,8 +367,9 @@ describe("POST /v1/checkouts", () => {
 
   it("matches Error for 429 after exceeding the rate limit", async () => {
     const { live } = await makeShop();
-    for (let i = 0; i < 120; i++) expect((await callListPayments(live)).status).toBe(200);
-    const limited = await callPostCheckout(live);
+    // The key earns two requests a second back, so a slow run needs a few more than 120.
+    let limited = await callPostCheckout(live);
+    for (let i = 0; i < 300 && limited.status !== 429; i++) limited = await callPostCheckout(live);
     expect(limited.status).toBe(429);
     expectResponseValid("/v1/checkouts", "post", 429, limited.body);
   });

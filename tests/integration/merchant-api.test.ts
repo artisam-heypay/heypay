@@ -367,14 +367,16 @@ describe("paying a checkout", () => {
     const wallet = await db.custodialWallet.findUniqueOrThrow({ where: { userId: payer.id } });
 
     // Another transaction of this payer holds the confirmation up until after the expiry.
-    const walletHeld = Promise.withResolvers<void>();
-    const letGo = Promise.withResolvers<void>();
+    let walletHeld = () => {};
+    let letGo = () => {};
+    const isHeld = new Promise<void>((resolve) => (walletHeld = resolve));
+    const released = new Promise<void>((resolve) => (letGo = resolve));
     const holding = db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM "CustodialWallet" WHERE id = ${wallet.id} FOR UPDATE`;
-      walletHeld.resolve();
-      await letGo.promise;
+      walletHeld();
+      await released;
     });
-    await walletHeld.promise;
+    await isHeld;
     const expiresAt = new Date(Date.now() + 500);
     await db.checkout.update({ where: { id: checkout.id }, data: { expiresAt } });
     const confirming = confirmReq(quote.body.paymentId);
@@ -383,7 +385,7 @@ describe("paying a checkout", () => {
     const reading = readCheckout(live, checkout.id);
     const repeating = newCheckout(live, order, idempotent);
     await new Promise((resolve) => setTimeout(resolve, 100));
-    letGo.resolve();
+    letGo();
     await holding;
     expect((await confirming).status).toBe(200);
     expect((await reading).body.status).toBe("PROCESSING");
