@@ -96,9 +96,9 @@ const manualReviewSlotId = (paymentId: string, index: number) =>
 /**
  * Bounds a Redis/BullMQ command against `bullConnection` (which must keep
  * `maxRetriesPerRequest: null` for BullMQ) so a disconnected Redis socket
- * can never hang manual-review escalation or alert delivery indefinitely.
+ * can never hang manual-review escalation, alert delivery or a health check indefinitely.
  */
-function withCommandTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+export function withCommandTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   // Suppress unhandled rejection if the underlying Redis promise rejects after timeout.
   promise.catch(() => {});
   return new Promise<T>((resolve, reject) => {

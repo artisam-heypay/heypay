@@ -10,9 +10,8 @@ import {
   scheduleWebhookSweep,
   type DeliverWebhookJobData,
   type MerchantPaidEmailJobData,
-  type SettleJobData,
 } from "@/server/queue/queues";
-import { processSettleJob } from "@/server/queue/jobs/settle";
+import { sendHeartbeat } from "@/server/queue/heartbeat";
 import { processDepositPollJob } from "@/server/queue/jobs/deposit-poller";
 import { processReconcileJob } from "@/server/queue/jobs/reconcile";
 import { processWalletActivateJob } from "@/server/queue/jobs/wallet-activate";
@@ -28,6 +27,7 @@ import { isAssetConfigured } from "@/server/stellar/assets";
 import { ensureBucket } from "@/server/storage/s3";
 import { captureException } from "@/server/observability/error-tracking";
 import { flushLogs, startLogShipping } from "@/server/observability/logs";
+import { startSettleWorker } from "./settle-worker";
 
 startLogShipping("heypay-worker");
 
@@ -40,13 +40,7 @@ async function main() {
     console.error("[worker] ensureBucket failed (continuing; uploads may be degraded)", err);
   }
 
-  const settleWorker = new Worker(
-    QUEUE_NAMES.settle,
-    async (job) => {
-      await processSettleJob({ data: job.data as SettleJobData });
-    },
-    { connection: bullConnection, concurrency: 5 },
-  );
+  const settleWorker = startSettleWorker();
   const depositWorker = new Worker(
     QUEUE_NAMES.depositPoll,
     async () => {
@@ -124,6 +118,13 @@ async function main() {
     );
   }, 60_000);
 
+  const beat = () =>
+    void sendHeartbeat().catch((err) =>
+      captureException(err, { source: "worker", queue: QUEUE_NAMES.settle }),
+    );
+  beat();
+  const keepBeating = setInterval(beat, 60_000);
+
   console.log(
     "[worker] started: settle, deposit-poll, reconcile, wallet-activate, merchant-paid-email, merchant-webhooks",
   );
@@ -131,6 +132,7 @@ async function main() {
   const shutdown = async (signal: string) => {
     console.log(`[worker] ${signal} received, shutting down`);
     clearInterval(keepSweeping);
+    clearInterval(keepBeating);
     await Promise.allSettled([
       settleWorker.close(),
       depositWorker.close(),
