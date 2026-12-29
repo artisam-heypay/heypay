@@ -379,7 +379,10 @@ S3_FORCE_PATH_STYLE=true              # true for MinIO
 - Set all secrets as Railway variables (never in the repo). `NODE_ENV=production`,
   `STELLAR_NETWORK=mainnet`, `PAYMENT_RAIL=pdax`, real `PDAX_*` from
   `institutions.pdax.ph`.
-- Health checks hit `/api/admin/health` (or a public `/api/health`).
+- Public health checks: `/api/health` (web app, DB, Redis) and `/api/health/worker`
+  (503 once the payment worker's heartbeat is over 3 minutes old). `/api/admin/health`
+  needs an admin. Both services read `railway.json`, so no healthcheck path goes in it:
+  the worker has no HTTP server and its deploy would fail.
 - Multi-stage Dockerfile: install with pnpm (frozen lockfile), `prisma generate`,
   build Next, run as non-root, minimal runtime image.
 

@@ -69,7 +69,7 @@ Everything below is implemented and running:
 - Pilot invites: who may use HeyPay while it is invite-only. An admin adds one or several email addresses, removes them, and renews or deletes an invite nobody used within 30 days; it works at once. Each change needs a sign-in from the last 10 minutes, and is saved together with who made it (`src/app/(admin)/admin/invites`, `src/server/admin/invites.ts`; `src/server/auth/pilot.ts` checks the list on every request).
 - Merchant review: search/filter, status transitions (`DRAFT`/`PENDING_REVIEW`/`ACTIVE`/`SUSPENDED`) (`src/app/(admin)/admin/merchants`, `src/server/admin/merchants.ts`).
 - Payments: full listing with per-payment event timeline, plus manual **retry** (re-enqueues the settle job, gated to retryable statuses) and **refund** (moves a payment to `REFUND_PENDING`, limited to `STELLAR_CONFIRMED` — crypto is in the treasury but no payout has been requested — since a refund sends real funds back from the treasury) — both audit-logged (`src/app/(admin)/admin/payments`, `src/server/admin/payments.ts`).
-- System health dashboard: live checks against Stellar Horizon, Xendit (including the PHP balance every payout is paid from, or "mock rail"), the live rate sources, Redis, and BullMQ queue depth (waiting/active/delayed/failed) (`src/app/(admin)/admin/health`, `src/server/admin/health.ts`).
+- System health dashboard: live checks against Stellar Horizon, Xendit (including the PHP balance every payout is paid from, or "mock rail"), the live rate sources, Redis, BullMQ queue depth (waiting/active/delayed/failed), and the payment worker's last heartbeat (`src/app/(admin)/admin/health`, `src/server/admin/health.ts`).
 
 **Platform / infra**
 
@@ -78,13 +78,13 @@ Everything below is implemented and running:
 - BullMQ-driven worker process running the settlement state machine, deposit poller, and a reconciliation job that diffs wallet balances against Horizon and re-drives stale in-flight payments (`src/worker/index.ts`, `src/server/queue/*`). Xendit payouts take minutes, so a pending payout is never waited on in a tight loop: it is re-checked on the Xendit webhook, a delayed re-check (`PAYOUT_RECHECK_MS`, default 30s), or the reconcile job. On a Xendit test key the wait is skipped: the payment settles when Xendit accepts the payout, and Xendit's real answer is recorded afterwards (`PAYOUT_FAST_SETTLE`).
 - File uploads via true S3 presigned-POST (content-type allowlist, size cap, post-upload magic-byte + size re-validation) for QRPH images and merchant logos (`src/app/api/uploads/presign`, `src/server/storage/s3.ts`).
 - Xendit webhook receiver: verifies the `x-callback-token` (constant-time compare), is idempotent per delivery via the `IdempotencyKey` table, and only nudges the settle job — which asks Xendit for the payout's real status — so a forged callback can at most trigger a re-check (`src/app/api/webhooks/xendit`).
-- Liveness health endpoint for Railway (`GET /api/health` — checks DB + Redis) separate from the deeper admin health dashboard.
+- Two public health endpoints, separate from the deeper admin health dashboard. `GET /api/health` checks the web app, DB and Redis. `GET /api/health/worker` answers 200 while the payment worker is alive and 503 when its last heartbeat is more than 3 minutes old; the heartbeat goes through the settle queue every minute, so a stuck worker counts as down too (`src/server/queue/heartbeat.ts`). A dead worker never changes `/api/health`.
 - Security headers applied to every response (`src/lib/security-headers.ts`, wired through `proxy.ts`).
 
 **Testing & deployment**
 
 - 94 unit/integration/component test files (Vitest + Testing Library) plus a 4-spec Playwright e2e suite (`tests/e2e/{payer-happy-path,merchant-go-live,merchant-qr,admin-retry-refund}.spec.ts`) covering signup → prefund → scan → pay → settle, merchant onboarding → go-live, the business QR page, and admin retry/refund — all wired into `.github/workflows/ci.yml`.
-- Railway deployment config: `railway.json` (Dockerfile builder, `pnpm run deploy:prepare` as the `preDeployCommand`, separate `web`/`worker` service definitions with healthchecks) and a 3-stage `Dockerfile` supporting both `pnpm start` and `pnpm worker:start` from one image.
+- Railway deployment config: `railway.json` (Dockerfile builder, `pnpm run deploy:prepare` as the `preDeployCommand`, always restart), read by both the `web` and the `worker` service, and a 3-stage `Dockerfile` supporting both `pnpm start` and `pnpm worker:start` from one image.
 
 Where it runs:
 
@@ -386,7 +386,7 @@ HeyPay touches Stellar through custodial wallets, the payer's own Freighter wall
 **CI / Deployment**
 
 - GitHub Actions (`.github/workflows/ci.yml`): install → Prisma generate/migrate → typecheck → lint → format check → `pnpm audit --prod` → unit/integration tests (Vitest) → build → Playwright install + e2e → report upload.
-- Railway (`railway.json` + `Dockerfile`): Dockerfile-based build, `pnpm run deploy:prepare` as the pre-deploy command, separate `web` (`pnpm start`, `/api/health` healthcheck) and `worker` (`pnpm worker:start`, always-restart) services from one image.
+- Railway (`railway.json` + `Dockerfile`): Dockerfile-based build, `pnpm run deploy:prepare` as the pre-deploy command, separate `web` (`pnpm start`) and `worker` (`pnpm worker:start`) services from one image, both always restarted.
 
 ## How to Run Locally
 
@@ -481,7 +481,7 @@ Required tooling: **Node ≥22**, **pnpm 10.33.0** (`packageManager` field — u
 
 ## Deployment
 
-HeyPay deploys to **Railway** via `railway.json` + a 3-stage `Dockerfile`: a `web` service (`pnpm start`, healthcheck `/api/health`) and a `worker` service (`pnpm worker:start`, always-restart) built from the same image, with `pnpm run deploy:prepare` running as the `preDeployCommand` against managed Postgres/Redis plugins. It applies the migrations, then moves an invite list that is still in the old `PILOT_ALLOWED_EMAILS` variable to the database, once, and stops the deploy if it cannot. It has to stay a single command: Railway runs it without a shell, so nothing after an `&&` in `railway.json` would run. Make the first admin once, by hand, with `pnpm prisma db seed` in the Railway console. With `PAYMENT_RAIL=paymongo`, point a PayMongo webhook at `https://<host>/api/webhooks/paymongo` and keep the PayMongo Wallet funded: every merchant payout is paid from it. With `PAYMENT_RAIL=xendit`, point the Xendit dashboard's payout webhook at `https://<host>/api/webhooks/xendit` and keep the Xendit PHP balance funded — every merchant payout is paid from it (the admin health page shows the balance).
+HeyPay deploys to **Railway** via `railway.json` + a 3-stage `Dockerfile`: a `web` service (`pnpm start`) and a `worker` service (`pnpm worker:start`) built from the same image and both always restarted, with `pnpm run deploy:prepare` running as the `preDeployCommand` against managed Postgres/Redis plugins. It applies the migrations, then moves an invite list that is still in the old `PILOT_ALLOWED_EMAILS` variable to the database, once, and stops the deploy if it cannot. It has to stay a single command: Railway runs it without a shell, so nothing after an `&&` in `railway.json` would run. Both services read that one file, so a setting for only one of them, such as the worker's start command or a healthcheck path, belongs on that service in Railway: the worker has no HTTP server, and a healthcheck path in the file would fail its deploy. Make the first admin once, by hand, with `pnpm prisma db seed` in the Railway console. With `PAYMENT_RAIL=paymongo`, point a PayMongo webhook at `https://<host>/api/webhooks/paymongo` and keep the PayMongo Wallet funded: every merchant payout is paid from it. With `PAYMENT_RAIL=xendit`, point the Xendit dashboard's payout webhook at `https://<host>/api/webhooks/xendit` and keep the Xendit PHP balance funded — every merchant payout is paid from it (the admin health page shows the balance).
 
 CI (`.github/workflows/ci.yml`) runs on pushes to `main` and on pull requests, gating on typecheck/lint/format/audit/Vitest/build/Playwright e2e; it does not itself deploy.
 

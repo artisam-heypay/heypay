@@ -8,24 +8,6 @@
     "preDeployCommand": "pnpm run deploy:prepare",
     "healthcheckTimeout": 120,
     "numReplicas": 1,
-    "restartPolicyType": "ON_FAILURE",
-    "restartPolicyMaxRetries": 5
-  },
-  "environments": {
-    "production": {
-      "web": {
-        "deploy": {
-          "startCommand": "pnpm start",
-          "healthcheckPath": "/api/health"
-        }
-      },
-      "worker": {
-        "deploy": {
-          "startCommand": "pnpm worker:start",
-          "healthcheckPath": null,
-          "restartPolicyType": "ALWAYS"
-        }
-      }
-    }
+    "restartPolicyType": "ALWAYS"
   }
 }
