@@ -28,7 +28,7 @@ import type { TxClient } from "@/server/payments/state-machine";
 import { isAssetConfigured } from "@/server/stellar/assets";
 import { findConversionRoute, findStrictSendPaths } from "@/server/stellar/paths";
 import {
-  SwapOutcomeUnknownError,
+  TxOutcomeUnknownError,
   walletService,
   type SwapLeg,
   type SwapResult,
@@ -407,7 +407,7 @@ export async function executeSwap(input: {
       ...leg,
     });
   } catch (err) {
-    if (err instanceof SwapOutcomeUnknownError) throw unconfirmed(err, err.txHash);
+    if (err instanceof TxOutcomeUnknownError) throw unconfirmed(err, err.txHash);
     // It never reached a ledger: nothing moved and no fee was charged.
     if (sentHash) await closeSwap(held, sentHash, null);
     else if (err instanceof AppError) throw err; // refused by the balance check above

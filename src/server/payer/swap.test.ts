@@ -33,7 +33,7 @@ vi.mock("@/server/stellar/wallet", async (importOriginal) => ({
   },
 }));
 
-import { SwapOutcomeUnknownError } from "@/server/stellar/wallet";
+import { TxOutcomeUnknownError } from "@/server/stellar/wallet";
 import { reserveAsset } from "@/server/wallet/balances";
 import {
   executeSwap,
@@ -503,7 +503,7 @@ describe("executeSwap", () => {
 
   it("keeps the holds when it cannot be told whether the swap went through", async () => {
     const { user, wallet } = await makePayer({ cachedXlm: "100.0000000" });
-    swap.mockRejectedValue(new SwapOutcomeUnknownError(HASH, new Error("timeout")));
+    swap.mockRejectedValue(new TxOutcomeUnknownError(HASH, new Error("timeout")));
     expect(
       await refusal(
         executeSwap({ userId: user.id, from: "XLM", amount: dec("10"), minReceived: dec("9") }),
@@ -534,7 +534,7 @@ describe("resolveUnconfirmedSwaps", () => {
       cachedXlm: "100.0000000",
       assets: { USDC: { cached: "2.0000000" } },
     });
-    swap.mockRejectedValue(new SwapOutcomeUnknownError(HASH, new Error("timeout")));
+    swap.mockRejectedValue(new TxOutcomeUnknownError(HASH, new Error("timeout")));
     await refusal(
       executeSwap({ userId: made.user.id, from: "XLM", amount: dec("10"), minReceived: dec("9") }),
     );
