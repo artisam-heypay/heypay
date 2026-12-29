@@ -303,6 +303,15 @@ describe("Scanner", () => {
     expect(screen.queryByRole("button", { name: "Change amount" })).not.toBeInTheDocument();
   });
 
+  it("says what is wrong with a code it cannot use", async () => {
+    mockApi({
+      "/api/qrph/decode": [refused(400, "This QR Ph code is damaged.")],
+    });
+    render(<Scanner />);
+    await uploadQr();
+    expect(await screen.findByText("This QR Ph code is damaged.")).toBeInTheDocument();
+  });
+
   it("falls back to a plain message when the server gives none", async () => {
     mockApi({
       "/api/qrph/decode": [DECODED],

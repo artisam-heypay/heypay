@@ -11,6 +11,7 @@ const decoded: QrphDecoded = {
   pointOfInit: "static",
   merchantId: "HEYPAY12345",
   acquirerId: "com.heypay",
+  kind: "store",
   country: "PH",
   currency: "608",
   crcValid: true,

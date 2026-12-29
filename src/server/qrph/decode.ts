@@ -14,6 +14,15 @@ export type QrphDecoded = {
   merchantCity?: string;
   merchantId?: string;
   acquirerId?: string;
+  /**
+   * "personal" is a wallet or bank account's own receive code. Every other code is
+   * "store", also one that lists more than one way to pay.
+   */
+  kind: "personal" | "store";
+  /** The bank or e-wallet that holds the account, by its SWIFT code. */
+  bic?: string;
+  /** The account number the code pays into. */
+  account?: string;
   country: string;
   currency: string;
   amountPhp?: string;
@@ -23,6 +32,18 @@ export type QrphDecoded = {
 };
 
 const PHP_CURRENCY = "608";
+
+/** The tag and the scheme name of a personal code. Store codes use tag 28 and "ph.ppmi.p2m". */
+const PERSONAL_TAG = "27";
+const PERSONAL_SCHEME = "com.p2pqrpay";
+
+/** More than any QR Ph code holds: EMVCo stops at 512. */
+const MAX_LENGTH = 1024;
+
+// A payer and a shop owner both read these.
+const NOT_QRPH = "This is not a QR Ph code. Check that you have the right code, then try again.";
+const DAMAGED =
+  "This QR Ph code is damaged or was not read in full. Scan it again, or ask for a new one.";
 
 /** A SWIFT code of a Philippine institution, e.g. GXCHPHM2XXX. */
 const PH_BIC = /^[A-Z0-9]{4}PH[A-Z0-9]{2}(?:[A-Z0-9]{3})?$/;
@@ -45,50 +66,63 @@ function ownerIdOf(sub: Record<string, string>): string | undefined {
 
 export function decodeQrph(raw: string): QrphDecoded {
   const trimmed = raw.trim();
+  // Every EMVCo code starts with its payload format, tag 00.
+  if (!trimmed.startsWith("0002") || trimmed.length > MAX_LENGTH) throw badRequest(NOT_QRPH);
   // CRC is always the final tag: "63" "04" + 4 hex chars (8 chars total).
-  if (trimmed.length < 8 || trimmed.slice(-8, -4) !== "6304") {
-    throw badRequest("QRPH is missing its CRC tag");
-  }
+  if (trimmed.slice(-8, -4) !== "6304") throw badRequest(DAMAGED);
   const provided = trimmed.slice(-4).toUpperCase();
   const computed = crc16ccitt(trimmed.slice(0, -4)); // includes "6304"
-  if (provided !== computed) throw badRequest("QRPH CRC validation failed");
+  if (provided !== computed) throw badRequest(DAMAGED);
 
-  let nodes;
+  let map: Record<string, string>;
+  let accounts: { tag: string; sub: Record<string, string> }[];
   try {
-    nodes = parseTlv(trimmed);
+    const nodes = parseTlv(trimmed);
+    if (nodes.at(-1)?.tag !== "63") throw new Error("the CRC is not the last tag");
+    map = toMap(nodes);
+    accounts = nodes
+      .filter(({ tag }) => tag >= "26" && tag <= "51")
+      .map(({ tag, value }) => ({ tag, sub: parseTemplate(value) }));
   } catch {
-    throw badRequest("QRPH is not a valid EMVCo TLV string");
+    throw badRequest(DAMAGED);
   }
-  const map = toMap(nodes);
 
-  const payloadFormat = map["00"];
-  if (!payloadFormat) throw badRequest("QRPH is missing the payload format (tag 00)");
-
-  const currency = map["53"] ?? "";
+  const currency = map["53"];
+  if (!currency) {
+    throw badRequest("This QR Ph code does not say its currency. Ask for a new one.");
+  }
   if (currency !== PHP_CURRENCY) {
-    throw badRequest("QRPH currency is not PHP (608)");
+    throw badRequest("This QR code is not in Philippine pesos, so HeyPay cannot pay it.");
+  }
+  const country = map["58"] ?? "PH";
+  if (country.toUpperCase() !== "PH") {
+    throw badRequest("This QR code is not from the Philippines, so HeyPay cannot pay it.");
   }
 
   let acquirerId: string | undefined;
   let merchantId: string | undefined;
-  for (const node of nodes) {
-    const tagNum = Number(node.tag);
-    if (tagNum >= 26 && tagNum <= 51) {
-      const sub = parseTemplate(node.value);
-      acquirerId ??= sub["00"];
-      merchantId ??= ownerIdOf(sub);
-    }
+  for (const { sub } of accounts) {
+    acquirerId ??= sub["00"];
+    merchantId ??= ownerIdOf(sub);
   }
+  const [first] = accounts;
+  const personal =
+    accounts.length === 1 &&
+    first?.tag === PERSONAL_TAG &&
+    first.sub["00"]?.toLowerCase() === PERSONAL_SCHEME;
 
   return {
     raw: trimmed,
-    payloadFormat,
+    payloadFormat: map["00"]!,
     pointOfInit: map["01"] === "12" ? "dynamic" : "static",
     merchantName: map["59"],
     merchantCity: map["60"],
     merchantId,
     acquirerId,
-    country: map["58"] ?? "PH",
+    kind: personal ? "personal" : "store",
+    bic: first?.sub["01"] && PH_BIC.test(first.sub["01"]) ? first.sub["01"] : undefined,
+    account: first?.sub["04"],
+    country,
     currency,
     amountPhp: map["54"],
     checkoutId: checkoutIdIn(map["62"]),

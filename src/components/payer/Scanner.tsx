@@ -200,11 +200,8 @@ export function Scanner({
       });
       if (seq !== resolveSeqRef.current) return;
       if (!res.ok) {
-        unusable(
-          res.status === 400
-            ? "That is not a QRPH code. Look for the shop's QRPH code and try again."
-            : "Could not read this code. Try again.",
-        );
+        const body: unknown = res.status === 400 ? await res.json().catch(() => null) : null;
+        unusable(readRefusal(body, "Could not read this code. Try again.").message);
         return;
       }
       const data = (await res.json()) as Decoded;
