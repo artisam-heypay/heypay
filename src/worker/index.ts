@@ -122,7 +122,7 @@ async function main() {
     void sendHeartbeat().catch((err) =>
       captureException(err, { source: "worker", queue: QUEUE_NAMES.settle }),
     );
-  beat();
+  // Not at the start too: a worker that keeps crashing as it starts would look alive.
   const keepBeating = setInterval(beat, 60_000);
 
   console.log(
