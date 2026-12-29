@@ -56,6 +56,13 @@ export function ApiKeysCard({ initial }: { initial: ApiKeyDto[] }) {
         Your website or POS uses a key to ask HeyPay for a payment. Use a test key while you build:
         its orders can&apos;t be paid with real money. Keep live keys on your server only.
       </p>
+      <a
+        href="/docs/api"
+        target="_blank"
+        className="inline-flex min-h-11 items-center self-start text-body-md font-semibold text-primary-ink hover:underline"
+      >
+        Read the guide for developers (opens a new tab)
+      </a>
 
       {created && (
         <OneTimeSecret
