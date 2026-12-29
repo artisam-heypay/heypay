@@ -23,7 +23,6 @@ import { assetIssuer, isAssetConfigured } from "@/server/stellar/assets";
 import { TxOutcomeUnknownError, walletService, type TransferResult } from "@/server/stellar/wallet";
 import {
   debitAsset,
-  getAssetBalance,
   getAssetBalances,
   lockWallet,
   releaseAsset,

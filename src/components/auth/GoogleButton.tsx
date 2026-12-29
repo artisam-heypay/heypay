@@ -4,12 +4,19 @@
 export function GoogleButton({
   role,
   confirm,
+  returnTo,
 }: {
   role?: "PAYER" | "MERCHANT";
   /** Already signed in, and showing it's them again. */
   confirm?: boolean;
+  /** Fixed page to return to after confirming; omit for the settings password section. */
+  returnTo?: "/payer/send";
 }) {
-  const query = confirm ? "?confirm=1" : role ? `?role=${role}` : "";
+  const query = confirm
+    ? `?confirm=1${returnTo ? `&returnTo=${encodeURIComponent(returnTo)}` : ""}`
+    : role
+      ? `?role=${role}`
+      : "";
   const href = `/api/auth/google/start${query}`;
   return (
     <a

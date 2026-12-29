@@ -45,6 +45,7 @@ export const ICONS = {
   receipt: "receipt",
   redeem: "gift",
   schedule: "clock",
+  send: "paper-plane-tilt",
   settings: "gear-six",
   stacks: "stack",
   star: "star",
