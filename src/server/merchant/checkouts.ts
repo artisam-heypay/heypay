@@ -91,31 +91,40 @@ function payUrl(id: string): string {
   return new URL(`/payer/checkout/${id}`, base).toString();
 }
 
-type Standing = { checkout: CheckoutWithAttempts } & ReturnType<
-  typeof checkoutState<CheckoutWithAttempts["payments"][number]>
->;
+type Standing<C extends { payments: Attempt[] }> = {
+  checkout: C;
+  status: CheckoutStatus;
+  payment: C["payments"][number] | null;
+};
 
 /**
- * A checkout and where it stands, as a shop may act on it. A shop closes the order
- * or makes a new checkout when it reads that the time to pay is over. A payment
- * confirmed in the last moment is not visible until its transaction ends, so that
- * answer waits for the lock that claimCheckout holds, and reads again.
+ * A checkout and where it stands, for an answer that somebody acts on. A shop or a
+ * payer starts over when they read that the time to pay is over. A payment confirmed
+ * in the last moment is not visible until its transaction ends, so that answer waits
+ * for the lock that claimCheckout holds, and reads again.
  */
-async function readStanding(where: Prisma.CheckoutWhereInput): Promise<Standing | null> {
-  const read = async (client: TxClient): Promise<Standing | null> => {
+async function readStanding<C extends { id: string; expiresAt: Date; payments: Attempt[] }>(
+  read: () => Promise<C | null>,
+): Promise<Standing<C> | null> {
+  const stand = async (): Promise<Standing<C> | null> => {
     const now = new Date();
-    const checkout = await client.checkout.findFirst({ where, include: ATTEMPTS });
-    return checkout && { checkout, ...checkoutState(checkout, now) };
+    const checkout = await read();
+    return checkout && { checkout, ...checkoutState<C["payments"][number]>(checkout, now) };
   };
-  const first = await read(db);
+  const first = await stand();
   if (!first || (first.status !== "EXPIRED" && first.status !== "FAILED")) return first;
-  return db.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT 1 FROM "Checkout" WHERE id = ${first.checkout.id} FOR SHARE`;
-    return read(tx);
-  });
+  await db.$queryRaw`SELECT 1 FROM "Checkout" WHERE id = ${first.checkout.id} FOR SHARE`;
+  return stand();
 }
 
-async function serialize({ checkout: c, status, payment }: Standing): Promise<ApiCheckout> {
+const findStanding = (where: Prisma.CheckoutWhereInput) =>
+  readStanding(() => db.checkout.findFirst({ where, include: ATTEMPTS }));
+
+async function serialize({
+  checkout: c,
+  status,
+  payment,
+}: Standing<CheckoutWithAttempts>): Promise<ApiCheckout> {
   return {
     id: c.id,
     mode: c.mode,
@@ -142,7 +151,7 @@ async function replay(
   idempotencyKey: string,
   input: { orderRef: string; amountPhp: Decimal },
 ): Promise<ApiCheckout | null> {
-  const made = await readStanding({
+  const made = await findStanding({
     merchantId: caller.merchant.id,
     mode: caller.mode,
     idempotencyKey,
@@ -225,7 +234,7 @@ export async function createCheckout(
 
 /** Another merchant's checkout, or one of the other mode, reads as missing. */
 export async function getApiCheckout(caller: ApiCaller, id: string): Promise<ApiCheckout> {
-  const found = await readStanding({ id, merchantId: caller.merchant.id, mode: caller.mode });
+  const found = await findStanding({ id, merchantId: caller.merchant.id, mode: caller.mode });
   if (!found) throw notFound("Checkout not found.");
   return serialize(found);
 }
@@ -234,21 +243,17 @@ export async function getApiCheckout(caller: ApiCaller, id: string): Promise<Api
 export async function checkoutStanding(
   id: string,
 ): Promise<{ mode: ApiMode; status: CheckoutStatus }> {
-  const found = await readStanding({ id });
+  const found = await findStanding({ id });
   if (!found) throw notFound("Checkout not found.");
   return { mode: found.checkout.mode, status: found.status };
 }
 
 /** Why a checkout cannot be paid, as the payer reads it; null when it can. */
-export function checkoutRefusal(checkout: {
-  mode: ApiMode;
-  expiresAt: Date;
-  payments: Attempt[];
-}): string | null {
-  if (checkout.mode === "TEST" && isMainnet()) {
+function refusalOf(mode: ApiMode, status: CheckoutStatus): string | null {
+  if (mode === "TEST" && isMainnet()) {
     return "This is a test order from the store. It can't be paid with real money.";
   }
-  switch (checkoutState(checkout).status) {
+  switch (status) {
     case "OPEN":
       return null;
     case "PAID":
@@ -266,16 +271,19 @@ export function checkoutRefusal(checkout: {
 
 /** The checkout as its payer sees it, or null when there is none. */
 export async function checkoutForPayer(id: string) {
-  const c = await db.checkout.findUnique({
-    where: { id },
-    include: {
-      ...ATTEMPTS,
-      merchant: {
-        select: { businessName: true, location: true, qrphMerchantCity: true, logoKey: true },
+  const found = await readStanding(() =>
+    db.checkout.findUnique({
+      where: { id },
+      include: {
+        ...ATTEMPTS,
+        merchant: {
+          select: { businessName: true, location: true, qrphMerchantCity: true, logoKey: true },
+        },
       },
-    },
-  });
-  if (!c) return null;
+    }),
+  );
+  if (!found) return null;
+  const { checkout: c, status } = found;
   return {
     id: c.id,
     merchantName: c.merchant.businessName,
@@ -283,17 +291,18 @@ export async function checkoutForPayer(id: string) {
     merchantLogoKey: c.merchant.logoKey,
     orderRef: c.orderRef,
     amountPhp: dec(c.amountPhp.toString()),
-    refusal: checkoutRefusal(c),
+    refusal: refusalOf(c.mode, status),
   };
 }
 
-/** What a quote for this checkout pays, refused when it can no longer be paid. */
+/** What a payment for this checkout pays, refused when it can no longer be paid. */
 export async function payableCheckout(
   id: string,
 ): Promise<Pick<Checkout, "id" | "merchantId"> & { amountPhp: Decimal }> {
-  const c = await db.checkout.findUnique({ where: { id }, include: ATTEMPTS });
-  if (!c) throw notFound("Checkout not found.");
-  const refusal = checkoutRefusal(c);
+  const found = await findStanding({ id });
+  if (!found) throw notFound("Checkout not found.");
+  const { checkout: c, status } = found;
+  const refusal = refusalOf(c.mode, status);
   if (refusal) throw conflict(refusal);
   return { id: c.id, merchantId: c.merchantId, amountPhp: dec(c.amountPhp.toString()) };
 }
@@ -309,19 +318,10 @@ export async function claimCheckout(
 ): Promise<void> {
   if (!payment.checkoutId) return;
   await client.$queryRaw`SELECT 1 FROM "Checkout" WHERE id = ${payment.checkoutId} FOR UPDATE`;
-  await assertCheckoutPayable(client, payment);
-}
-
-/** The same check without the lock, before the payer is asked to sign. */
-export async function assertCheckoutPayable(
-  client: TxClient,
-  payment: { checkoutId: string | null },
-): Promise<void> {
-  if (!payment.checkoutId) return;
   const c = await client.checkout.findUniqueOrThrow({
     where: { id: payment.checkoutId },
     include: ATTEMPTS,
   });
-  const refusal = checkoutRefusal(c);
+  const refusal = refusalOf(c.mode, checkoutState(c).status);
   if (refusal) throw conflict(refusal);
 }

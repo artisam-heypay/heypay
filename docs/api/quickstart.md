@@ -89,9 +89,11 @@ export async function createCheckout(order) {
     body: JSON.stringify({ amountPhp: order.total, orderRef: order.id }),
     signal: AbortSignal.timeout(10_000),
   });
-  const answer = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(`HeyPay answered ${res.status}: ${answer?.error?.message}`);
-  return answer;
+  if (!res.ok) {
+    const answer = await res.json().catch(() => null);
+    throw new Error(`HeyPay answered ${res.status}: ${answer?.error?.message}`);
+  }
+  return res.json();
 }
 
 // Only when you run this file, not when your shop imports it.
@@ -319,9 +321,11 @@ export async function getCheckout(id) {
     headers: { Authorization: `Bearer ${process.env.HEYPAY_API_KEY}` },
     signal: AbortSignal.timeout(10_000),
   });
-  const answer = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(`HeyPay answered ${res.status}: ${answer?.error?.message}`);
-  return answer;
+  if (!res.ok) {
+    const answer = await res.json().catch(() => null);
+    throw new Error(`HeyPay answered ${res.status}: ${answer?.error?.message}`);
+  }
+  return res.json();
 }
 
 if (process.argv[1] === import.meta.filename) {

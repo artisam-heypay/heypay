@@ -54,6 +54,7 @@ import { POST as postQuote } from "@/app/api/payments/quote/route";
 import { POST as postConfirm } from "@/app/api/payments/[id]/confirm/route";
 import { POST as postDecode } from "@/app/api/qrph/decode/route";
 import { createApiKey } from "@/server/merchant/api-keys";
+import { checkoutForPayer } from "@/server/merchant/checkouts";
 
 const QRPH = qrphFixture();
 const BASE = "http://localhost:3000";
@@ -384,12 +385,16 @@ describe("paying a checkout", () => {
 
     const reading = readCheckout(live, checkout.id);
     const repeating = newCheckout(live, order, idempotent);
+    const page = checkoutForPayer(checkout.id);
+    const again = quoteAs(payer, checkout.id);
     await new Promise((resolve) => setTimeout(resolve, 100));
     letGo();
     await holding;
     expect((await confirming).status).toBe(200);
     expect((await reading).body.status).toBe("PROCESSING");
     expect((await repeating).body.status).toBe("PROCESSING");
+    expect((await page)?.refusal).toBe("This order is already being paid.");
+    expect((await again).body.error.message).toBe("This order is already being paid.");
   });
 
   it("stays open after a payment that failed before any crypto moved, then ends failed", async () => {
