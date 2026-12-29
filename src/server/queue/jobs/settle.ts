@@ -28,6 +28,7 @@ import { withRetry } from "@/lib/retry";
 import {
   isManualReviewFailureReason,
   MANUAL_REVIEW_FAILURE_PREFIX,
+  PAYOUT_NOT_CHECKED_REASON,
   payoutFailedReason,
 } from "@/lib/payment-status";
 import { decryptSecret } from "@/server/crypto/envelope";
@@ -1185,14 +1186,19 @@ export type HeldPaymentAnswer =
       /** The amount the merchant got, when the admin accepts one other than the payment's. */
       paidPhp?: string;
     }
-  | { outcome: "not_paid" };
+  | {
+      outcome: "not_paid";
+      /** The admin looked for the payout at the rail themselves, where HeyPay cannot. */
+      checkedAtRail?: boolean;
+    };
 
 /**
  * Ends a manual-review hold with an admin's answer. "paid" names the transfer that
  * paid the merchant, and settlement then finishes the payment. "not_paid" refunds
  * the payer. The rail is asked first wherever a transfer is known, and an answer it
  * contradicts is refused. A transfer for another amount than the payment's counts
- * only when the admin names that amount.
+ * only when the admin names that amount. A payout to a QR code cannot be looked up
+ * without its id, so "not_paid" then needs the admin's word that they looked.
  */
 export async function resolvePayoutManualReview(
   paymentId: string,
@@ -1234,6 +1240,12 @@ export async function resolvePayoutManualReview(
       }
     } else if (answer.outcome === "paid") {
       throw badRequest("Enter the id of the transfer that paid the merchant.");
+    } else if (!p.merchant && p.payoutRequestedAt && !answer.checkedAtRail) {
+      throw conflict(
+        "HeyPay asked for this payout and cannot look up what became of it. " +
+          "Look for it in the payout provider's dashboard first.",
+        { reason: PAYOUT_NOT_CHECKED_REASON },
+      );
     }
 
     const to =
@@ -1454,11 +1466,16 @@ async function submitPayout(
   }
   let targetQrRail: ReturnType<typeof qrRail>;
   try {
-    targetQrRail = qrRail();
+    targetQrRail = qrRail({ alreadyAsked: opts.isRetry });
   } catch (err) {
     throw new PreSendPayoutError(err instanceof Error ? err.message : String(err), err);
   }
-  return targetQrRail.createQrPayout({ ref, phpAmount, qrString: p.qrphRaw });
+  return targetQrRail.createQrPayout({
+    ref,
+    phpAmount,
+    qrString: p.qrphRaw,
+    payeeName: p.payeeName,
+  });
 }
 
 /**

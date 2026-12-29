@@ -20,6 +20,7 @@ import { z } from "zod";
 import { isAssetEnabled } from "@/lib/assets";
 import { dec, phpToAsset, type Decimal } from "@/lib/money";
 import { withRetry } from "@/lib/retry";
+import { decodeQrph } from "@/server/qrph/decode";
 import { liveRates, type LiveRates } from "@/server/rates/live";
 import { paymongoBicFor } from "@/server/rails/paymongo-channels";
 import {
@@ -673,25 +674,39 @@ function createPaymongoClient(opts: ClientOpts) {
   return { call, getPayoutStatus, sendMoney, findTransferByReference, secretKey };
 }
 
+/** The account a code pays into, when the code can be read. */
+function accountOf(qrString: string): string | undefined {
+  try {
+    return decodeQrph(qrString).account;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createPaymongoQrRail(opts: ClientOpts = {}): QrPayoutRail {
   const { call, getPayoutStatus, sendMoney } = createPaymongoClient(opts);
 
   return {
-    async createQrPayout({ ref, phpAmount, qrString }) {
+    async createQrPayout({ ref, phpAmount, qrString, payeeName }) {
       const amount = toCentavos(phpAmount);
+      const sensitive = [qrString, payeeName, accountOf(qrString)].filter((v) => v != null);
       // No recovery lookup: a QR payout carries no reference_number to list by.
       const created = await sendMoney("paymongo.createQrPayout", async () =>
         executedSchema.parse(
-          await call("/v3/qr/mpm/execute", {
-            method: "POST",
-            // Same key on every retry, so a retried request cannot pay twice.
-            headers: { "Idempotency-Key": ref },
-            body: JSON.stringify({
-              qr_string: qrString,
-              amount,
-              metadata: { heypay_reference: ref },
-            }),
-          }),
+          await call(
+            "/v3/qr/mpm/execute",
+            {
+              method: "POST",
+              // Same key on every retry, so a retried request cannot pay twice.
+              headers: { "Idempotency-Key": ref },
+              body: JSON.stringify({
+                qr_string: qrString,
+                amount,
+                metadata: { heypay_reference: ref },
+              }),
+            },
+            { sensitive },
+          ),
         ),
       );
       return { payoutRef: created.data.transfer_id, raw: created.data as RailPayload };

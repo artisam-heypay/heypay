@@ -4,10 +4,11 @@
 // deposit stay on the main rail either way; only the peso payout differs.
 import "server-only";
 import { dec, type Decimal } from "@/lib/money";
+import { pesoSetting } from "@/server/peso-setting";
 import type { QrphDecoded } from "@/server/qrph/decode";
 import { rail } from "@/server/rails";
-import { mockQrRail } from "@/server/rails/mock";
-import { assertPaymongoKey, paymongoQrRail } from "@/server/rails/paymongo";
+import { mockProvider, mockQrRail } from "@/server/rails/mock";
+import { assertPaymongoKey, paymongoProvider, paymongoQrRail } from "@/server/rails/paymongo";
 import type { PayoutTracker, QrPayoutRail } from "@/server/rails/provider";
 import { isMainnet } from "@/server/stellar/horizon";
 
@@ -58,13 +59,20 @@ export function paysWithoutShop(kind: QrphDecoded["kind"]): boolean {
 
 /** The most one payment to an unregistered code may be. */
 export function unregisteredQrMaxPhp(): Decimal {
-  return dec(process.env.UNREGISTERED_QR_MAX_PHP?.trim() || DEFAULT_MAX_PHP);
+  return pesoSetting("UNREGISTERED_QR_MAX_PHP") ?? dec(DEFAULT_MAX_PHP);
 }
 
-export function qrRail(): QrPayoutRail {
+/**
+ * The rail that pays a code. `alreadyAsked` is a payout an earlier run asked for whose
+ * answer was lost. It may have been paid, so it is asked about again even after
+ * QR_PAYOUT_RAIL was cleared, on the QR side of the main rail.
+ */
+export function qrRail({ alreadyAsked = false } = {}): QrPayoutRail {
   const selected = selectedQrRail();
-  if (!selected) throw new Error("QR_PAYOUT_RAIL is not set");
-  return selected;
+  if (selected) return selected;
+  if (alreadyAsked && rail === paymongoProvider) return paymongoQrRail;
+  if (alreadyAsked && rail === mockProvider) return mockQrRail;
+  throw new Error("QR_PAYOUT_RAIL is not set");
 }
 
 /**

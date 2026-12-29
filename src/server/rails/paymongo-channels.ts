@@ -32,6 +32,12 @@ const INSTAPAY_BICS: Readonly<Record<string, string>> = {
   BDONETWORK: "ONNRPHM1XXX", // BDO Network Bank
 };
 
+/** The HeyPay bank code for a BIC, or null when HeyPay has no name for that bank. */
+export function bankCodeForBic(bic: string): string | null {
+  const full = bic.length === 8 ? `${bic}XXX` : bic;
+  return Object.keys(INSTAPAY_BICS).find((code) => INSTAPAY_BICS[code] === full) ?? null;
+}
+
 /** The InstaPay BIC for a HeyPay bank code, or null when PayMongo cannot pay it. */
 export function paymongoBicFor(bankCode: string): string | null {
   return Object.hasOwn(INSTAPAY_BICS, bankCode) ? INSTAPAY_BICS[bankCode]! : null;

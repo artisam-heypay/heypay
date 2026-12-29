@@ -9,6 +9,7 @@ import { PaymentStatus, type Prisma } from "@/generated/prisma/client";
 import { badRequest, conflict } from "@/lib/errors";
 import { dec, Decimal, displayPhp } from "@/lib/money";
 import { assertPilotAdmits } from "@/server/auth/pilot";
+import { pesoSetting } from "@/server/peso-setting";
 import { isMainnet } from "@/server/stellar/horizon";
 import type { TxClient } from "./state-machine";
 
@@ -21,12 +22,7 @@ const MAINNET_DEFAULTS = { PILOT_MAX_PAYMENT_PHP: "250", PILOT_MAX_USER_DAILY_PH
 const NOT_SPENT: PaymentStatus[] = [PaymentStatus.FAILED, PaymentStatus.CANCELLED];
 
 function limitFrom(name: keyof typeof MAINNET_DEFAULTS): Decimal | null {
-  const raw = (process.env[name] ?? "").trim().replace(/^["']+|["']+$/g, "");
-  if (!raw) return isMainnet() ? dec(MAINNET_DEFAULTS[name]) : null;
-  if (!/^\d{1,9}(\.\d{1,2})?$/.test(raw) || dec(raw).isZero()) {
-    throw new Error(`${name} must be a positive peso amount, such as 250 or 250.00`);
-  }
-  return dec(raw);
+  return pesoSetting(name) ?? (isMainnet() ? dec(MAINNET_DEFAULTS[name]) : null);
 }
 
 /** The limits in force; null where there is none. Throws when a value is not a peso amount. */

@@ -101,6 +101,8 @@ export interface QrPayoutRail extends PayoutTracker {
     ref: string;
     phpAmount: Decimal;
     qrString: string;
+    /** The name on the code, to keep it out of errors and logs. */
+    payeeName: string | null;
   }): Promise<PayoutResult>;
 }
 

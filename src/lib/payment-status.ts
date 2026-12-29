@@ -42,6 +42,9 @@ export function bankRefusedPayout(failureReason: string | null | undefined): boo
  */
 export const MANUAL_REVIEW_FAILURE_PREFIX = "manual_review:";
 
+/** Why "not paid" is refused until an admin says they looked at the payout provider. */
+export const PAYOUT_NOT_CHECKED_REASON = "payout_not_checked";
+
 export function isManualReviewFailureReason(reason: string | null | undefined): boolean {
   return typeof reason === "string" && reason.startsWith(MANUAL_REVIEW_FAILURE_PREFIX);
 }

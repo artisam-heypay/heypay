@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { personalQr, PERSONAL_CODES } from "../../helpers/qrph";
 import { Decimal } from "@/lib/money";
 import {
   assertPaymongoKey,
@@ -40,7 +41,12 @@ const headersOf = (c: Call) => c.init.headers as Record<string, string>;
 const rail = (fetchImpl: ReturnType<typeof fakeFetch>["fetchImpl"]) =>
   createPaymongoQrRail({ secretKey: SECRET, fetchImpl, retries: 1, retryBaseMs: 0 });
 
-const payout = { ref: "TXN-ABCD1234", phpAmount: new Decimal("150.50"), qrString: "000201QR" };
+const payout = {
+  ref: "TXN-ABCD1234",
+  phpAmount: new Decimal("150.50"),
+  qrString: "000201QR",
+  payeeName: "ANA TESTER",
+};
 
 describe("PayMongo QR rail", () => {
   it("pays the raw code in centavos with the reference as idempotency key", async () => {
@@ -70,6 +76,30 @@ describe("PayMongo QR rail", () => {
       PaymongoRequestError,
     );
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps who the code pays out of what PayMongo says about it", async () => {
+    const owner = { ...PERSONAL_CODES.gcash, name: "ANA TESTER" };
+    const qrString = personalQr(owner);
+    const { fetchImpl } = fakeFetch({
+      status: 400,
+      body: {
+        errors: [
+          {
+            code: "parameter_invalid",
+            detail: `${qrString} for Ana Tester, account ${owner.account}, is invalid`,
+          },
+        ],
+      },
+    });
+    const err = await rail(fetchImpl)
+      .createQrPayout({ ...payout, qrString })
+      .catch((e: Error) => e);
+    const { message } = err as Error;
+    expect(message).toContain("parameter_invalid");
+    for (const kept of [qrString, owner.account, /ana tester/i]) {
+      expect(message).not.toMatch(kept);
+    }
   });
 
   it("retries a 409 with the same key, since the first request may have gone through", async () => {

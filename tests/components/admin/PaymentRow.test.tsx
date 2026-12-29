@@ -109,6 +109,34 @@ describe("PaymentRow", () => {
     expect(screen.queryByText(/On hold/)).toBeNull();
   });
 
+  it("asks an admin to say they looked when HeyPay cannot look the payout up", async () => {
+    render(
+      <ul>
+        <PaymentRow row={{ ...row, failureReason: "manual_review:payout_ambiguous" }} />
+      </ul>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Merchant was not paid/i }));
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    const refused = { message: "Look for it first.", details: { reason: "payout_not_checked" } };
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: refused }), { status: 409 }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /confirm and refund/i }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: /I looked in PayMongo/i }));
+
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ status: "REFUND_PENDING" }), { status: 200 }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /confirm and refund/i }));
+    expect(await screen.findByText("Refunding")).toBeInTheDocument();
+    expect(fetch).toHaveBeenLastCalledWith(
+      "/api/admin/payments/p1/resolve",
+      expect.objectContaining({
+        body: JSON.stringify({ outcome: "not_paid", checkedAtRail: true }),
+      }),
+    );
+  });
+
   it("lets an admin accept the amount the merchant really got", async () => {
     render(
       <ul>

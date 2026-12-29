@@ -5,7 +5,11 @@ import { Icon, StatusBadge } from "@/components/ui";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { formatDayTime } from "@/lib/dates";
 import { dec, displayAssetShort, displayPhp } from "@/lib/money";
-import { isManualReviewFailureReason, MANUAL_REVIEW_FAILURE_PREFIX } from "@/lib/payment-status";
+import {
+  isManualReviewFailureReason,
+  MANUAL_REVIEW_FAILURE_PREFIX,
+  PAYOUT_NOT_CHECKED_REASON,
+} from "@/lib/payment-status";
 
 type Action = "retry" | "refund" | "paid" | "not_paid";
 
@@ -61,6 +65,8 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
   const [held, setHeld] = useState(isManualReviewFailureReason(row.failureReason));
   const [payoutRef, setPayoutRef] = useState("");
   const [paidPhp, setPaidPhp] = useState("");
+  const [mustCheck, setMustCheck] = useState(false);
+  const [checked, setChecked] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [pending, start] = useTransition();
 
@@ -96,6 +102,8 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
 
   function openDialog(kind: Action) {
     setDialogError(null);
+    setMustCheck(false);
+    setChecked(false);
     setDialog(kind);
   }
 
@@ -106,6 +114,7 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
           outcome: kind,
           ...(kind === "paid" && payoutRef.trim() && { payoutRef: payoutRef.trim() }),
           ...(kind === "paid" && paidPhp.trim() && { paidPhp: paidPhp.trim() }),
+          ...(kind === "not_paid" && checked && { checkedAtRail: true }),
         }
       : {};
     setDialogError(null);
@@ -139,6 +148,7 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
         // Keep the dialog open when resolving a held payment so the operator can fix input.
         if (resolving) {
           setDialogError(msg);
+          if (answer?.error?.details?.reason === PAYOUT_NOT_CHECKED_REASON) setMustCheck(true);
         } else {
           setNotice({ kind: "err", text: msg });
           setDialog(null);
@@ -385,6 +395,19 @@ export function PaymentRow({ row }: { row: PaymentRowData }) {
           <p role="alert" className="mt-stack-sm text-body-sm text-error">
             {dialogError}
           </p>
+        )}
+        {mustCheck && (
+          <label className="mt-stack-md flex min-h-11 items-start gap-stack-sm text-body-sm font-medium text-on-surface">
+            <input
+              type="checkbox"
+              checked={checked}
+              disabled={pending}
+              onChange={(e) => setChecked(e.target.checked)}
+              className="mt-0.5 size-5 shrink-0"
+            />
+            I looked in PayMongo for {phpDisplay} to {row.merchantName} around{" "}
+            {formatDayTime(row.createdAt)}, and no such transfer succeeded or is pending.
+          </label>
         )}
       </ConfirmDialog>
     </li>

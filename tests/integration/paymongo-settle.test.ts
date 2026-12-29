@@ -40,7 +40,7 @@ vi.mock("@/server/stellar/escrow", async (original) => ({
 }));
 
 import { POST } from "@/app/api/webhooks/paymongo/route";
-import { processSettleJob } from "@/server/queue/jobs/settle";
+import { processSettleJob, resolvePayoutManualReview } from "@/server/queue/jobs/settle";
 import { escrowJobId } from "@/server/stellar/escrow";
 
 const WEBHOOK_SECRET = "whsk_integration";
@@ -50,6 +50,8 @@ const transfers = new Map<string, Record<string, unknown>>();
 
 /** PayMongo turns down every scanned code, as it does an expired one. */
 let refusesCodes = false;
+/** PayMongo pays a scanned code, but its answer never arrives. */
+let losesAnswers = false;
 
 async function paymongoApi(url: string, init: RequestInit = {}): Promise<Response> {
   const { pathname } = new URL(url);
@@ -65,8 +67,12 @@ async function paymongoApi(url: string, init: RequestInit = {}): Promise<Respons
       const errors = [{ code: "qr_expired", detail: "The QR has expired." }];
       return Response.json({ errors }, { status: 400 });
     }
-    const id = `tr_${transfers.size + 1}`;
-    transfers.set(id, { ...sent, id, currency: "PHP", status: "pending", fee: 0 });
+    // PayMongo answers a repeated idempotency key with the payout it already made.
+    const ref = sent.metadata.heypay_reference;
+    const made = [...transfers.values()].find((t) => t.ref === ref);
+    const id = (made?.id as string) ?? `tr_${transfers.size + 1}`;
+    if (!made) transfers.set(id, { ...sent, ref, id, currency: "PHP", status: "pending", fee: 0 });
+    if (losesAnswers) return Response.json({}, { status: 502 });
     return Response.json({ data: { transfer_id: id, status: "pending" } }, { status: 201 });
   }
   const transfer = transfers.get(pathname.replace("/v2/transfers/", ""));
@@ -154,6 +160,7 @@ beforeEach(async () => {
   transfers.clear();
   emails.length = 0;
   refusesCodes = false;
+  losesAnswers = false;
   queued.length = 0;
   await resetDb();
 });
@@ -282,6 +289,47 @@ describe("a PayMongo payout to a personal code no shop owns", () => {
     await webhook("tr_1");
     await runQueue();
     expect((await read()).status).toBe("SETTLED");
+  });
+
+  it("still finds a payout whose answer was lost after the feature is turned off", async () => {
+    losesAnswers = true;
+    const { read } = await payoutAsked("personal code");
+    expect((await read()).payoutRef).toBeNull();
+
+    losesAnswers = false;
+    vi.stubEnv("QR_PAYOUT_RAIL", "");
+    transfers.get("tr_1")!.status = "succeeded";
+    await runQueue();
+    expect(await read()).toMatchObject({ status: "SETTLED", payoutRef: "tr_1" });
+    expect(transfers.size).toBe(1);
+    expect(escrow.refund).not.toHaveBeenCalled();
+  });
+
+  it("asks an admin to look at PayMongo before a payout it cannot look up is refunded", async () => {
+    losesAnswers = true;
+    const { read } = await payoutAsked("personal code");
+    const { id } = await read();
+    // Too long ago to ask again with the same idempotency key.
+    const longAgo = new Date(Date.now() - 21 * 60 * 60_000);
+    await db.payment.update({ where: { id }, data: { payoutRequestedAt: longAgo } });
+    await runQueue();
+    expect((await read()).failureReason).toMatch(/^manual_review:/);
+
+    const { user: admin } = await makePayer();
+    const answer = (checkedAtRail?: boolean) =>
+      resolvePayoutManualReview(id, { outcome: "not_paid", checkedAtRail }, { id: admin.id });
+    await expect(answer()).rejects.toMatchObject({
+      status: 409,
+      details: { reason: "payout_not_checked" },
+    });
+    await runQueue();
+    expect(escrow.refund).not.toHaveBeenCalled();
+
+    expect(await answer(true)).toBe("REFUND_PENDING");
+    const log = await db.auditLog.findFirstOrThrow({
+      where: { action: "payment.payout_manual_review_resolved", target: id },
+    });
+    expect(log.metadata).toMatchObject({ outcome: "not_paid", checkedAtRail: true });
   });
 
   it("sends nothing and refunds when the feature is turned off before the payout", async () => {
