@@ -246,15 +246,15 @@ describe("Google sign-in", () => {
     });
   });
 
-  describe("confirming it's you, before setting a password", () => {
+  describe("confirming it's you", () => {
     /** Ana signed in with Google yesterday, and has now gone to Google to confirm it's her. */
-    async function confirming(role: "PAYER" | "MERCHANT" = "PAYER") {
+    async function confirming(role: "PAYER" | "MERCHANT" = "PAYER", returnTo = "") {
       const user = await db.user.create({
         data: { username: "ana", email: "ana@example.com", googleSub: "google-sub-1", role },
       });
       await createSession(user.id, {});
       await db.session.updateMany({ data: { createdAt: new Date(Date.now() - 86_400_000) } });
-      await START(get("/api/auth/google/start?confirm=1"));
+      await START(get(`/api/auth/google/start?confirm=1&returnTo=${encodeURIComponent(returnTo)}`));
       const { state, nonce } = JSON.parse(cookieJar.get(OAUTH_COOKIE)!.value);
       const finish = (claims: Record<string, unknown> = {}) => {
         googleAnswers({ nonce, ...claims });
@@ -262,6 +262,23 @@ describe("Google sign-in", () => {
       };
       return { user, state, finish };
     }
+
+    it("returns to Send after confirmation", async () => {
+      const { finish } = await confirming("PAYER", "/payer/send");
+      expect((await finish()).headers.get("location")).toBe("/payer/send");
+    });
+
+    it.each([
+      ["PAYER", "/payer/send", "/payer/send?error=google_cancelled"],
+      ["PAYER", "//example.org", "/payer/settings?error=google_cancelled#password"],
+      ["MERCHANT", "/payer/send", "/merchant/settings?error=google_cancelled#password"],
+    ] as const)(
+      "restricts %s confirmation returns to known pages (%s)",
+      async (role, target, expected) => {
+        await confirming(role, target);
+        expect((await callback("error=access_denied")).headers.get("location")).toBe(expected);
+      },
+    );
 
     it.each([
       ["PAYER", "/payer/settings#password"],
