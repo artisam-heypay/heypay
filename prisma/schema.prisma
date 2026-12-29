@@ -47,6 +47,7 @@ enum WalletTxType {
   REFUND_CREDIT
   ADJUSTMENT
   SWAP // one asset converted into another inside the wallet (a path payment to itself)
+  TRANSFER // sent out of the wallet to an address the payer chose
 }
 
 enum FaucetClaimStatus {
@@ -169,6 +170,7 @@ model CustodialWallet {
   walletTxs          WalletTransaction[]
   balances           WalletBalance[]
   unconfirmedSwaps   UnconfirmedSwap[]
+  transfers          WalletTransfer[]
 }
 
 /// Per-asset balance for *issued* Stellar assets (USDC/USDT). Native XLM stays on
@@ -232,6 +234,35 @@ model UnconfirmedSwap {
   outcome    String?
 
   @@index([resolvedAt])
+}
+
+// A send of XLM or USDC out of the wallet to an address the payer chose: one row
+// per send, and the only record of what became of it. Written with its holds just
+// before it is sent; an open one keeps them until the reconcile job has looked its
+// hash up.
+model WalletTransfer {
+  id          String          @id @default(cuid())
+  walletId    String
+  wallet      CustodialWallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  // The client's id for one confirmed review: asked twice, it is sent once.
+  requestId   String
+  txHash      String          @unique
+  asset       PaymentAsset
+  amount      Decimal         @db.Decimal(20, 7)
+  heldFeeXlm  Decimal         @db.Decimal(20, 7)
+  feeXlm      Decimal?        @db.Decimal(20, 7) // what the network charged, once known
+  destination String // G...
+  memoType    String? // "text" or "id"
+  memo        String?
+  createdAt   DateTime        @default(now())
+  // Set once the holds are settled. `outcome` then says how: "sent", "failed"
+  // (in a ledger, only the fee went) or "expired" (in no ledger).
+  resolvedAt  DateTime?
+  outcome     String?
+
+  @@unique([walletId, requestId])
+  @@index([resolvedAt])
+  @@index([walletId, createdAt])
 }
 
 model Merchant {
