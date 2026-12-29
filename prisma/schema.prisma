@@ -271,6 +271,8 @@ model Merchant {
   payments          Payment[]
   apiKeys           MerchantApiKey[]
   checkouts         Checkout[]
+  webhookEndpoint   WebhookEndpoint?
+  webhookDeliveries WebhookDelivery[]
   @@index([status])
 }
 
@@ -320,6 +322,67 @@ model Checkout {
   payments       Payment[]
   @@unique([merchantId, mode, idempotencyKey])
   @@index([merchantId, orderRef])
+}
+
+// Where a merchant's own server is told about its payments. One per merchant.
+model WebhookEndpoint {
+  merchantId  String   @id
+  merchant    Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  url         String
+  secretEnc   String                    // the signing secret, envelope-encrypted
+  secretLast4 String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+enum WebhookEventType {
+  PAYMENT_PAID
+  PAYMENT_REFUNDED
+  PAYMENT_FAILED
+  TEST
+}
+
+enum WebhookDeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED
+}
+
+// One event for a merchant's server, written in the same transaction as the
+// payment's status, so neither exists without the other. The worker sends it
+// (server/queue/jobs/deliver-webhook.ts), and this row is all it remembers.
+model WebhookDelivery {
+  id            String                @id     // evt_ + 24 hex, sent as X-HeyPay-Event-Id
+  merchantId    String
+  merchant      Merchant              @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  paymentId     String?                       // null for a test event
+  payment       Payment?              @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  type          WebhookEventType
+  // The exact JSON sent. Written at the first attempt, then reused as it is.
+  body          String?
+  status        WebhookDeliveryStatus @default(PENDING)
+  attemptCount  Int                   @default(0)
+  maxAttempts   Int                           // a failure at this attempt is final
+  // When the next attempt is due. While one is running, when it counts as lost.
+  nextAttemptAt DateTime?
+  deliveredAt   DateTime?
+  createdAt     DateTime              @default(now())
+  attempts      WebhookAttempt[]
+  @@unique([paymentId, type])
+  @@index([status, nextAttemptAt])
+  @@index([merchantId, createdAt])
+}
+
+model WebhookAttempt {
+  id         String          @id @default(cuid())
+  deliveryId String
+  delivery   WebhookDelivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  number     Int
+  statusCode Int?                             // null when no answer came
+  error      String?                          // why it failed, as the merchant reads it
+  durationMs Int
+  createdAt  DateTime        @default(now())
+  @@unique([deliveryId, number])
 }
 
 model ExchangeRateSnapshot {
@@ -402,6 +465,7 @@ model Payment {
   merchantEmailedAt DateTime?
 
   events            PaymentEvent[]
+  webhookDeliveries WebhookDelivery[]
   @@index([payerId, createdAt])
   @@index([merchantId, createdAt])
   @@index([checkoutId])
