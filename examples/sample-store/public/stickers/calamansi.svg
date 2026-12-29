@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 340">
+  <defs>
+    <filter id="lift" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="5" stdDeviation="4" flood-color="#35102e" flood-opacity=".3" />
+    </filter>
+    <radialGradient id="peel" cx=".36" cy=".3" r=".8">
+      <stop offset="0" stop-color="#8ccb3f" />
+      <stop offset=".5" stop-color="#4f9f32" />
+      <stop offset="1" stop-color="#256b2b" />
+    </radialGradient>
+    <radialGradient id="flesh" cx="0" cy="0" r="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffe88a" />
+      <stop offset=".65" stop-color="#fbc23c" />
+      <stop offset="1" stop-color="#f09a22" />
+    </radialGradient>
+    <g id="shape">
+      <circle cx="138" cy="176" r="96" />
+      <path d="M150 88C168 40 226 18 296 40C278 92 222 116 150 88Z" />
+      <path d="M140 88C112 72 72 66 44 38C88 14 138 36 150 86Z" />
+      <circle cx="238" cy="220" r="86" />
+    </g>
+    <g id="wedge">
+      <path d="M0 -9C10 -24 24 -46 25 -61C14 -72 -14 -72 -25 -61C-24 -46 -10 -24 0 -9Z" fill="url(#flesh)" />
+      <path d="M-13 -58C-12 -46 -7 -34 -3 -24M2 -62C2 -50 2 -40 1 -29M14 -57C12 -46 8 -38 5 -29" fill="none" stroke="#fff2b8" stroke-width="2.6" stroke-linecap="round" opacity=".75" />
+    </g>
+    <path id="seed" d="M0 -9C6 -3 6 7 0 9C-6 7 -6 -3 0 -9Z" fill="#f6efd2" stroke="#8a6a24" stroke-width="2" />
+  </defs>
+  <use href="#shape" fill="#fff" stroke="#fff" stroke-width="30" stroke-linejoin="round" filter="url(#lift)" />
+
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <circle cx="138" cy="176" r="93" fill="url(#peel)" stroke="#17401f" stroke-width="6" />
+    <path d="M62 214C84 262 140 278 186 250C158 262 98 258 62 214Z" fill="#1b5526" opacity=".55" />
+    <g fill="#2f7a2c" opacity=".7">
+      <circle cx="80" cy="190" r="3" /><circle cx="98" cy="214" r="3" /><circle cx="122" cy="232" r="3" />
+      <circle cx="104" cy="178" r="2.6" /><circle cx="126" cy="202" r="2.6" /><circle cx="70" cy="160" r="2.6" />
+      <circle cx="142" cy="150" r="2.6" /><circle cx="172" cy="122" r="3" /><circle cx="196" cy="142" r="2.6" />
+      <circle cx="118" cy="154" r="2.4" /><circle cx="160" cy="246" r="2.6" /><circle cx="152" cy="124" r="2.4" />
+    </g>
+    <path d="M74 148C80 126 94 110 114 104" fill="none" stroke="#eaf8c4" stroke-width="11" />
+    <circle cx="70" cy="170" r="5" fill="#eaf8c4" />
+
+    <path d="M150 88C168 40 226 18 296 40C278 92 222 116 150 88Z" fill="#3f9a45" stroke="#17401f" stroke-width="6" />
+    <path d="M154 86C200 84 250 66 290 42C272 90 220 112 154 86Z" fill="#27733a" />
+    <path d="M156 85C202 82 248 66 288 43M190 82L202 56M218 75L236 46M206 80L226 92M236 68L256 76" fill="none" stroke="#a9dd84" stroke-width="3.4" />
+    <path d="M140 88C112 72 72 66 44 38C88 14 138 36 150 86Z" fill="#5db24a" stroke="#17401f" stroke-width="6" />
+    <path d="M140 84C116 62 84 48 50 39C90 20 132 40 145 82Z" fill="#8bcf5e" />
+    <path d="M142 84C116 62 84 48 50 39M112 63L108 38M90 53L88 35M104 58L82 58" fill="none" stroke="#2f7f38" stroke-width="3.4" />
+    <path d="M138 92C140 84 144 78 142 66" fill="none" stroke="#17401f" stroke-width="13" />
+    <path d="M138 92C140 84 144 78 142 66" fill="none" stroke="#8a6a3a" stroke-width="5" />
+    <path d="M122 98C130 88 152 86 160 98C150 104 132 104 122 98Z" fill="#7bb84a" stroke="#17401f" stroke-width="5" />
+
+    <circle cx="238" cy="220" r="83" fill="#4f9f32" stroke="#17401f" stroke-width="6" />
+    <circle cx="238" cy="220" r="74" fill="#d9e88a" />
+    <circle cx="238" cy="220" r="69.5" fill="#fffbe2" />
+    <g transform="translate(238 220) scale(.94)">
+      <use href="#wedge" transform="rotate(12)" />
+      <use href="#wedge" transform="rotate(57)" />
+      <use href="#wedge" transform="rotate(102)" />
+      <use href="#wedge" transform="rotate(147)" />
+      <use href="#wedge" transform="rotate(192)" />
+      <use href="#wedge" transform="rotate(237)" />
+      <use href="#wedge" transform="rotate(282)" />
+      <use href="#wedge" transform="rotate(327)" />
+      <use href="#seed" transform="rotate(57) translate(0 -30)" />
+      <use href="#seed" transform="rotate(192) translate(2 -34)" />
+      <use href="#seed" transform="rotate(282) translate(-1 -29)" />
+    </g>
+    <path d="M176 196C182 176 196 162 212 156" fill="none" stroke="#fff" stroke-width="7" opacity=".85" />
+  </g>
+</svg>

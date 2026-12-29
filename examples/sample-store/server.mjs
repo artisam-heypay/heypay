@@ -78,6 +78,7 @@ export function createStore({ config, views, items, log = console.log }) {
   const api = merchant(config, orders);
   const canOrder = rateLimit(40, 10, 60_000);
   const canRefresh = rateLimit(30, 1, 30_000);
+  const testMode = config.mode === "TEST";
   const pending = new Map();
 
   if (!config.apiKey) log("Set HEYPAY_API_KEY in .env and restart to take orders.");
@@ -102,7 +103,8 @@ export function createStore({ config, views, items, log = console.log }) {
       res.writeHead(status, { "Content-Type": type });
       res.end(body);
     };
-    const message = (status, title, message) => send(status, views.messagePage({ title, message }));
+    const message = (status, title, message) =>
+      send(status, views.messagePage({ title, message, testMode }));
     const missing = () => message(404, "Page not found", "Check the address and try again.");
     const wrongMethod = (method) => {
       res.setHeader("Allow", method);
@@ -130,7 +132,7 @@ export function createStore({ config, views, items, log = console.log }) {
       if (req.method !== "GET") return wrongMethod("GET");
       return path === "/health"
         ? send(200, "ok", "text/plain")
-        : send(200, views.storePage({ items }));
+        : send(200, views.storePage({ items, testMode }));
     }
 
     const match = /^\/orders\/(TS-[0-9A-HJKMNP-TV-Z]{8})(?:\/(status|checkout))?$/.exec(path);
@@ -180,7 +182,7 @@ export function createStore({ config, views, items, log = console.log }) {
       : order.status === "NEW"
         ? "We could not start your payment. Please try again."
         : null;
-    return send(200, views.orderPage({ order, item, problem, testMode: config.mode === "TEST" }));
+    return send(200, views.orderPage({ order, item, problem, testMode }));
   }
 
   const server = createServer(

@@ -1,5 +1,6 @@
 /** What an order can be. NEW has no HeyPay checkout yet; the others are HeyPay's own checkout statuses. */
-export type OrderStatus = "NEW" | "OPEN" | "PROCESSING" | "PAID" | "REFUNDED" | "FAILED" | "EXPIRED";
+export type OrderStatus =
+  "NEW" | "OPEN" | "PROCESSING" | "PAID" | "REFUNDED" | "FAILED" | "EXPIRED";
 
 export type Item = {
   id: string;
@@ -32,8 +33,8 @@ export type Order = {
 
 /** src/views.mjs: every function returns a whole HTML document. */
 export type Views = {
-  storePage(p: { items: Item[] }): string;
+  storePage(p: { items: Item[]; testMode: boolean }): string;
   /** `problem` is a sentence for the customer, shown when making the checkout failed. */
   orderPage(p: { order: Order; item: Item; problem?: string | null; testMode: boolean }): string;
-  messagePage(p: { title: string; message: string }): string;
+  messagePage(p: { title: string; message: string; testMode: boolean }): string;
 };
