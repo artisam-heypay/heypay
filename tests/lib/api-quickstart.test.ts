@@ -158,6 +158,17 @@ describe("the quick start's requests", () => {
     expect(printed).toBe("1042 20.00 OPEN");
   });
 
+  it("sends nothing when a shop imports the files", async () => {
+    writeFileSync(
+      join(dir, "shop.mjs"),
+      `import { createCheckout } from "./create-checkout.mjs";
+       import { getCheckout } from "./check-order.mjs";
+       console.log(typeof createCheckout, typeof getCheckout);`,
+    );
+    const out = await run(process.execPath, ["--import", "./stub.mjs", "shop.mjs"], {});
+    expect(out.trim()).toBe("function function");
+  });
+
   it("stops with HeyPay's own words when the request is refused", async () => {
     const body = { error: { code: "UNAUTHORIZED", message: "This API key is not valid." } };
     const refused = { status: 401, body };
@@ -316,6 +327,22 @@ describe("the quick start's webhook server", () => {
     expect(await post(failed("OPEN"))).toBe(204);
     expect(await post(failed("FAILED"))).toBe(204);
     expect(printed.match(/Order 1042 is \w+/g)).toEqual(["Order 1042 is PAID"]);
+  });
+
+  it.each(["FAILED", "REFUNDED"])("takes a payment that comes after %s", async (status) => {
+    const type = `payment.${status.toLowerCase()}`;
+    expect(await post(about({ type }, { checkoutStatus: status }, { status }))).toBe(204);
+    expect(await post(paid)).toBe(204);
+    expect(printed.match(/Order 1042 is \w+/g)).toEqual([
+      `Order 1042 is ${status}`,
+      "Order 1042 is PAID",
+    ]);
+  });
+
+  it("hangs up on a body far too long to be from HeyPay, and stays up", async () => {
+    const huge = { sent: () => "x".repeat(5_000_000) };
+    await expect(post(paid, huge)).rejects.toThrow("fetch failed");
+    expect(await post(paid)).toBe(204);
   });
 
   it("never takes a refund for a payment", async () => {

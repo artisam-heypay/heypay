@@ -94,8 +94,11 @@ export async function createCheckout(order) {
   return answer;
 }
 
-const checkout = await createCheckout({ id: "1042", total: "20.00" });
-console.log(checkout.id, checkout.status, checkout.payUrl);
+// Only when you run this file, not when your shop imports it.
+if (process.argv[1] === import.meta.filename) {
+  const checkout = await createCheckout({ id: "1042", total: "20.00" });
+  console.log(checkout.id, checkout.status, checkout.payUrl);
+}
 ```
 
 ```sh Terminal
@@ -158,7 +161,7 @@ The function depends on four rules. Keep them if you write it in another languag
 
 ### Handle the event
 
-This server receives the webhook and updates one order. It keeps the order in memory so that you can run it now. Put your own database in its place.
+This server receives the webhook and updates one order. It keeps the order in memory so that you can run it now. To try it with a real payment, put in the `id`, amount, and mode of your own checkout. In your shop, use your database instead.
 
 ```js webhook.mjs
 import { createServer } from "node:http";
@@ -188,7 +191,8 @@ function handle(event) {
   if (!matches) return console.log(`${event.type} ${payment.reference} is not for an order here`);
 
   const isOver = (status) => !["OPEN", "PROCESSING"].includes(status);
-  if (isOver(order.status) || !isOver(checkoutStatus)) return;
+  if (order.status === "PAID" || !isOver(checkoutStatus)) return;
+  if (isOver(order.status) && checkoutStatus !== "PAID") return;
   order.status = checkoutStatus;
   console.log(`Order ${payment.orderRef} is ${order.status}`);
 }
@@ -197,7 +201,12 @@ const server = createServer(async (req, res) => {
   if (req.method !== "POST" || req.url !== "/heypay") return res.writeHead(404).end();
   try {
     const chunks = [];
-    for await (const chunk of req) chunks.push(chunk);
+    let size = 0;
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > 64 * 1024) return req.destroy(); // Far too long to be from HeyPay.
+      chunks.push(chunk);
+    }
     const event = verifyHeyPay(Buffer.concat(chunks), req.headers["x-heypay-signature"], secret);
     if (!event) return res.writeHead(401).end();
 
@@ -219,7 +228,7 @@ Deliver the order when its status becomes `PAID`, and at no other time. Before t
 
 - **It skips an event that it already handled.** It uses the `id` in the signed body. Never use the `X-HeyPay-Event-Id` header for this check, because the signature does not cover the header and anyone can change it.
 - **The payment matches the order.** `checkoutId`, `amountPhp`, and `mode` must be the ones that you saved. Without this check, a test payment or a payment for a cheaper order could mark this one as paid.
-- **A late event does not change an order that is over.** `PAID`, `REFUNDED`, `FAILED`, and `EXPIRED` are final.
+- **A late event does not undo a payment.** An order that is `PAID` stays `PAID`. An order that you closed as `EXPIRED`, `FAILED`, or `REFUNDED` changes only when a `payment.paid` event for the same checkout comes after all.
 
 This is what the body of a `payment.paid` event looks like. The transaction links are cut short.
 
@@ -273,7 +282,7 @@ cloudflared tunnel --url http://localhost:4000
 
 1. In HeyPay, open **Settings**, then **For developers (API keys and webhooks)**.
 2. Under **Webhooks**, enter the address of your server with `/heypay` at the end, and select **Save address**.
-3. Copy the signing secret into `.env`. HeyPay shows it only once.
+3. Copy the signing secret into `.env`. HeyPay shows it only once, when you save your first address. A later address keeps the same secret. If you lost it, select **Replace secret**.
 4. Start the server in a second terminal with the next command.
 5. Back in Settings, select **Send test event**.
 
@@ -286,7 +295,7 @@ Your terminal prints the message from the test event, and the event becomes **De
 ## Retries, repeats, and order
 
 - **Answer within 10 seconds.** Any 2xx status means that you have the event. Do slow work, such as sending an email, after you answer.
-- **HeyPay tries 6 times.** After a failed try it waits 30 seconds, then 2 minutes, 10 minutes, 1 hour, and 6 hours. A redirect counts as a failure. After the last try, select **Retry** next to the event in Settings.
+- **HeyPay tries 6 times.** After a failed try it waits 30 seconds, then 2 minutes, 10 minutes, 1 hour, and 6 hours. A redirect counts as a failure. After the last try, select **Retry** next to the event in Settings. A test event is tried only once.
 - **An event can come more than once.** The `id` and the body stay the same. Each try has a new signature with the time of that try.
 - **Events can come out of order.** An old event that is tried again can arrive after a newer one.
 - **`payment.failed` does not always end the order.** The customer can try again while `checkoutStatus` is `OPEN`.
@@ -295,7 +304,7 @@ Your terminal prints the message from the test event, and the event becomes **De
 
 ## Check an order yourself
 
-Ask HeyPay when the order is still open after `expiresAt`, or when your server was offline.
+Ask HeyPay when the order is still open after `expiresAt`, or when your server was offline. Use the `id` that you got when you created the checkout, in place of the one in these commands.
 
 ```sh Terminal
 . ./.env
@@ -315,8 +324,10 @@ export async function getCheckout(id) {
   return answer;
 }
 
-const checkout = await getCheckout(process.argv[2]);
-console.log(checkout.orderRef, checkout.amountPhp, checkout.status);
+if (process.argv[1] === import.meta.filename) {
+  const checkout = await getCheckout(process.argv[2]);
+  console.log(checkout.orderRef, checkout.amountPhp, checkout.status);
+}
 ```
 
 ```sh Terminal

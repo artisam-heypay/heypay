@@ -79,5 +79,5 @@ A new tunnel gets a new address. Save the new address in HeyPay before testing a
 
 Before taking customer orders, replace the catalog and add customer authentication and order access checks.
 Fulfill each paid order once, even when a webhook arrives twice. Use a permanent HTTPS address and store secrets with your host.
-Back up the database. For Railway, run one replica and mount a persistent volume at `DATA_DIR`, which defaults to `./data`.
+The demo deletes orders that nobody paid after two days. Back up the database. For Railway, run one replica and mount a persistent volume at `DATA_DIR`, which defaults to `./data`.
 If you need multiple replicas, share the database and rate limits across them.
