@@ -155,6 +155,10 @@ export function WebhooksCard(initial: {
   const remove = () =>
     run("address", async () => {
       await callApi(API, "DELETE");
+      // Nothing is coming any more: what was waiting has failed, and the list says so.
+      following.current++;
+      waiting.current.clear();
+      await reload().catch(() => []);
       setEndpoint(null);
       setUrl("");
       setSecret(null);

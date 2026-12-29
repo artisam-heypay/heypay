@@ -243,6 +243,24 @@ describe("WebhooksCard", () => {
     expect(screen.getByText("Delivered. Your server answered 200.")).toBeInTheDocument();
   });
 
+  it("stops looking once the address is removed, and shows what was waiting as failed", async () => {
+    vi.useFakeTimers();
+    const test = event("evt_9", { type: "webhook.test", about: null, ...sending });
+    routes[`POST ${API}/test`] = () => ({ body: { delivery: test } });
+    routes[`DELETE ${API}`] = () => ({ body: { ok: true } });
+    routes[`GET ${API}/deliveries`] = () => ({ body: page([{ ...test, status: "FAILED" }]) });
+    open();
+    await act(async () => press("Send test event"));
+    press("Remove address");
+    await act(async () => press("Stop sending"));
+    expect(screen.getByRole("listitem")).toHaveTextContent("Failed");
+    const looks = calls.length;
+    await second();
+    await second();
+    expect(calls).toHaveLength(looks);
+    expect(screen.getByText("Address removed.")).toBeInTheDocument();
+  });
+
   it("adds older events below", async () => {
     routes[`GET ${API}/deliveries`] = () => ({ body: page([event("evt_1")]) });
     open([event("evt_2")], "evt_2");
