@@ -80,14 +80,20 @@ async function shop(t, env = {}) {
       ),
     );
   });
-  const config = readConfig({
+  const settings = {
     HEYPAY_API_KEY: key,
     HEYPAY_WEBHOOK_SECRET: secret,
     HEYPAY_API_URL: await listen(fake),
     DATA_DIR: dataDir,
     ...env,
-  });
-  const start = () => createStore({ config, items, views, log: (line) => logs.push(line) });
+  };
+  const start = (changes) =>
+    createStore({
+      config: readConfig({ ...settings, ...changes }),
+      items,
+      views,
+      log: (line) => logs.push(line),
+    });
   let server = start();
   let base = await listen(server);
   t.after(async () => {
@@ -122,9 +128,9 @@ async function shop(t, env = {}) {
     return get("/webhooks/heypay", { method: "POST", headers, body: options.body ?? body });
   }
 
-  async function restart() {
+  async function restart(changes) {
     await close(server);
-    server = start();
+    server = start(changes);
     base = await listen(server);
   }
   return { get, page, buy, order, webhook, restart, fake, checkouts, calls, logs, dataDir, base };
@@ -362,21 +368,130 @@ test("all routes set security headers and block traversal and cross-site forms",
   assert.equal((await s.get("/orders", { method: "POST", body: "x".repeat(4097) })).status, 413);
 });
 
-test("outside Railway, changing X-Real-IP cannot bypass ten orders per minute", async (t) => {
+test("outside Railway, changing X-Real-IP cannot bypass five orders per minute", async (t) => {
   const s = await shop(t, { HEYPAY_API_KEY: "" });
-  for (let i = 0; i < 11; i++) {
-    assert.equal((await s.buy({ "X-Real-IP": "192.0.2." + i })).status, i < 10 ? 303 : 429);
+  for (let i = 0; i < 6; i++) {
+    assert.equal((await s.buy({ "X-Real-IP": "192.0.2." + i })).status, i < 5 ? 303 : 429);
   }
 });
 
-test("Railway limits all visitors to 40 orders and 30 checkout reads per minute", async (t) => {
+test("Railway limits all visitors to 40 orders per minute", async (t) => {
   const s = await shop(t, { RAILWAY_ENVIRONMENT: "test" });
   for (let i = 0; i < 41; i++) {
-    const res = await s.buy({ "X-Real-IP": "192.0.2." + i });
-    assert.equal(res.status, i < 40 ? 303 : 429);
-    if (i < 40) await s.get(res.headers.get("location") + "/status");
+    assert.equal((await s.buy({ "X-Real-IP": "192.0.2." + i })).status, i < 40 ? 303 : 429);
   }
-  assert.equal(s.calls.filter((call) => call.path.startsWith("/v1/checkouts/")).length, 30);
+});
+
+test("all the IPv6 addresses of one network count as one visitor", async (t) => {
+  const s = await shop(t, { RAILWAY_ENVIRONMENT: "test" });
+  const statuses = [];
+  for (const end of [":1", ":2", "a:b:c:d", ":ffff", "0:0:0:9", ":3"]) {
+    statuses.push((await s.buy({ "X-Real-IP": "2001:db8:0:7:" + end })).status);
+  }
+  assert.deepEqual(statuses, [303, 303, 303, 303, 303, 429]);
+  assert.equal((await s.buy({ "X-Real-IP": "2001:db8::7" })).status, 303);
+  assert.equal((await s.buy({ "X-Real-IP": "2001:db8:0:8::1" })).status, 303);
+});
+
+test("one visitor with many old orders cannot stop the checks of a paid order", async (t) => {
+  const s = await shop(t, { RAILWAY_ENVIRONMENT: "test" });
+  const paths = [];
+  for (let i = 0; i < 31; i++) {
+    const res = await s.buy({ "X-Real-IP": "192.0.2." + i });
+    paths.push(res.headers.get("location"));
+  }
+  const bought = paths.pop();
+  const stranger = { headers: { "X-Real-IP": "198.51.100.1" } };
+  for (const path of paths) await s.get(path + "/status", stranger);
+  assert.equal(s.calls.filter((call) => call.path.startsWith("/v1/checkouts/")).length, 10);
+
+  Object.assign(s.checkouts.get("chk_" + bought.slice(8)), { status: "PAID" });
+  await eventually(async () => (await s.page(bought)).order.status === "PAID");
+});
+
+test("orders that nobody paid are removed after two days, and paid ones stay", async (t) => {
+  const s = await shop(t);
+  const [unpaid, sold] = [await s.order(), await s.order()];
+  await s.webhook(paid(sold));
+  const db = new DatabaseSync(join(s.dataDir, "orders.sqlite"));
+  const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString();
+  db.prepare("UPDATE orders SET body = json_set(body, '$.createdAt', ?)").run(threeDaysAgo);
+  db.close();
+  const recent = await s.order();
+  assert.equal((await s.get(unpaid)).status, 404);
+  assert.equal((await s.page(sold)).order.status, "PAID");
+  assert.equal((await s.page(recent)).order.status, "OPEN");
+});
+
+test("an event that comes before its checkout is saved is asked for again", async (t) => {
+  const s = await shop(t);
+  s.fake.down = true;
+  const path = await s.order();
+  const event = paid(path);
+  assert.equal((await s.webhook(event)).status, 503);
+  s.fake.down = false;
+  await s.get(path + "/checkout", { method: "POST" });
+  assert.equal((await s.webhook(event)).status, 200);
+  assert.equal((await s.page(path)).order.status, "PAID");
+});
+
+test("an old failure does not reopen an order that is being paid again", async (t) => {
+  const s = await shop(t);
+  const path = await s.order();
+  const [checkout] = s.checkouts.values();
+  checkout.status = "PROCESSING";
+  await eventually(async () => (await s.page(path)).order.status === "PROCESSING");
+  const failed = paid(path);
+  failed.type = "payment.failed";
+  failed.data.payment.status = "FAILED";
+  failed.data.checkoutStatus = "OPEN";
+  assert.equal((await s.webhook(failed)).status, 200);
+  assert.equal((await s.page(path)).order.status, "PROCESSING");
+});
+
+test("a payment that contradicts its checkout never makes the order Paid", async (t) => {
+  const s = await shop(t);
+  const path = await s.order();
+  const [checkout] = s.checkouts.values();
+  s.fake.payment = { ...paid(path).data.payment, status: "FAILED" };
+  Object.assign(checkout, { status: "PAID", paymentId: "pay_1", escrow: { release: transaction } });
+  await s.page(path);
+  await eventually(() => /confirm checkout/.test(s.logs.at(-1)));
+  assert.equal((await s.page(path)).order.status, "OPEN");
+});
+
+test("a reference that comes after the proof is added to the order", async (t) => {
+  const s = await shop(t);
+  const path = await s.order();
+  const [checkout] = s.checkouts.values();
+  Object.assign(checkout, { status: "PAID", escrow: { release: transaction } });
+  await eventually(async () => (await s.page(path)).order.status === "PAID");
+  assert.equal((await s.page(path)).order.payment.reference, null);
+  await s.webhook(paid(path));
+  assert.deepEqual((await s.page(path)).order.payment, {
+    reference: "TXN-ABC",
+    proof: { kind: "release", ...transaction },
+  });
+});
+
+test("an order keeps the mode of its checkout when the store gets another key", async (t) => {
+  const s = await shop(t);
+  const path = await s.order();
+  await s.restart({ HEYPAY_API_KEY: "hp_test_sample" });
+  const page = await s.page(path);
+  assert.equal(page.testMode, false);
+  assert.equal(s.calls.length, 1);
+  await s.webhook(paid(path));
+  assert.equal((await s.page(path)).order.status, "PAID");
+});
+
+test("an order whose time is over is checked before the page shows", async (t) => {
+  const s = await shop(t);
+  s.fake.override = { expiresAt: new Date(Date.now() + 50).toISOString() };
+  const path = await s.order();
+  s.checkouts.values().next().value.status = "EXPIRED";
+  await delay(60);
+  assert.equal((await s.page(path)).order.status, "EXPIRED");
 });
 
 test("proof can arrive late, and failed and refunded orders only advance", async (t) => {

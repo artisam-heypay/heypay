@@ -19,9 +19,10 @@ function makeOrder(changes = {}) {
     createdAt: "2026-12-30T07:30:00.000Z",
     checkout: {
       id: "chk_9f2c4e6a8b0d1f3e5a7c",
+      mode: "LIVE",
       payUrl: "https://app.example.com/pay/chk_9f2c4e6a8b0d1f3e5a7c",
       qrDataUrl: "data:image/png;base64,iVBORw0KGgo=",
-      expiresAt: "2026-12-30T07:45:00.000Z",
+      expiresAt: "2099-12-30T07:45:00.000Z",
     },
     payment: null,
     eventId: null,
@@ -72,7 +73,7 @@ test("an open order can be paid by link or by QR code", () => {
   assert.match(page, /href="https:\/\/app\.example\.com\/pay\/[^"]+"[^>]*rel="noopener"/);
   assert.match(page, />Pay with HeyPay<\/a/);
   assert.match(page, /src="data:image\/png;base64,iVBORw0KGgo="/);
-  assert.match(page, /datetime="2026-12-30T07:45:00\.000Z"/);
+  assert.match(page, /datetime="2099-12-30T07:45:00\.000Z"/);
   assert.match(page, /3:45\sPM \(Philippine time\)/);
   assert.ok(page.indexOf("Pay with HeyPay</a") < page.indexOf("<figure>"));
 });
@@ -218,4 +219,11 @@ test("a store with a test key never says that payments are real money", () => {
     assert.match(page, /Orders here are tests/);
     assert.doesNotMatch(page, /Payments are real money/);
   }
+});
+
+test("an order whose time to pay is over never offers to pay", () => {
+  const page = render({ checkout: makeCheckout({ expiresAt: "2020-01-01T00:00:00.000Z" }) });
+  assert.match(page, /The time to pay has ended/);
+  assert.match(page, /asking HeyPay if your payment arrived/);
+  assert.doesNotMatch(page, /Pay with HeyPay|data:image/);
 });

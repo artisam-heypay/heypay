@@ -20,7 +20,14 @@ export type Order = {
   status: OrderStatus;
   createdAt: string;
   /** Null until HeyPay made the checkout. */
-  checkout: { id: string; payUrl: string; qrDataUrl: string; expiresAt: string } | null;
+  checkout: {
+    id: string;
+    /** The kind of key that made it. The store may run with another key by now. */
+    mode: "LIVE" | "TEST";
+    payUrl: string;
+    qrDataUrl: string;
+    expiresAt: string;
+  } | null;
   /** The payment that decided the status, or null. */
   payment: {
     reference: string | null;

@@ -47,6 +47,7 @@ export function merchant(config, orders) {
   /** @param {Order} order */
   async function checkout(order) {
     const previous = order.checkout;
+    if (previous && previous.mode !== config.mode) return; // This key cannot read it.
     const data = previous
       ? await request("checkouts/" + encodeURIComponent(previous.id))
       : await request("checkouts", order);
@@ -69,19 +70,20 @@ export function merchant(config, orders) {
       data.paymentId &&
       ["PAID", "REFUNDED"].includes(data.status)
     ) {
-      try {
-        const payment = await request("payments/" + encodeURIComponent(data.paymentId));
-        if (
-          matches(order, payment) &&
-          payment.id === data.paymentId &&
-          payment.checkoutId === data.id &&
-          payment.status === data.status
-        ) {
-          reference = payment.reference;
-        }
-      } catch {
-        // The checkout alone confirms settlement, even when the reference is unavailable.
+      // The checkout alone confirms settlement, even when the payment cannot be read.
+      const payment = await request("payments/" + encodeURIComponent(data.paymentId)).catch(
+        () => null,
+      );
+      if (
+        payment &&
+        (!matches(order, payment) ||
+          payment.id !== data.paymentId ||
+          payment.checkoutId !== data.id ||
+          payment.status !== data.status)
+      ) {
+        throw new Error("The payment does not match this checkout.");
       }
+      reference = payment?.reference ?? null;
     }
 
     // A webhook may have arrived while the request was in flight.
@@ -92,8 +94,8 @@ export function merchant(config, orders) {
       eventId: null,
     });
     if (updated === current) return;
-    const { id, payUrl, qrDataUrl, expiresAt } = data;
-    orders.put({ ...updated, checkout: { id, payUrl, qrDataUrl, expiresAt } });
+    const { id, mode, payUrl, qrDataUrl, expiresAt } = data;
+    orders.put({ ...updated, checkout: { id, mode, payUrl, qrDataUrl, expiresAt } });
   }
 
   function applyEvent(event) {
@@ -101,19 +103,24 @@ export function merchant(config, orders) {
     if (!["payment.paid", "payment.refunded", "payment.failed"].includes(event.type)) {
       return "ignored unknown event type";
     }
-    if (!config.mode || event.mode !== config.mode) return "ignored wrong mode";
     const { payment, checkoutStatus } = event.data ?? {};
     if (!payment?.checkoutId) return "ignored payment without a checkout";
     const order = typeof payment.orderRef === "string" && orders.get(payment.orderRef);
     if (!order?.checkout || order.checkout.id !== payment.checkoutId || !matches(order, payment)) {
       return "ignored unknown checkout or mismatched order or amount";
     }
+    if (event.mode !== order.checkout.mode) return "ignored wrong mode";
     if (
       typeof payment.status !== "string" ||
       event.type !== "payment." + payment.status.toLowerCase() ||
       (["PAID", "REFUNDED"].includes(checkoutStatus) && checkoutStatus !== payment.status)
     ) {
       return "ignored inconsistent payment status";
+    }
+    // The message was written when the payment failed. The customer may be paying again
+    // by now, so only HeyPay can say where an order that is not over stands.
+    if (["OPEN", "PROCESSING"].includes(checkoutStatus)) {
+      return "ignored " + event.type + " for " + order.id + ", which can still be paid";
     }
     const updated = advance(order, {
       status: checkoutStatus,
@@ -123,6 +130,13 @@ export function merchant(config, orders) {
     if (updated === order) return "ignored stale event for " + order.id;
     orders.put(updated);
     return "accepted " + event.type + " for " + order.id + " " + updated.status;
+  }
+
+  /** Whether the event is for an order whose checkout the store is still saving. */
+  function isEarly(event) {
+    const payment = event.data?.payment;
+    const order = typeof payment?.orderRef === "string" ? orders.get(payment.orderRef) : null;
+    return Boolean(order && !order.checkout && matches(order, payment));
   }
 
   function webhook(headers, body) {
@@ -153,6 +167,8 @@ export function merchant(config, orders) {
     ) {
       return [400, "refused missing or mismatched event ID"];
     }
+    // HeyPay sends it again later, because this answer is not a 2xx.
+    if (isEarly(event)) return [503, "refused event that came before its checkout was saved"];
     return [200, orders.once(event.id, () => applyEvent(event))];
   }
 

@@ -5,6 +5,9 @@ import { DatabaseSync } from "node:sqlite";
 
 /** @import { Item, Order, OrderStatus } from "./types.d.ts" */
 
+// Each saved order holds a QR picture, so orders that nobody paid must not pile up.
+const KEEP_UNPAID_MS = 2 * 24 * 60 * 60_000;
+
 const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const anyStatus = ["OPEN", "PROCESSING", "EXPIRED", "FAILED", "REFUNDED", "PAID"];
 /** @type {Record<OrderStatus, string[]>} */
@@ -26,14 +29,10 @@ const allowed = {
 export function advance(order, update) {
   if (!allowed[order.status].includes(update.status)) return order;
   if (order.status !== update.status) return { ...order, ...update };
-  if (!update.payment?.proof || order.payment?.proof) return order;
-  return {
-    ...order,
-    payment: {
-      reference: order.payment?.reference ?? update.payment.reference,
-      proof: update.payment.proof,
-    },
-  };
+  const reference = order.payment?.reference ?? update.payment?.reference ?? null;
+  const proof = order.payment?.proof ?? update.payment?.proof ?? null;
+  const learned = (reference && !order.payment?.reference) || (proof && !order.payment?.proof);
+  return learned ? { ...order, payment: { reference, proof } } : order;
 }
 
 export function openOrders(dataDir) {
@@ -43,10 +42,16 @@ export function openOrders(dataDir) {
     PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY);
+    CREATE INDEX IF NOT EXISTS unpaid_orders ON orders (body ->> 'createdAt')
+      WHERE body ->> 'status' IN ('NEW', 'OPEN', 'EXPIRED');
   `);
   const insert = db.prepare("INSERT INTO orders VALUES (?, ?)");
   const select = db.prepare("SELECT body FROM orders WHERE id = ?");
   const save = db.prepare("UPDATE orders SET body = ? WHERE id = ?");
+  const removeUnpaid = db.prepare(`
+    DELETE FROM orders
+    WHERE body ->> 'status' IN ('NEW', 'OPEN', 'EXPIRED') AND body ->> 'createdAt' < ?
+  `);
   const record = db.prepare("INSERT OR IGNORE INTO events VALUES (?)");
 
   /** @param {Item} item @returns {Order} */
@@ -63,6 +68,7 @@ export function openOrders(dataDir) {
       payment: null,
       eventId: null,
     };
+    removeUnpaid.run(new Date(Date.now() - KEEP_UNPAID_MS).toISOString());
     insert.run(order.id, JSON.stringify(order));
     return order;
   }

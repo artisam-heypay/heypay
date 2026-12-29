@@ -76,6 +76,27 @@ export default tseslint.config(
     },
   },
   {
+    // The sample store: a plain Node server, with browser scripts under public/.
+    files: ["examples/**/*.{js,mjs}"],
+    languageOptions: {
+      globals: {
+        AbortSignal: "readonly",
+        Buffer: "readonly",
+        URL: "readonly",
+        URLSearchParams: "readonly",
+        clearTimeout: "readonly",
+        console: "readonly",
+        document: "readonly",
+        DOMParser: "readonly",
+        fetch: "readonly",
+        location: "readonly",
+        process: "readonly",
+        setTimeout: "readonly",
+        window: "readonly",
+      },
+    },
+  },
+  {
     // Landing-page scripts are plain browser JS served as-is (no bundler).
     files: ["homepage/**/*.js"],
     languageOptions: {

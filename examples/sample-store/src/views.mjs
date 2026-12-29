@@ -145,9 +145,21 @@ const STATUS_VIEWS = {
   },
 };
 
+/** The time to pay is over, and HeyPay did not say yet how the order ended. */
+const CHECKING_VIEW = {
+  heading: "The time to pay has ended",
+  body: checkingBody,
+};
+
+/** @param {Order} order */
+function viewOf({ status, checkout }) {
+  const isLate = status === "OPEN" && Date.parse(checkout?.expiresAt ?? "") <= Date.now();
+  return isLate ? CHECKING_VIEW : STATUS_VIEWS[status];
+}
+
 /** @param {{ order: Order, item: Item, problem?: string | null, testMode: boolean }} props */
 export function orderPage({ order, item, problem, testMode }) {
-  const view = STATUS_VIEWS[order.status];
+  const view = viewOf(order);
   return page({
     title: `${view.heading} | Order ${order.id} | Tala Stickers`,
     testMode,
@@ -211,6 +223,13 @@ function openBody({ order, testMode }) {
       ${payUntil(order.checkout?.expiresAt)} ${updatesNote("if your payment arrived")}
     </div>
     ${qrCode(order)}`;
+}
+
+function checkingBody() {
+  return html`<div class="order-body">
+    <p>The store is asking HeyPay if your payment arrived. Do not pay or order again yet.</p>
+    ${updatesNote("the answer")}
+  </div>`;
 }
 
 function payUntil(expiresAt) {

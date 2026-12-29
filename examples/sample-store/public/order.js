@@ -1,11 +1,11 @@
 const CHECK_EVERY = 3_000;
 const LONGEST_WAIT = 30_000;
-const CHECK_FOR_PROOF_EVERY = 15_000;
-const STOP_WAITING_FOR_PROOF_AFTER = 5 * 60_000;
+const CHECK_CLOSED_ORDER_EVERY = 15_000;
+const STOP_CHECKING_CLOSED_ORDER_AFTER = 5 * 60_000;
 
 const announcement = document.querySelector("#announcement");
 let order = document.querySelector("#order");
-let paidOrRefundedAt = null;
+let closedAt = null;
 let failedChecks = 0;
 let checking = false;
 let timer;
@@ -16,15 +16,22 @@ function prepareOrder() {
     time.textContent = localTime.format(new Date(time.dateTime));
   }
   for (const note of order.querySelectorAll("[data-updates-note]")) {
+    note.dataset.reload = note.textContent;
     note.textContent = "This page updates by itself.";
   }
-  if (["PAID", "REFUNDED"].includes(order.dataset.status)) paidOrRefundedAt ??= Date.now();
+  // A closed order can still change: the link to Stellar comes later, and a payment made
+  // in the last moment can settle after the time to pay.
+  if (!["OPEN", "PROCESSING"].includes(order.dataset.status)) closedAt ??= Date.now();
 }
 
 function isFinished() {
-  const { status, hasProof } = order.dataset;
-  if (status === "FAILED" || status === "EXPIRED") return true;
-  return paidOrRefundedAt !== null && hasProof === "true";
+  return order.dataset.status === "NEW" || order.dataset.hasProof === "true";
+}
+
+function stopChecking() {
+  for (const note of order.querySelectorAll("[data-updates-note]")) {
+    note.textContent = note.dataset.reload;
+  }
 }
 
 function planNextCheck() {
@@ -32,9 +39,9 @@ function planNextCheck() {
   if (document.hidden || isFinished()) return;
 
   let wait = CHECK_EVERY;
-  if (paidOrRefundedAt !== null) {
-    if (Date.now() - paidOrRefundedAt > STOP_WAITING_FOR_PROOF_AFTER) return;
-    wait = CHECK_FOR_PROOF_EVERY;
+  if (closedAt !== null) {
+    if (Date.now() - closedAt > STOP_CHECKING_CLOSED_ORDER_AFTER) return stopChecking();
+    wait = CHECK_CLOSED_ORDER_EVERY;
   }
   if (failedChecks > 0) {
     wait = Math.max(wait, Math.min(CHECK_EVERY * 2 ** failedChecks, LONGEST_WAIT));

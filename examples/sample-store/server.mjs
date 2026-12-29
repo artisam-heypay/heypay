@@ -1,6 +1,6 @@
 import { readFile, realpath } from "node:fs/promises";
 import { createServer } from "node:http";
-import { isIP } from "node:net";
+import { isIP, isIPv6 } from "node:net";
 import { extname, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { readConfig } from "./src/config.mjs";
@@ -54,21 +54,36 @@ async function readBody(req, limit) {
   return Buffer.concat(chunks);
 }
 
-function rateLimit(total, perVisitor, interval) {
-  const visits = [];
-  return (visitor) => {
+/**
+ * Allows `total` calls a minute, and for each key of a call at most `max` within `ms`.
+ * @param {number} total @param {{ max: number, ms: number }[]} limits One for each key.
+ */
+function rateLimit(total, ...limits) {
+  const calls = [];
+  return (...keys) => {
     const now = Date.now();
-    while (visits.length && visits[0].time <= now - 60_000) visits.shift();
-    if (
-      visits.length >= total ||
-      visits.filter((v) => v.visitor === visitor && v.time > now - interval).length >= perVisitor
-    ) {
-      return false;
-    }
-    visits.push({ visitor, time: now });
+    while (calls.length && calls[0].time <= now - 60_000) calls.shift();
+    const isOver = limits.some(({ max, ms }, i) => {
+      const recent = calls.filter((call) => call.keys[i] === keys[i] && call.time > now - ms);
+      return recent.length >= max;
+    });
+    if (isOver || calls.length >= total) return false;
+    calls.push({ keys, time: now });
     return true;
   };
 }
+
+/** One visitor can have a whole /64 of IPv6 addresses, so those count as one. */
+function visitorFrom(address = "") {
+  if (!isIPv6(address) || address.includes(".")) return address.slice(address.lastIndexOf(":") + 1);
+  const [start, end] = address.split("::").map((part) => (part ? part.split(":") : []));
+  const zeros = end ? Array(8 - start.length - end.length).fill("0") : [];
+  const groups = [...start, ...zeros, ...(end ?? [])].slice(0, 4);
+  return groups.map((group) => parseInt(group, 16).toString(16)).join(":");
+}
+
+/** HeyPay's answer about an order that ended this long after its time to pay is final. */
+const SETTLES_WITHIN_MS = 60 * 60_000;
 
 /**
  * @param {{ config: ReturnType<typeof readConfig>, views: Views, items: Item[], log?: (line: string) => void }} options
@@ -76,8 +91,9 @@ function rateLimit(total, perVisitor, interval) {
 export function createStore({ config, views, items, log = console.log }) {
   const orders = openOrders(config.dataDir);
   const api = merchant(config, orders);
-  const canOrder = rateLimit(40, 10, 60_000);
-  const canRefresh = rateLimit(30, 1, 30_000);
+  // Together these stay under the 120 requests a minute that HeyPay allows one key.
+  const canOrder = rateLimit(40, { max: 5, ms: 60_000 });
+  const canRefresh = rateLimit(60, { max: 1, ms: 30_000 }, { max: 10, ms: 60_000 });
   const testMode = config.mode === "TEST";
   const pending = new Map();
 
@@ -95,6 +111,19 @@ export function createStore({ config, views, items, log = console.log }) {
       pending.set(order.id, task);
     }
     return pending.get(order.id);
+  }
+
+  function visitor(req) {
+    const realIP = req.headers["x-real-ip"];
+    return visitorFrom(config.railway && isIP(realIP) ? realIP : req.socket.remoteAddress);
+  }
+
+  /** Whether HeyPay may know more about an order than the store does. @param {Order} order */
+  function mayChange({ status, checkout, payment }) {
+    if (!checkout || checkout.mode !== config.mode) return false;
+    if (["PAID", "REFUNDED"].includes(status)) return !payment?.proof || !payment.reference;
+    if (!["EXPIRED", "FAILED"].includes(status)) return true;
+    return Date.now() < Date.parse(checkout.expiresAt) + SETTLES_WITHIN_MS;
   }
 
   async function route(req, res) {
@@ -154,9 +183,7 @@ export function createStore({ config, views, items, log = console.log }) {
       const id = new URLSearchParams(body.toString()).get("item");
       const item = items.find((item) => item.id === id);
       if (!match && !item) return message(400, "Unknown item", "Choose an item from the shop.");
-      const realIP = req.headers["x-real-ip"];
-      const visitor = config.railway && isIP(realIP) ? realIP : req.socket.remoteAddress;
-      if (!canOrder(visitor))
+      if (!canOrder(visitor(req)))
         return message(429, "Too many orders", "Wait a minute and try again.");
       const order = match ? orders.get(match[1]) : orders.create(item);
       if (!order) return missing();
@@ -165,9 +192,16 @@ export function createStore({ config, views, items, log = console.log }) {
       return res.end();
     }
 
-    const order = orders.get(match[1]);
+    let order = orders.get(match[1]);
     if (!order) return missing();
-    if (order.checkout && !order.payment?.proof && canRefresh(order.id)) void sync(order);
+    if (mayChange(order) && canRefresh(order.id, visitor(req))) {
+      const refresh = sync(order);
+      // Never offer to pay an order whose time is over without asking HeyPay first.
+      if (order.status === "OPEN" && Date.parse(order.checkout.expiresAt) <= Date.now()) {
+        await refresh;
+        order = orders.get(order.id);
+      }
+    }
     if (match[2] === "status") {
       return send(
         200,
@@ -182,7 +216,8 @@ export function createStore({ config, views, items, log = console.log }) {
       : order.status === "NEW"
         ? "We could not start your payment. Please try again."
         : null;
-    return send(200, views.orderPage({ order, item, problem, testMode }));
+    const mode = order.checkout?.mode ?? config.mode;
+    return send(200, views.orderPage({ order, item, problem, testMode: mode === "TEST" }));
   }
 
   const server = createServer(
