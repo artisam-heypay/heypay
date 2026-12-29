@@ -303,7 +303,11 @@ components:
         - expiresAt
         - createdAt
       properties:
-        id: { type: string, pattern: "^chk_[0-9a-f]{20}$", examples: [chk_9f2c4e6a8b0d1f3e5a7c] }
+        id:
+          type: string
+          description: Save it with your order. You need it to check a webhook.
+          pattern: "^chk_[0-9a-f]{20}$"
+          examples: [chk_9f2c4e6a8b0d1f3e5a7c]
         mode: { $ref: "#/components/schemas/Mode" }
         status: { $ref: "#/components/schemas/CheckoutStatus" }
         orderRef: { type: string, description: Your own order number., examples: ["1042"] }
@@ -323,7 +327,10 @@ components:
           type: [string, "null"]
           description: The payment that decided the status, or null while there is none.
         escrow: { $ref: "#/components/schemas/Escrow" }
-        expiresAt: { $ref: "#/components/schemas/Time" }
+        expiresAt:
+          type: string
+          format: date-time
+          description: Until when the customer can start paying.
         createdAt: { $ref: "#/components/schemas/Time" }
     CheckoutStatus:
       type: string
@@ -354,7 +361,7 @@ components:
         - createdAt
         - settledAt
       properties:
-        id: { type: string }
+        id: { type: string, description: The payment's id in the API. }
         reference:
           type: string
           description: The number that you and the customer see in HeyPay.
@@ -382,7 +389,10 @@ components:
       additionalProperties: false
       required: [data, nextCursor]
       properties:
-        data: { type: array, items: { $ref: "#/components/schemas/Payment" } }
+        data:
+          type: array
+          description: The payments, newest first.
+          items: { $ref: "#/components/schemas/Payment" }
         nextCursor:
           type: [string, "null"]
           description: Send it as `cursor` to get the next page. Null on the last page.
@@ -416,6 +426,7 @@ components:
       examples: ["20.00"]
     Time:
       type: string
+      description: A time in UTC.
       format: date-time
       examples: ["2026-12-30T04:00:00.000Z"]
     PaymentEvent:
@@ -423,7 +434,7 @@ components:
       required: [id, type, createdAt, mode, data]
       properties:
         id: { type: string, pattern: "^evt_[0-9a-f]{24}$", description: The same on every try. }
-        type: { type: string }
+        type: { type: string, description: What happened. }
         createdAt: { $ref: "#/components/schemas/Time" }
         mode: { $ref: "#/components/schemas/Mode" }
         data:
@@ -455,14 +466,14 @@ components:
       type: object
       required: [id, type, createdAt, mode, data]
       properties:
-        id: { type: string, pattern: "^evt_[0-9a-f]{24}$" }
+        id: { type: string, pattern: "^evt_[0-9a-f]{24}$", description: A new one for each test. }
         type: { const: webhook.test }
         createdAt: { $ref: "#/components/schemas/Time" }
         mode: { const: TEST }
         data:
           type: object
           required: [message]
-          properties: { message: { type: string } }
+          properties: { message: { type: string, description: Says that this is a test. } }
     Error:
       type: object
       required: [error]
