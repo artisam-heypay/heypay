@@ -10,9 +10,11 @@ const action =
 export function HeroBalanceCard({
   holdings,
   live = true,
+  canSend = true,
 }: {
   holdings: HoldingsSnapshot;
   live?: boolean;
+  canSend?: boolean;
 }) {
   // Swaps are between XLM and USDC, so they are offered once USDC is in the wallet's list.
   const canSwap = holdings.tokens.some((t) => t.asset === "USDC");
@@ -31,6 +33,12 @@ export function HeroBalanceCard({
               <Icon name="add_circle" className="text-xl" />
               Prefund
             </Link>
+            {canSend && (
+              <Link href="/payer/send" className={`${action} bg-white text-ink hover:bg-tint`}>
+                <Icon name="send" className="text-xl" />
+                Send
+              </Link>
+            )}
             {canSwap && (
               <Link href="/payer/swap" className={`${action} bg-white text-ink hover:bg-tint`}>
                 <Icon name="swap_horiz" className="text-xl" />

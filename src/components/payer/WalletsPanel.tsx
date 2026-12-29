@@ -78,6 +78,7 @@ export function WalletsPanel({
   heypay,
   own,
   canSwap,
+  canSend = true,
 }: {
   /** Whether payments come from the payer's own wallet rather than the HeyPay wallet. */
   paysWithOwn: boolean;
@@ -86,9 +87,16 @@ export function WalletsPanel({
   own: OwnWalletView | null;
   /** Whether the HeyPay wallet can swap (USDC is enabled). */
   canSwap: boolean;
+  /** Whether the HeyPay wallet can send assets out. */
+  canSend?: boolean;
 }) {
   const heypayCard = (
-    <HeyPayWalletCard holdings={heypay} selected={!paysWithOwn} canSwap={canSwap} />
+    <HeyPayWalletCard
+      holdings={heypay}
+      selected={!paysWithOwn}
+      canSwap={canSwap}
+      canSend={canSend}
+    />
   );
   const ownCard = own ? <OwnWalletCard own={own} selected={paysWithOwn} /> : <ConnectWalletCard />;
 
@@ -169,12 +177,23 @@ function HeyPayWalletCard({
   holdings: initial,
   selected,
   canSwap,
+  canSend,
 }: {
   holdings: HoldingsSnapshot;
   selected: boolean;
   canSwap: boolean;
+  canSend: boolean;
 }) {
   const holdings = useLiveHoldings(initial, "/api/wallet", readHeyPay, 15_000);
+  const sendLink = canSend ? (
+    <Link
+      href="/payer/send"
+      className={clsx(pill, "border-2 border-primary text-primary-ink hover:bg-primary/5")}
+    >
+      <Icon name="send" className="text-xl" />
+      Send
+    </Link>
+  ) : null;
   return (
     <WalletCard
       brand={<HeyPayLogo size={44} className="shrink-0" />}
@@ -193,6 +212,7 @@ function HeyPayWalletCard({
               <Icon name="add_circle" className="text-xl" />
               Add money
             </Link>
+            {sendLink}
             {canSwap && (
               <Link
                 href="/payer/swap"
@@ -207,7 +227,12 @@ function HeyPayWalletCard({
             )}
           </div>
         ) : (
-          <WalletModeButton to="CUSTODIAL">Use this wallet</WalletModeButton>
+          // Keep Send available even when payments come from their own wallet,
+          // so a balance left in HeyPay is never trapped there.
+          <div className="flex flex-wrap gap-stack-sm">
+            <WalletModeButton to="CUSTODIAL">Use this wallet</WalletModeButton>
+            {sendLink}
+          </div>
         )
       }
     />

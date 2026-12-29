@@ -4,6 +4,7 @@ import { Role } from "@/generated/prisma/client";
 import { getRecentPayments } from "@/server/payer/data";
 import { getHoldings, getOwnWalletHoldings, holdingsSnapshot } from "@/server/payer/holdings";
 import { getFaucetStatus } from "@/server/payer/faucet";
+import { sendsAvailable } from "@/server/payer/send";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
 import { isMainnet } from "@/server/stellar/horizon";
 import { HeroBalanceCard } from "@/components/payer/HeroBalanceCard";
@@ -33,6 +34,7 @@ export default async function PayerDashboardPage() {
 
   const snapshot = holdingsSnapshot(holdings);
   const ownSnapshot = ownHoldings ? holdingsSnapshot(ownHoldings) : null;
+  const canSend = sendsAvailable();
   // The faucet funds the HeyPay wallet, so it is only offered while payments come from it.
   const fundsHeyPay = Boolean(holdings) && !paysWithOwn;
   const activeTotalPhp = paysWithOwn
@@ -67,9 +69,10 @@ export default async function PayerDashboardPage() {
                   : null
               }
               canSwap={snapshot.tokens.some((t) => t.asset === "USDC")}
+              canSend={canSend}
             />
           ) : (
-            <HeroBalanceCard holdings={snapshot} />
+            <HeroBalanceCard holdings={snapshot} canSend={canSend} />
           )}
         </div>
         <ScanQrphCard />

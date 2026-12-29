@@ -21,7 +21,11 @@ describe("HeroBalanceCard", () => {
     expect(screen.getByText("200.0000000 USDC")).toBeInTheDocument();
     expect(screen.getByText(/₱13,025\.00/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Prefund/ })).toHaveAttribute("href", "/payer/prefund");
-    // Paying is the Scan card's job: no "Send" that opened the same scanner.
+    expect(screen.getByRole("link", { name: /Send/ })).toHaveAttribute("href", "/payer/send");
+  });
+
+  it("hides Send when sending is turned off", () => {
+    render(<HeroBalanceCard holdings={holdings} live={false} canSend={false} />);
     expect(screen.queryByRole("link", { name: /Send/ })).not.toBeInTheDocument();
   });
 
