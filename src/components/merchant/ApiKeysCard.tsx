@@ -1,5 +1,7 @@
 "use client";
 import { useState } from "react";
+import { callApi } from "@/lib/client/api";
+import { OneTimeSecret } from "@/components/merchant/OneTimeSecret";
 import type { ApiKeyDto, NewApiKey } from "@/server/merchant/api-keys";
 
 type Mode = ApiKeyDto["mode"];
@@ -11,22 +13,10 @@ const buttonClass =
   "min-h-11 rounded-full px-stack-md text-body-md font-semibold disabled:opacity-60";
 const quiet = `${buttonClass} text-primary-ink hover:bg-primary/5`;
 
-async function call(path: string, method: string, body?: unknown) {
-  const res = await fetch(path, {
-    method,
-    headers: { "content-type": "application/json" },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.error?.message ?? "Request failed");
-  return data;
-}
-
 /** The keys the merchant's own website or POS uses to ask HeyPay for a payment. */
 export function ApiKeysCard({ initial }: { initial: ApiKeyDto[] }) {
   const [keys, setKeys] = useState(initial);
   const [created, setCreated] = useState<NewApiKey | null>(null);
-  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
   const [ending, setEnding] = useState<Ending | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,28 +36,18 @@ export function ApiKeysCard({ initial }: { initial: ApiKeyDto[] }) {
 
   const show = ({ key, ...dto }: NewApiKey, replacedId?: string) => {
     setCreated({ key, ...dto });
-    setCopyStatus("idle");
     setKeys((all) => [dto, ...all.filter((k) => k.id !== replacedId)]);
   };
   const create = (mode: Mode) =>
-    run(async () => show((await call("/api/merchant/api-keys", "POST", { mode })).key));
+    run(async () => show((await callApi("/api/merchant/api-keys", "POST", { mode })).key));
   const rotate = (id: string) =>
-    run(async () => show((await call(`/api/merchant/api-keys/${id}/rotate`, "POST")).key, id));
+    run(async () => show((await callApi(`/api/merchant/api-keys/${id}/rotate`, "POST")).key, id));
   const revoke = (id: string) =>
     run(async () => {
-      await call(`/api/merchant/api-keys/${id}`, "DELETE");
+      await callApi(`/api/merchant/api-keys/${id}`, "DELETE");
       setKeys((all) => all.filter((k) => k.id !== id));
       setCreated((c) => (c?.id === id ? null : c));
     });
-
-  async function copy(key: string) {
-    try {
-      await navigator.clipboard.writeText(key);
-      setCopyStatus("copied");
-    } catch {
-      setCopyStatus("failed");
-    }
-  }
 
   return (
     <section className="tonal-card flex flex-col gap-stack-md rounded-xl p-stack-lg">
@@ -78,29 +58,13 @@ export function ApiKeysCard({ initial }: { initial: ApiKeyDto[] }) {
       </p>
 
       {created && (
-        <div className="flex flex-col gap-stack-sm rounded-lg bg-primary/10 p-stack-md">
-          <p className="text-body-md font-semibold">
-            Copy your new {created.mode.toLowerCase()} key now. You won&apos;t see it again.
-          </p>
-          <code className="select-all break-all font-mono text-mono-data">{created.key}</code>
-          <div className="flex flex-wrap gap-stack-sm">
-            <button
-              type="button"
-              onClick={() => void copy(created.key)}
-              className={`${buttonClass} bg-primary text-on-primary`}
-            >
-              {copyStatus === "copied" ? "Copied" : "Copy key"}
-            </button>
-            <button type="button" onClick={() => setCreated(null)} className={quiet}>
-              I saved it
-            </button>
-          </div>
-          {copyStatus === "failed" && (
-            <p role="alert" className="text-body-sm text-error">
-              Couldn&apos;t copy. Select the key above to copy it.
-            </p>
-          )}
-        </div>
+        <OneTimeSecret
+          key={created.id}
+          kind="key"
+          label={`${created.mode.toLowerCase()} key`}
+          value={created.key}
+          onSaved={() => setCreated(null)}
+        />
       )}
 
       {keys.length === 0 ? (

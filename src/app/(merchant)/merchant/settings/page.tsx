@@ -5,10 +5,12 @@ import { requireRole } from "@/server/auth/sessions";
 import { requireMerchant, serializeMerchant } from "@/server/merchant/service";
 import { merchantReviewGate } from "@/server/merchant/review";
 import { listApiKeys } from "@/server/merchant/api-keys";
+import { getWebhookEndpoint, listWebhookDeliveries } from "@/server/merchant/webhooks";
 import { SUPPORT_HREF } from "@/lib/support";
 import { ChangePasswordForm } from "@/components/auth/ChangePasswordForm";
 import { ApiKeysCard } from "@/components/merchant/ApiKeysCard";
 import { SettingsForms } from "@/components/merchant/SettingsForms";
+import { WebhooksCard } from "@/components/merchant/WebhooksCard";
 import { Icon } from "@/components/ui";
 import { LogoutButton } from "@/components/auth/LogoutButton";
 
@@ -20,7 +22,11 @@ export default async function MerchantSettingsPage({ searchParams }: Props) {
   const user = await requireRole("MERCHANT");
   const { error } = await searchParams;
   const merchant = await requireMerchant(user.id);
-  const apiKeys = await listApiKeys(merchant.id);
+  const [apiKeys, endpoint, deliveries] = await Promise.all([
+    listApiKeys(merchant.id),
+    getWebhookEndpoint(merchant.id),
+    listWebhookDeliveries(merchant.id, { limit: 10 }),
+  ]);
 
   return (
     <div className="flex flex-col gap-stack-lg">
@@ -32,13 +38,14 @@ export default async function MerchantSettingsPage({ searchParams }: Props) {
           notice={authNotice(error)}
         />
       </SettingsForms>
-      <details open={apiKeys.length > 0} className="group">
+      <details open={apiKeys.length > 0 || endpoint !== null} className="group">
         <summary className="inline-flex min-h-11 cursor-pointer items-center gap-stack-sm rounded-lg font-display text-body-md font-bold text-primary-ink hover:underline">
           <Icon name="chevron_right" className="transition-transform group-open:rotate-90" />
-          For developers (API keys)
+          For developers (API keys and webhooks)
         </summary>
-        <div className="mt-stack-md">
+        <div className="mt-stack-md flex flex-col gap-stack-lg">
           <ApiKeysCard initial={apiKeys} />
+          <WebhooksCard endpoint={endpoint} deliveries={deliveries} />
         </div>
       </details>
       <a
