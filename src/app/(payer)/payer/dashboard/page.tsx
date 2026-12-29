@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { requireRole } from "@/server/auth/sessions";
 import { Role } from "@/generated/prisma/client";
+import { Icon } from "@/components/ui";
 import { getRecentPayments } from "@/server/payer/data";
 import { getHoldings, getOwnWalletHoldings, holdingsSnapshot } from "@/server/payer/holdings";
 import { getFaucetStatus } from "@/server/payer/faucet";
@@ -69,13 +71,41 @@ export default async function PayerDashboardPage() {
                   : null
               }
               canSwap={snapshot.tokens.some((t) => t.asset === "USDC")}
-              canSend={canSend}
             />
           ) : (
-            <HeroBalanceCard holdings={snapshot} canSend={canSend} />
+            <HeroBalanceCard holdings={snapshot} />
           )}
         </div>
         <ScanQrphCard />
+
+        {canSend && (
+          <section
+            aria-label="Send from HeyPay wallet"
+            className="tonal-card flex flex-wrap items-center justify-between gap-stack-md rounded-xl px-stack-lg py-stack-md lg:col-span-3"
+          >
+            <div className="flex min-w-0 items-center gap-stack-md">
+              <span
+                aria-hidden
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-tint text-primary-ink"
+              >
+                <Icon name="send" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="font-display text-body-lg font-bold">Send crypto out</h2>
+                <p className="text-body-sm text-on-surface-variant">
+                  Move XLM or USDC from your HeyPay wallet to any Stellar address.
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/payer/send"
+              className="inline-flex min-h-11 items-center gap-stack-sm rounded-full border-2 border-primary px-stack-lg py-2 font-display font-bold text-primary-ink hover:bg-primary/5"
+            >
+              Send
+              <Icon name="arrow_forward" />
+            </Link>
+          </section>
+        )}
 
         <div className="min-w-0 lg:col-span-3">
           <RecentPaymentsList payments={recent} hasBalance={activeTotalPhp > 0} />

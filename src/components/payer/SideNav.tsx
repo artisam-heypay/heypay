@@ -7,8 +7,25 @@ import { LogoutButton } from "@/components/auth/LogoutButton";
 import { SUPPORT_HREF } from "@/lib/support";
 import { payerNavItems } from "./nav-items";
 
-export function SideNav({ username, swaps }: { username: string; swaps: boolean }) {
+export function SideNav({
+  username,
+  swaps,
+  sends = false,
+}: {
+  username: string;
+  swaps: boolean;
+  sends?: boolean;
+}) {
   const pathname = usePathname();
+  // Desktop sidebar has room for Send right after Add money; the phone bottom bar stays at 5 items.
+  const base = payerNavItems(swaps);
+  const items = sends
+    ? [
+        ...base.slice(0, -1),
+        { href: "/payer/send", label: "Send", icon: "send" } as const,
+        ...base.slice(-1),
+      ]
+    : base;
   return (
     <aside className="fixed inset-y-0 left-0 z-30 hidden w-64 flex-col border-r border-outline-variant bg-surface-container-lowest px-stack-md py-stack-lg lg:flex">
       <Link
@@ -27,7 +44,7 @@ export function SideNav({ username, swaps }: { username: string; swaps: boolean 
       </Link>
 
       <nav className="flex flex-1 flex-col gap-stack-sm" aria-label="Payer">
-        {payerNavItems(swaps).map((item) => {
+        {items.map((item) => {
           const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
           return (
             <Link

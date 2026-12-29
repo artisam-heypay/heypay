@@ -23,6 +23,13 @@ describe("SideNav", () => {
     expect(screen.queryByRole("link", { name: "Swap" })).not.toBeInTheDocument();
   });
 
+  it("links to Send only while sends are on", () => {
+    const { rerender } = render(<SideNav username="alice" swaps sends />);
+    expect(screen.getByRole("link", { name: "Send" })).toHaveAttribute("href", "/payer/send");
+    rerender(<SideNav username="alice" swaps sends={false} />);
+    expect(screen.queryByRole("link", { name: "Send" })).not.toBeInTheDocument();
+  });
+
   it("renders a Scan to Pay action linking to /payer/scan", () => {
     render(<SideNav username="alice" swaps />);
     expect(screen.getByRole("link", { name: /Scan to Pay/ })).toHaveAttribute(

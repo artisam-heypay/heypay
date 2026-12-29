@@ -72,14 +72,10 @@ describe("WalletsPanel paying from the payer's own wallet", () => {
     expect(within(heypayCard()).getByText("Held by HeyPay")).toBeInTheDocument();
   });
 
-  it("offers the HeyPay wallet for payments and Send to withdraw, but not prefund or swap", () => {
+  it("offers the HeyPay wallet for payments, and not its prefund or swap", () => {
     expect(
       within(heypayCard()).getByRole("button", { name: "Use this wallet" }),
     ).toBeInTheDocument();
-    expect(within(heypayCard()).getByRole("link", { name: /Send/ })).toHaveAttribute(
-      "href",
-      "/payer/send",
-    );
     expect(within(heypayCard()).queryByRole("link", { name: /Add money/ })).not.toBeInTheDocument();
     expect(
       within(ownCard()).queryByRole("button", { name: "Use this wallet" }),
@@ -96,10 +92,6 @@ describe("WalletsPanel paying from the HeyPay wallet", () => {
       "href",
       "/payer/prefund",
     );
-    expect(within(heypayCard()).getByRole("link", { name: /Send/ })).toHaveAttribute(
-      "href",
-      "/payer/send",
-    );
     expect(within(heypayCard()).getByRole("link", { name: /Swap/ })).toHaveAttribute(
       "href",
       "/payer/swap",
@@ -108,15 +100,7 @@ describe("WalletsPanel paying from the HeyPay wallet", () => {
   });
 
   it("offers to connect a wallet of their own when none is connected", () => {
-    render(
-      <WalletsPanel
-        paysWithOwn={false}
-        heypay={HEYPAY}
-        own={null}
-        canSwap={false}
-        canSend={false}
-      />,
-    );
+    render(<WalletsPanel paysWithOwn={false} heypay={HEYPAY} own={null} canSwap={false} />);
 
     const connect = screen.getByTestId("wallet-own-connect");
     expect(within(connect).getByRole("link", { name: /Connect/ })).toHaveAttribute(
@@ -124,7 +108,6 @@ describe("WalletsPanel paying from the HeyPay wallet", () => {
       "/payer/settings",
     );
     expect(within(heypayCard()).queryByRole("link", { name: /Swap/ })).not.toBeInTheDocument();
-    expect(within(heypayCard()).queryByRole("link", { name: /Send/ })).not.toBeInTheDocument();
   });
 });
 

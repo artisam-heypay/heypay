@@ -380,10 +380,11 @@ to compare the ledger with the chain afterwards. They agreed to the stroop:
 ## Sending crypto out
 
 Payers can withdraw XLM or USDC from their HeyPay (custodial) wallet to any
-Stellar `G…` address from `/payer/send`, linked from the **Send** button on the
-dashboard (including while they pay from their own wallet, so a balance left in
-HeyPay is never trapped there). Sends are on unless `WALLET_SEND_ENABLED=false`
-(a kill switch that needs no redeploy).
+Stellar `G…` address from `/payer/send`, linked from the **Send crypto out**
+strip on the dashboard and **Send** in the desktop sidebar (available even while
+they pay from their own wallet, so a balance left in HeyPay is never trapped
+there). Sends are on unless `WALLET_SEND_ENABLED=false` (a kill switch that
+needs no redeploy).
 
 - **Pre-flight check (`POST /api/wallet/send/check`)** runs `planSend`
   (`src/server/payer/send.ts`) without holding or moving funds. It refuses:

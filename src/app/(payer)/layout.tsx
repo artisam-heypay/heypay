@@ -8,6 +8,7 @@ import { MobileNav } from "@/components/payer/MobileNav";
 import { AnalyticsIdentify } from "@/components/analytics/PostHogProvider";
 import { PaymentTrackerProvider } from "@/components/payer/PaymentTracker";
 import { OwnWalletNameProvider } from "@/components/wallet/OwnWalletName";
+import { sendsAvailable } from "@/server/payer/send";
 import { swapsAvailable } from "@/server/payer/swap";
 import { ownWalletName } from "@/server/wallet/lantern-frame";
 
@@ -15,6 +16,11 @@ export default async function PayerLayout({ children }: { children: React.ReactN
   const user = await requireRole(Role.PAYER); // throws forbidden() handled by proxy/error boundary
   const walletName = await ownWalletName();
   const swaps = swapsAvailable();
+  const sends = sendsAvailable();
+  const topBarRoutes = [
+    ...payerNavItems(swaps).map((item) => item.href),
+    ...(sends ? ["/payer/send"] : []),
+  ];
   return (
     <div className="min-h-dvh bg-background text-on-background">
       <a
@@ -24,8 +30,8 @@ export default async function PayerLayout({ children }: { children: React.ReactN
         Skip to content
       </a>
       <AnalyticsIdentify userId={user.id} role={user.role} username={user.username} />
-      <SideNav username={user.username} swaps={swaps} />
-      <MobileTopBar home="/payer/dashboard" on={payerNavItems(swaps).map((item) => item.href)}>
+      <SideNav username={user.username} swaps={swaps} sends={sends} />
+      <MobileTopBar home="/payer/dashboard" on={topBarRoutes}>
         <span className="min-w-0 truncate text-body-sm text-on-surface-variant">
           {user.username}
         </span>

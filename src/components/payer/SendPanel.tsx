@@ -6,13 +6,15 @@ import { GoogleButton } from "@/components/auth/GoogleButton";
 import {
   Button,
   Card,
+  CoinLogo,
   FloatingInput,
   HeyPayLogo,
+  HeyPayMark,
   Icon,
   Notice,
   PasswordInput,
 } from "@/components/ui";
-import { dec, displayPhp } from "@/lib/money";
+import { dec, displayPhp, glanceAmount } from "@/lib/money";
 import {
   sendDestinationSchema,
   sendMemoSchema,
@@ -569,21 +571,70 @@ export function SendPanel({
     }
   }
 
-  const lockedCard =
-    asset === "XLM" && lockedPositive && lockedDisplay ? (
-      <Card as="section" className="hidden flex-col gap-stack-sm lg:flex">
-        <h2 className="font-display text-body-lg font-semibold">What stays in your wallet</h2>
-        <p className="text-body-sm text-on-surface-variant">
-          {lockedDisplay} XLM stays in your HeyPay wallet as the Stellar network&apos;s minimum
-          balance. You can send everything above that.
-        </p>
-        {hasIssuedHoldings && (
-          <p className="text-body-sm text-on-surface-variant">
-            Using Max also keeps a tiny extra XLM fee so you can still send your USDC afterwards.
-          </p>
+  const walletRailCard = (
+    <section
+      aria-label="HeyPay wallet summary"
+      className="tonal-card hidden overflow-hidden rounded-xl lg:block"
+    >
+      <div className="relative overflow-hidden bg-primary p-stack-lg text-ink">
+        <HeyPayMark dot={false} className="absolute -bottom-5 -right-5 h-32 w-32 text-white/25" />
+        <div className="relative flex items-center gap-3">
+          <HeyPayLogo size={40} className="shrink-0" />
+          <div className="min-w-0">
+            <h2 className="font-display text-body-lg font-bold">HeyPay wallet</h2>
+            <p className="text-body-sm">Held by HeyPay</p>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-stack-md p-stack-lg">
+        <ul className="divide-y divide-outline-variant">
+          {assets.map((item) => {
+            const phpWorth = worth(item.available, item.asset);
+            return (
+              <li
+                key={item.asset}
+                className="flex items-center justify-between gap-stack-md py-2.5 first:pt-0 last:pb-0"
+              >
+                <span className="flex items-center gap-3">
+                  <CoinLogo asset={item.asset} />
+                  <span className="font-display text-body-md font-bold">{item.asset}</span>
+                </span>
+                <span className="flex flex-col items-end">
+                  <span
+                    className="font-mono text-body-lg font-bold tabular-nums"
+                    title={`${item.available} ${item.asset}`}
+                  >
+                    {glanceAmount(dec(item.available))}
+                  </span>
+                  {phpWorth && (
+                    <span className="font-mono text-body-sm text-on-surface-variant">
+                      {phpWorth}
+                    </span>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+
+        {asset === "XLM" && lockedPositive && lockedDisplay && (
+          <div className="flex flex-col gap-stack-sm border-t border-outline-variant pt-stack-md text-body-sm text-on-surface-variant">
+            <p>
+              {lockedDisplay} XLM stays in your HeyPay wallet as the Stellar network&apos;s minimum
+              balance. You can send everything above that.
+            </p>
+            {hasIssuedHoldings && (
+              <p>
+                Using Max also keeps a tiny extra XLM fee so you can still send your USDC
+                afterwards.
+              </p>
+            )}
+          </div>
         )}
-      </Card>
-    ) : null;
+      </div>
+    </section>
+  );
 
   const mainCard =
     currentProof === "google" ? (
@@ -1002,7 +1053,7 @@ export function SendPanel({
       <div className="grid grid-cols-1 items-start gap-stack-lg lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="min-w-0">{mainCard}</div>
         <aside className="flex min-w-0 flex-col gap-stack-lg">
-          {lockedCard}
+          {walletRailCard}
           <Card as="section" className="flex flex-col gap-stack-md">
             <h2 className="font-display text-headline-md">Recent sends</h2>
             <TransferList initial={recentSends} dateFormat="dayTime" />
