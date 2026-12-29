@@ -196,6 +196,53 @@ describe("WebhooksCard", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Too many requests");
   });
 
+  it("keeps looking for every event that was sent again, not only the last one", async () => {
+    vi.useFakeTimers();
+    const failed = (id: string, about: string) =>
+      event(id, { about, status: "FAILED", statusCode: 500, attemptCount: 6 });
+    const pending = { status: "PENDING", attemptCount: 6 } as const;
+    const [a, b] = [failed("evt_a", "Order A"), failed("evt_b", "Order B")];
+    for (const d of [a, b]) {
+      routes[`POST ${API}/deliveries/${d.id}/retry`] = () => ({
+        body: { delivery: { ...d, ...pending } },
+      });
+    }
+    routes[`GET ${API}/deliveries`] = () => ({
+      body: page([{ ...a, ...pending }, event("evt_b")]),
+    });
+    open([a, b]);
+    await act(async () => press("Retry payment.paid, Order A"));
+    await act(async () => press("Retry payment.paid, Order B"));
+    await second(); // B is done, A is not
+    expect(screen.getAllByRole("listitem")[0]).toHaveTextContent("Trying again");
+    routes[`GET ${API}/deliveries`] = () => ({ body: page([event("evt_a"), event("evt_b")]) });
+    await second();
+    expect(screen.getAllByRole("listitem")[0]).toHaveTextContent("Delivered");
+    const looks = calls.length;
+    await second();
+    expect(calls).toHaveLength(looks);
+  });
+
+  it("still finds an event that newer ones pushed off the end of the list", async () => {
+    vi.useFakeTimers();
+    const old = event("evt_old", { about: "Order old", status: "FAILED", statusCode: 500 });
+    const newer = Array.from({ length: 9 }, (_, i) => event(`evt_${i}`));
+    const log = [event("evt_new"), ...newer, event("evt_old", { about: "Order old" })];
+    routes[`POST ${API}/deliveries/evt_old/retry`] = () => ({
+      body: { delivery: { ...old, status: "PENDING" } },
+    });
+    routes[`GET ${API}/deliveries`] = () => {
+      const limit = Number(/limit=(\d+)/.exec(calls.at(-1)!)![1]);
+      return { body: page(log.slice(0, limit), log.length > limit ? "more" : null) };
+    };
+    open([...newer, old]);
+    await act(async () => press("Retry payment.paid, Order old"));
+    await second();
+    await second();
+    expect(screen.getByText(/Order old/).closest("li")).toHaveTextContent("Delivered");
+    expect(screen.getByText("Delivered. Your server answered 200.")).toBeInTheDocument();
+  });
+
   it("adds older events below", async () => {
     routes[`GET ${API}/deliveries`] = () => ({ body: page([event("evt_1")]) });
     open([event("evt_2")], "evt_2");

@@ -427,6 +427,18 @@ export async function enqueueMerchantPaidEmail(paymentId: string): Promise<void>
   await withCommandTimeout(enqueue(), REDIS_HOLD_CMD_TIMEOUT_MS, "enqueueMerchantPaidEmail");
 }
 
+/**
+ * Looks for events to send every 5 seconds. Safe to ask for again: it stays one
+ * schedule. The worker does so every minute, because Redis can lose it.
+ */
+export async function scheduleWebhookSweep(): Promise<void> {
+  await merchantWebhooksQueue.add(
+    "sweep",
+    {},
+    { repeat: { every: 5_000 }, jobId: "webhook-sweep-cron" },
+  );
+}
+
 /** Queue the next attempt to send an event (see jobs/deliver-webhook.ts). */
 export async function enqueueWebhookDelivery(d: {
   id: string;

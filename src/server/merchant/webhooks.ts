@@ -84,9 +84,15 @@ export async function saveWebhookUrl(
   return { endpoint: toEndpointDto(saved), secret: null };
 }
 
-/** Stops sending. Events still waiting fail instead of being sent. */
+/** Stops sending. Events still waiting fail now, so that no later address gets them. */
 export async function removeWebhook(merchantId: string): Promise<void> {
-  await db.webhookEndpoint.deleteMany({ where: { merchantId } });
+  await db.$transaction([
+    db.webhookEndpoint.deleteMany({ where: { merchantId } }),
+    db.webhookDelivery.updateMany({
+      where: { merchantId, status: "PENDING" },
+      data: { status: "FAILED", nextAttemptAt: null },
+    }),
+  ]);
 }
 
 /** Replaces the secret. The old one signs nothing from here on. */

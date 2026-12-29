@@ -40,8 +40,11 @@ import {
   bullConnection,
   merchantWebhooksQueue,
   QUEUE_NAMES,
+  scheduleWebhookSweep,
   settleQueue,
 } from "@/server/queue/queues";
+import { removeWebhook, saveWebhookUrl } from "@/server/merchant/webhooks";
+import * as payload from "@/server/webhooks/payload";
 import { applyTransition } from "@/server/payments/state-machine";
 
 const SECRET = "whsec_" + "5e".repeat(24);
@@ -377,6 +380,40 @@ describe("trying again", () => {
     expect((await only()).status).toBe("DELIVERED");
   });
 
+  it("sends one message when an attempt taken for lost wakes up during the next", async () => {
+    const { id } = await event();
+    const build = payload.buildWebhookBody;
+    let wake!: () => void;
+    const asleep = new Promise<void>((done) => (wake = done));
+    const started = new Promise<void>((begin) => {
+      vi.spyOn(payload, "buildWebhookBody").mockImplementationOnce(async (d) => {
+        const body = JSON.stringify({ ...JSON.parse(await build(d)), late: true });
+        begin();
+        await asleep;
+        return body;
+      });
+    });
+    const first = deliver(id);
+    await started;
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61_000 });
+    await deliver(id);
+    wake();
+    await first;
+    vi.useRealTimers();
+    const [one, two] = shop.received;
+    expect(two!.raw.equals(one!.raw)).toBe(true);
+    expect((await only()).body).toBe(one!.raw.toString());
+  });
+
+  it("gives a removed address's waiting events to nobody, also not to a later address", async () => {
+    const { id, merchantId } = await event();
+    await removeWebhook(merchantId);
+    await saveWebhookUrl(merchantId, shop.url);
+    await deliver(id);
+    expect(shop.received).toHaveLength(0);
+    expect(await only()).toMatchObject({ status: "FAILED", nextAttemptAt: null });
+  });
+
   it("fails an event for good, without a request, once the shop removed its address", async () => {
     const { id } = await event();
     await db.webhookEndpoint.deleteMany();
@@ -420,6 +457,20 @@ describe("the sweep", () => {
     await broken.close();
     await processWebhookSweepJob();
     expect(await queued()).toEqual([id]);
+  });
+
+  it("stays one schedule when it is asked for again, and comes back after Redis lost it", async () => {
+    const waiting = () => merchantWebhooksQueue.getJobCountByTypes("waiting", "delayed");
+    await scheduleWebhookSweep();
+    await scheduleWebhookSweep();
+    expect(await merchantWebhooksQueue.getRepeatableJobs()).toHaveLength(1);
+    expect(await waiting()).toBe(1);
+
+    await merchantWebhooksQueue.obliterate({ force: true });
+    expect(await waiting()).toBe(0);
+    await scheduleWebhookSweep();
+    expect(await waiting()).toBe(1);
+    await merchantWebhooksQueue.obliterate({ force: true });
   });
 
   it("leaves room for other shops when one has many events", async () => {

@@ -19,9 +19,12 @@ const LEASE_MS = 60_000;
 const MERCHANTS_PER_SWEEP = 50;
 /**
  * A send takes at most 10 seconds and a sweep runs every 5, so the sweeps give one
- * merchant whose server hangs at most 9 of the worker's 10 places.
+ * merchant whose server hangs at most 9 places. Test events and retries, at most 10 a
+ * minute, come on top.
  */
 const PER_MERCHANT = 3;
+/** Places for sends that run at once: more than one merchant can take. */
+export const WEBHOOK_CONCURRENCY = 25;
 
 /** Queues what is due, the longest waiting first, and a few for each merchant. */
 export async function processWebhookSweepJob(now: Date = new Date()): Promise<void> {
@@ -78,8 +81,14 @@ async function attempt(
   try {
     let { body } = d;
     if (body === null) {
-      body = await buildWebhookBody(d);
-      await db.webhookDelivery.update({ where: { id: d.id }, data: { body } });
+      await db.webhookDelivery.updateMany({
+        where: { id: d.id, body: null },
+        data: { body: await buildWebhookBody(d) },
+      });
+      // Read back: an attempt that took this one for lost may have written it first,
+      // and one event id must never carry two messages.
+      ({ body } = await db.webhookDelivery.findUniqueOrThrow({ where: { id: d.id } }));
+      if (body === null) throw new Error(`Event ${d.id} has no message`);
     }
     return await postWebhook(
       endpoint.url,

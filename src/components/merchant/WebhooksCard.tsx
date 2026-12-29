@@ -85,7 +85,9 @@ export function WebhooksCard(initial: {
   const removeButton = useRef<HTMLButtonElement>(null);
   const logTitle = useRef<HTMLHeadingElement>(null);
   const shown = useRef(initial.deliveries.items.length);
-  /** Only the event asked for last is followed, and none once the card is gone. */
+  /** The events asked for here whose result is still to come. */
+  const waiting = useRef(new Set<string>());
+  /** One loop at a time looks for them, and none once the card is gone. */
   const following = useRef(0);
   useEffect(() => () => void following.current++, []);
 
@@ -119,20 +121,26 @@ export function WebhooksCard(initial: {
     return page.items;
   }
 
-  /** Keeps the log up to date until this event is delivered or has failed. */
+  /** Keeps the log up to date until this event, and any asked for before, came to an end. */
   async function follow({ id }: WebhookDeliveryDto) {
+    waiting.current.add(id);
     const run = ++following.current;
     for (let i = 0; i < LOOKS; i++) {
       await new Promise((done) => setTimeout(done, 1_000));
       if (run !== following.current) return;
-      const now = (await reload().catch(() => [])).find((d) => d.id === id);
+      const log = await reload().catch(() => []);
       if (run !== following.current) return;
-      if (now && now.status !== "PENDING") {
-        const result = now.status === "DELIVERED" ? "Delivered." : "Not delivered.";
-        setSaid({ at: "log", text: `${result} ${answered(now)}` });
-        return;
+      for (const d of log) {
+        if (d.status === "PENDING" || !waiting.current.delete(d.id)) continue;
+        const result = d.status === "DELIVERED" ? "Delivered." : "Not delivered.";
+        setSaid({ at: "log", text: `${result} ${answered(d)}` });
       }
+      if (waiting.current.size === 0) return;
+      // Newer events can push one off the end of the list, so the next look goes further.
+      const seen = new Set(log.map((d) => d.id));
+      if (log.length > 0 && [...waiting.current].some((w) => !seen.has(w))) shown.current += PAGE;
     }
+    waiting.current.clear();
     setSaid({ at: "log", text: "Still waiting for an answer. Refresh the list in a minute." });
   }
 

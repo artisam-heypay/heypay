@@ -6,8 +6,8 @@ import {
   QUEUE_NAMES,
   bullConnection,
   depositPollQueue,
-  merchantWebhooksQueue,
   reconcileQueue,
+  scheduleWebhookSweep,
   type DeliverWebhookJobData,
   type MerchantPaidEmailJobData,
   type SettleJobData,
@@ -20,6 +20,7 @@ import { processMerchantPaidEmailJob } from "@/server/queue/jobs/merchant-paid-e
 import {
   processDeliverWebhookJob,
   processWebhookSweepJob,
+  WEBHOOK_CONCURRENCY,
 } from "@/server/queue/jobs/deliver-webhook";
 import { enabledAssets } from "@/lib/assets";
 import { recordAssetRates } from "@/server/payments/rate";
@@ -87,7 +88,7 @@ async function main() {
       if (job.name === "sweep") await processWebhookSweepJob();
       else await processDeliverWebhookJob({ data: job.data as DeliverWebhookJobData });
     },
-    { connection: bullConnection, concurrency: 10 },
+    { connection: bullConnection, concurrency: WEBHOOK_CONCURRENCY },
   );
 
   for (const w of [
@@ -116,11 +117,12 @@ async function main() {
     {},
     { repeat: { every: 5 * 60_000 }, jobId: "reconcile-cron" },
   );
-  await merchantWebhooksQueue.add(
-    "sweep",
-    {},
-    { repeat: { every: 5_000 }, jobId: "webhook-sweep-cron" },
-  );
+  await scheduleWebhookSweep();
+  const keepSweeping = setInterval(() => {
+    void scheduleWebhookSweep().catch((err) =>
+      captureException(err, { source: "worker", queue: QUEUE_NAMES.merchantWebhooks }),
+    );
+  }, 60_000);
 
   console.log(
     "[worker] started: settle, deposit-poll, reconcile, wallet-activate, merchant-paid-email, merchant-webhooks",
@@ -128,6 +130,7 @@ async function main() {
 
   const shutdown = async (signal: string) => {
     console.log(`[worker] ${signal} received, shutting down`);
+    clearInterval(keepSweeping);
     await Promise.allSettled([
       settleWorker.close(),
       depositWorker.close(),
