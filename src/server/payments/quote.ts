@@ -15,6 +15,7 @@ import {
 import { assertAssetEnabled, enabledAssets, isIssuedAsset, type PaymentAsset } from "@/lib/assets";
 import { getAssetBalance } from "@/server/wallet/balances";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
+import type { Payee } from "./code-payee";
 import { assertOwnWalletFunds, ownWalletRouteRefused } from "./own-wallet";
 import { assertWithinPayoutLimit } from "./payout-limit";
 import { assertWithinPilotLimits } from "./pilot-limits";
@@ -29,12 +30,11 @@ export const STELLAR_BASE_FEE_XLM: Decimal = dec("0.0000100");
 
 export type CreateQuoteInput = {
   payerId: string;
-  merchantId: string;
   amountPhp: Decimal;
   asset?: PaymentAsset;
   /** The merchant's checkout this pays, already checked to be payable. */
   checkoutId?: string;
-};
+} & Payee;
 export type CreateQuoteResult = {
   paymentId: string;
   reference: string;
@@ -119,7 +119,7 @@ export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteR
   assertAssetEnabled(asset); // gated behind PAYMENT_ASSETS
   await assertWithinPilotLimits(db, input);
 
-  await assertMerchantPayable(input.merchantId);
+  if (input.merchantId !== null) await assertMerchantPayable(input.merchantId);
 
   assertWithinPayoutLimit(input.amountPhp);
 
@@ -171,6 +171,11 @@ export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteR
         reference: newPaymentReference(),
         payerId: input.payerId,
         merchantId: input.merchantId,
+        ...(input.merchantId === null && {
+          qrphRaw: input.qrphRaw,
+          payeeName: input.payeeName,
+          payeeCity: input.payeeCity,
+        }),
         checkoutId: input.checkoutId,
         asset,
         amountPhp: input.amountPhp.toFixed(2),

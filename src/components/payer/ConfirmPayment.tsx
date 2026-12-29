@@ -70,6 +70,8 @@ export function ConfirmPayment(props: {
   merchantId: string | null;
   /** The store's checkout this pays: a new quote has to pay the same one. */
   checkoutId?: string | null;
+  /** The scanned code, when no HeyPay shop owns it. */
+  qrRaw?: string | null;
   asset: string;
   assetOptions: ConfirmAssetOption[];
   amountPhp: string;
@@ -152,7 +154,10 @@ export function ConfirmPayment(props: {
         body: JSON.stringify({
           ...(props.checkoutId
             ? { checkoutId: props.checkoutId }
-            : { merchantId: props.merchantId, amountPhp: props.amountPhp }),
+            : {
+                ...(props.qrRaw ? { qrRaw: props.qrRaw } : { merchantId: props.merchantId }),
+                amountPhp: props.amountPhp,
+              }),
           asset,
         }),
       });

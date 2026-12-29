@@ -47,6 +47,18 @@ const { getDepositAddress, createPayout, getPayoutStatus, cancelPayout, fastSett
     cancelPayout: vi.fn(),
     fastSettleEnabled: vi.fn(() => false),
   }));
+const { createQrPayout, qrStatus } = vi.hoisted(() => ({
+  createQrPayout: vi.fn(),
+  qrStatus: vi.fn(),
+}));
+vi.mock("@/server/rails/mock", () => ({
+  mockQrRail: {
+    createQrPayout: (i: unknown) => createQrPayout(i),
+    getPayoutStatus: (r: string) => qrStatus(r),
+    cancelPayout: (r: string) => qrStatus(r),
+  },
+}));
+
 vi.mock("@/server/rails", () => ({
   fastSettleEnabled: () => fastSettleEnabled(),
   rail: {
@@ -144,10 +156,12 @@ beforeEach(() => {
   vi.clearAllMocks();
   fastSettleEnabled.mockReturnValue(false);
   process.env.HEYPAY_TREASURY_SECRET_ENC = encryptSecret(TREASURY_SECRET);
+  process.env.QR_PAYOUT_RAIL = "mock";
   return resetDb();
 });
 afterEach(() => {
   delete process.env.HEYPAY_TREASURY_SECRET_ENC;
+  delete process.env.QR_PAYOUT_RAIL;
   delete process.env.ESCROW_ENABLED;
   delete process.env.ESCROW_TIMEOUT_LEDGERS;
 });
@@ -354,10 +368,10 @@ describe("processSettleJob — fast settle (Xendit test key)", () => {
   });
 });
 
-describe("processSettleJob — payment with no merchant", () => {
+describe("processSettleJob — QR Ph code no merchant owns", () => {
   const qr = "000201QRCODE";
 
-  async function makePaymentWithoutMerchant() {
+  async function makeQrPayment() {
     const { user } = await makePayer({ cachedXlm: "20.0000000", reservedXlm: "8.3333434" });
     return db.payment.create({
       data: {
@@ -378,13 +392,40 @@ describe("processSettleJob — payment with no merchant", () => {
     sendAsset.mockResolvedValue({ txHash: "STELLARHASHQR" });
     confirmTx.mockResolvedValue(true);
     getDepositAddress.mockResolvedValue({ address: TREASURY, memo: null });
+    createQrPayout.mockResolvedValue({ payoutRef: "tr_1" });
   });
 
-  it("sends no payout and refunds the payer", async () => {
-    const payment = await makePaymentWithoutMerchant();
+  it("pays the code itself and settles on the QR rail's answer", async () => {
+    qrStatus.mockResolvedValue({ state: "SETTLED", netPhp: dec("100"), feePhp: dec("10") });
+    const payment = await makeQrPayment();
+    const final = await drive(payment.id);
+
+    expect(final.status).toBe("SETTLED");
+    expect(final.payoutRef).toBe("tr_1");
+    expect(final.netSettledPhp?.toFixed(2)).toBe("100.00");
+    expect(createPayout).not.toHaveBeenCalled();
+    expect(getPayoutStatus).not.toHaveBeenCalled();
+    expect(createQrPayout.mock.calls[0]![0]).toMatchObject({
+      ref: payment.reference,
+      qrString: qr,
+    });
+  });
+
+  it("does not settle a QR payout on acceptance, even with fast settle on", async () => {
+    fastSettleEnabled.mockReturnValue(true);
+    qrStatus.mockResolvedValue({ state: "PENDING", railStatus: "pending" });
+    const payment = await makeQrPayment();
+    const final = await drive(payment.id);
+    expect(final.status).toBe("PAYOUT_SUBMITTED");
+    expect(final.settledAt).toBeNull();
+  });
+
+  it("refunds the payer when the QR payout fails", async () => {
+    qrStatus.mockResolvedValue({ state: "FAILED", failureCode: "account_not_found" });
+    const payment = await makeQrPayment();
     const final = await drive(payment.id);
     expect(final.status).toBe("REFUNDED");
-    expect(createPayout).not.toHaveBeenCalled();
+    expect(final.failureReason).toContain("account_not_found");
   });
 });
 

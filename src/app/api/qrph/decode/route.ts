@@ -5,6 +5,7 @@ import { requireRole } from "@/server/auth/sessions";
 import { assertSameOrigin } from "@/server/auth/csrf";
 import { decodeQrph, decodeQrphImage, type QrphDecoded } from "@/server/qrph/decode";
 import { resolveMerchant } from "@/server/qrph/resolve";
+import { codeMaxPhp, codeRecipient } from "@/server/payments/code-payee";
 import { db } from "@/server/db";
 import { badRequest } from "@/lib/errors";
 import { shopPlace } from "@/lib/payee";
@@ -38,6 +39,7 @@ export const POST = route(async (req) => {
       })
     : null;
   const merchant = checkout?.merchant ?? (await resolveMerchant(decoded));
+  const recipient = merchant ? null : codeRecipient(decoded);
   // merchant_found=false means a valid QRPH that is not a HeyPay merchant.
   captureUserEvent("qr_scanned", user, {
     source,
@@ -60,6 +62,8 @@ export const POST = route(async (req) => {
           amountPhp: decoded.amountPhp ?? null,
         }
       : null,
+    // Set when no shop owns the code but HeyPay can pay the code itself.
+    recipient: recipient && { ...recipient, maxPhp: codeMaxPhp().toFixed(2) },
   });
 });
 

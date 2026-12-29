@@ -9,6 +9,7 @@ import { ScanFrame } from "./ScanFrame";
 import { MerchantNotRegistered } from "./MerchantNotRegistered";
 import { AmountPrompt } from "./AmountPrompt";
 import { PaymentRefusalNotice } from "./PaymentRefusalNotice";
+import { UnverifiedPayeeNotice } from "./UnverifiedPayeeNotice";
 import { FaucetCard } from "./FaucetCard";
 import { useKeyboardOpen } from "./useKeyboardOpen";
 import { PayWithChoice, type PayChoice } from "./PayWithChoice";
@@ -20,20 +21,56 @@ type Decoded = {
     city?: string | null;
     logoKey?: string | null;
   } | null;
+  /** Set when no shop owns the code but it can still be paid. */
+  recipient?: { name: string | null; city: string | null; maxPhp: string } | null;
   decoded: { amountPhp?: string | null };
   /** Set when the code is a store's checkout, which has a page of its own. */
   checkoutId?: string | null;
 };
 
-/** The shop a code led to. */
-type Shop = {
-  id: string;
+/** Who a code led to: a shop, or the holder of a code no shop owns. */
+type Payee = {
+  /** What a quote names them by. */
+  target: { merchantId: string } | { qrRaw: string };
   name: string | null;
   city: string | null;
   logoKey: string | null;
   /** The code carried its own amount, so there is none to type or change. */
   fixedAmount: boolean;
+  /** The most this payee can be paid at once, or null for the page's own limit. */
+  maxPhp: string | null;
+  /** HeyPay knows this shop. When false, the name is only what the code says. */
+  verified: boolean;
 };
+
+/** Who a read code pays, or null when HeyPay cannot pay it. */
+function payeeOf(
+  { merchant, recipient }: Decoded,
+  raw: string,
+  fixedAmount: boolean,
+): Payee | null {
+  if (merchant) {
+    return {
+      target: { merchantId: merchant.id },
+      name: merchant.businessName ?? null,
+      city: merchant.city ?? null,
+      logoKey: merchant.logoKey ?? null,
+      fixedAmount,
+      maxPhp: null,
+      verified: true,
+    };
+  }
+  if (!recipient) return null;
+  return {
+    target: { qrRaw: raw },
+    name: recipient.name,
+    city: recipient.city,
+    logoKey: null,
+    fixedAmount,
+    maxPhp: recipient.maxPhp,
+    verified: false,
+  };
+}
 
 /** Whether a refused payment would go through with more XLM in the wallet. */
 function shortOfXlm({ refusal }: RefusedRequest): boolean {
@@ -98,7 +135,7 @@ export function Scanner({
   const [reading, setReading] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [notRegistered, setNotRegistered] = useState(false);
-  const [shop, setShop] = useState<Shop | null>(null);
+  const [payee, setPayee] = useState<Payee | null>(null);
   // The amount last asked for, kept so it can be changed or tried in another asset.
   const [amountPhp, setAmountPhp] = useState("");
   const [pricing, setPricing] = useState(false);
@@ -121,7 +158,7 @@ export function Scanner({
     stopCamera();
     setProblem(null);
     setNotRegistered(false);
-    setShop(null);
+    setPayee(null);
     setAmountPhp("");
     setRefused(null);
     setChoice(null);
@@ -179,20 +216,13 @@ export function Scanner({
         return;
       }
       setReading(false);
-      if (!data.merchant) {
-        setShop(null);
+      const fixed = data.decoded.amountPhp ?? null;
+      const found = payeeOf(data, raw, fixed !== null);
+      setPayee(found);
+      if (!found) {
         setNotRegistered(true);
         return;
       }
-      const fixed = data.decoded.amountPhp ?? null;
-      const found: Shop = {
-        id: data.merchant.id,
-        name: data.merchant.businessName ?? null,
-        city: data.merchant.city ?? null,
-        logoKey: data.merchant.logoKey ?? null,
-        fixedAmount: fixed !== null,
-      };
-      setShop(found);
       if (fixed) void quoteAndGo(found, fixed);
     } catch {
       unusable("Network error. Try again.");
@@ -205,7 +235,7 @@ export function Scanner({
    * Quotes the payment in `asset`. With none given, the server starts it in the
    * one asset the wallet can pay with, or answers with the ones that can.
    */
-  async function quoteAndGo(to: Shop, php: string, asset?: string) {
+  async function quoteAndGo(to: Payee, php: string, asset?: string) {
     setAmountPhp(php);
     setPricing(true);
     setRefused(null);
@@ -221,7 +251,7 @@ export function Scanner({
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          merchantId: to.id,
+          ...to.target,
           amountPhp: php,
           ...(asset ? { asset } : { chooseAsset: true }),
         }),
@@ -336,36 +366,36 @@ export function Scanner({
     );
   }
 
-  if (shop && choice) {
+  if (payee && choice) {
     return (
       <Column aside={testShop}>
         <PayWithChoice
           heading="h1"
           amountPhp={amountPhp}
-          merchantName={shop.name}
+          merchantName={payee.name}
           options={choice}
           pending={pending}
-          backLabel={shop.fixedAmount ? "Scan again" : "Change amount"}
+          backLabel={payee.fixedAmount ? "Scan again" : "Change amount"}
           onPick={(asset) => {
             setPending(asset);
-            void quoteAndGo(shop, amountPhp, asset);
+            void quoteAndGo(payee, amountPhp, asset);
           }}
           // Back to the amount, which shows again once no choice is open.
-          onBack={shop.fixedAmount ? reset : () => setChoice(null)}
+          onBack={payee.fixedAmount ? reset : () => setChoice(null)}
         />
       </Column>
     );
   }
 
-  if (shop) {
+  if (payee) {
     const refusal = refused && !pricing && (
       <PaymentRefusalNotice
         refused={refused.failure}
         currentAsset={refused.asset}
         busy={pricing}
-        onPayWith={(asset) => void quoteAndGo(shop, amountPhp, asset)}
-        onRetry={() => void quoteAndGo(shop, amountPhp)}
-        onUseHeypayWallet={() => void quoteAndGo(shop, amountPhp)}
+        onPayWith={(asset) => void quoteAndGo(payee, amountPhp, asset)}
+        onRetry={() => void quoteAndGo(payee, amountPhp)}
+        onUseHeypayWallet={() => void quoteAndGo(payee, amountPhp)}
       />
     );
     const claimable = refused && !pricing && shortOfXlm(refused.failure) ? faucetXlm : null;
@@ -379,18 +409,18 @@ export function Scanner({
       >
         <div className="relative flex overflow-hidden bg-primary p-margin-mobile text-on-primary-container tall:flex-1 lg:flex-col lg:gap-stack-lg lg:p-margin-desktop">
           <div className="relative z-10 flex min-w-0 items-center gap-stack-md pr-24 tall:flex-1 tall:flex-col tall:items-start tall:justify-between tall:pr-[48%] lg:flex-col lg:items-start lg:gap-stack-lg lg:pr-0">
-            {shop.logoKey ? (
-              <ShopLogo logoKey={shop.logoKey} />
+            {payee.logoKey ? (
+              <ShopLogo logoKey={payee.logoKey} />
             ) : (
               <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-surface-container-lowest text-primary-ink">
-                <Icon name="storefront" className="text-3xl" />
+                <Icon name={payee.verified ? "storefront" : "qr_code_2"} className="text-3xl" />
               </span>
             )}
             <div className="min-w-0 max-w-full">
               <h1 className="break-words font-display text-headline-lg-mobile text-balance lg:text-headline-lg xl:text-display-lg">
-                Pay {shop.name ?? "this shop"}
+                Pay {payee.name ?? "this shop"}
               </h1>
-              {shop.city && <p className="mt-1 break-words text-body-md">{shop.city}</p>}
+              {payee.city && <p className="mt-1 break-words text-body-md">{payee.city}</p>}
             </div>
           </div>
           <div className="absolute right-margin-mobile top-1/2 h-20 w-20 -translate-y-1/2 tall:inset-y-margin-mobile tall:top-margin-mobile tall:h-auto tall:w-[45%] tall:translate-y-0 lg:relative lg:right-auto lg:top-auto lg:h-auto lg:min-h-48 lg:w-full lg:flex-1 lg:translate-y-0">
@@ -403,7 +433,8 @@ export function Scanner({
 
         <div className="flex min-w-0 flex-col justify-center px-margin-mobile py-stack-lg lg:p-margin-desktop">
           <div className="mx-auto flex w-full max-w-lg flex-col gap-stack-lg lg:max-w-xl 2xl:max-w-2xl">
-            {shop.fixedAmount ? (
+            {!payee.verified && <UnverifiedPayeeNotice />}
+            {payee.fixedAmount ? (
               <>
                 <div>
                   <p className="text-label-md text-on-surface-variant">Amount to pay</p>
@@ -424,13 +455,13 @@ export function Scanner({
               </>
             ) : (
               <AmountPrompt
-                // A new shop starts with an empty amount.
-                key={shop.id}
+                // A new payee starts with an empty amount.
+                key={"merchantId" in payee.target ? payee.target.merchantId : payee.target.qrRaw}
                 initial={amountPhp}
                 busy={pricing}
                 refusal={refusal}
-                maxPhp={maxPhp}
-                onSubmit={(php) => void quoteAndGo(shop, php)}
+                maxPhp={payee.maxPhp ?? maxPhp}
+                onSubmit={(php) => void quoteAndGo(payee, php)}
               />
             )}
 
@@ -440,18 +471,21 @@ export function Scanner({
 
             {claimable && <FaucetCard amountXlm={claimable} />}
             {/* A typed amount is tried again with its own button. */}
-            {shop.fixedAmount && refused && !pricing && (claimable || !refused.failure.refusal) && (
-              <Button
-                type="button"
-                className="self-start"
-                size="md"
-                variant="outline-pill"
-                // Claim, then try the same payment again without scanning the code again.
-                onClick={() => void quoteAndGo(shop, amountPhp, refused.asset)}
-              >
-                Try again
-              </Button>
-            )}
+            {payee.fixedAmount &&
+              refused &&
+              !pricing &&
+              (claimable || !refused.failure.refusal) && (
+                <Button
+                  type="button"
+                  className="self-start"
+                  size="md"
+                  variant="outline-pill"
+                  // Claim, then try the same payment again without scanning the code again.
+                  onClick={() => void quoteAndGo(payee, amountPhp, refused.asset)}
+                >
+                  Try again
+                </Button>
+              )}
 
             <button
               type="button"

@@ -18,6 +18,7 @@ import { payeeCity, payeeName } from "@/lib/payee";
 import { ConfirmPayment } from "@/components/payer/ConfirmPayment";
 import { PayeeHeading } from "@/components/payer/PayeeHeading";
 import { PaymentDecided } from "@/components/payer/PaymentDecided";
+import { UnverifiedPayeeNotice } from "@/components/payer/UnverifiedPayeeNotice";
 
 /**
  * What the payer's own account holds, read from the chain: HeyPay keeps no
@@ -100,11 +101,13 @@ export default async function ConfirmPaymentPage({
           <p className="mt-stack-sm text-body-sm text-on-surface-variant">{pilotNote}</p>
         )}
       </div>
+      {!payment.merchant && <UnverifiedPayeeNotice />}
 
       <ConfirmPayment
         paymentId={payment.id}
         merchantId={payment.merchantId}
         checkoutId={payment.checkoutId}
+        qrRaw={payment.qrphRaw}
         asset={payment.asset}
         assetOptions={assetOptions}
         amountPhp={payment.amountPhp.toFixed(2)}
