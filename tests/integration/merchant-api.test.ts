@@ -358,6 +358,38 @@ describe("paying a checkout", () => {
     expect((await readCheckout(live, c.id)).body.status).toBe("EXPIRED");
   });
 
+  it("never reads as expired while a payment confirmed in the last moment is being saved", async () => {
+    const { live } = await shop();
+    const idempotent = { "idempotency-key": "order-12" };
+    const { body: checkout } = await newCheckout(live, order, idempotent);
+    const payer = await signInPayer();
+    const quote = await quoteAs(payer, checkout.id);
+    const wallet = await db.custodialWallet.findUniqueOrThrow({ where: { userId: payer.id } });
+
+    // Another transaction of this payer holds the confirmation up until after the expiry.
+    const walletHeld = Promise.withResolvers<void>();
+    const letGo = Promise.withResolvers<void>();
+    const holding = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "CustodialWallet" WHERE id = ${wallet.id} FOR UPDATE`;
+      walletHeld.resolve();
+      await letGo.promise;
+    });
+    await walletHeld.promise;
+    const expiresAt = new Date(Date.now() + 500);
+    await db.checkout.update({ where: { id: checkout.id }, data: { expiresAt } });
+    const confirming = confirmReq(quote.body.paymentId);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+
+    const reading = readCheckout(live, checkout.id);
+    const repeating = newCheckout(live, order, idempotent);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    letGo.resolve();
+    await holding;
+    expect((await confirming).status).toBe(200);
+    expect((await reading).body.status).toBe("PROCESSING");
+    expect((await repeating).body.status).toBe("PROCESSING");
+  });
+
   it("stays open after a payment that failed before any crypto moved, then ends failed", async () => {
     const { live } = await shop();
     const { body: c } = await newCheckout(live);

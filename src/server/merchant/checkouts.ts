@@ -91,8 +91,31 @@ function payUrl(id: string): string {
   return new URL(`/payer/checkout/${id}`, base).toString();
 }
 
-async function serialize(c: CheckoutWithAttempts): Promise<ApiCheckout> {
-  const { status, payment } = checkoutState(c);
+type Standing = { checkout: CheckoutWithAttempts } & ReturnType<
+  typeof checkoutState<CheckoutWithAttempts["payments"][number]>
+>;
+
+/**
+ * A checkout and where it stands, as a shop may act on it. A shop closes the order
+ * or makes a new checkout when it reads that the time to pay is over. A payment
+ * confirmed in the last moment is not visible until its transaction ends, so that
+ * answer waits for the lock that claimCheckout holds, and reads again.
+ */
+async function readStanding(where: Prisma.CheckoutWhereInput): Promise<Standing | null> {
+  const read = async (client: TxClient): Promise<Standing | null> => {
+    const now = new Date();
+    const checkout = await client.checkout.findFirst({ where, include: ATTEMPTS });
+    return checkout && { checkout, ...checkoutState(checkout, now) };
+  };
+  const first = await read(db);
+  if (!first || (first.status !== "EXPIRED" && first.status !== "FAILED")) return first;
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT 1 FROM "Checkout" WHERE id = ${first.checkout.id} FOR SHARE`;
+    return read(tx);
+  });
+}
+
+async function serialize({ checkout: c, status, payment }: Standing): Promise<ApiCheckout> {
   return {
     id: c.id,
     mode: c.mode,
@@ -119,18 +142,14 @@ async function replay(
   idempotencyKey: string,
   input: { orderRef: string; amountPhp: Decimal },
 ): Promise<ApiCheckout | null> {
-  const made = await db.checkout.findUnique({
-    where: {
-      merchantId_mode_idempotencyKey: {
-        merchantId: caller.merchant.id,
-        mode: caller.mode,
-        idempotencyKey,
-      },
-    },
-    include: ATTEMPTS,
+  const made = await readStanding({
+    merchantId: caller.merchant.id,
+    mode: caller.mode,
+    idempotencyKey,
   });
   if (!made) return null;
-  if (made.orderRef !== input.orderRef || !input.amountPhp.equals(made.amountPhp.toString())) {
+  const { orderRef, amountPhp } = made.checkout;
+  if (orderRef !== input.orderRef || !input.amountPhp.equals(amountPhp.toString())) {
     throw conflict("This Idempotency-Key was already used for a different checkout.");
   }
   return serialize(made);
@@ -186,7 +205,10 @@ export async function createCheckout(
       },
       include: ATTEMPTS,
     });
-    return { checkout: await serialize(saved), created: true };
+    return {
+      checkout: await serialize({ checkout: saved, status: "OPEN", payment: null }),
+      created: true,
+    };
   } catch (err) {
     // The same request sent twice at once: the first one made it.
     if (
@@ -203,20 +225,18 @@ export async function createCheckout(
 
 /** Another merchant's checkout, or one of the other mode, reads as missing. */
 export async function getApiCheckout(caller: ApiCaller, id: string): Promise<ApiCheckout> {
-  const c = await db.checkout.findFirst({
-    where: { id, merchantId: caller.merchant.id, mode: caller.mode },
-    include: ATTEMPTS,
-  });
-  if (!c) throw notFound("Checkout not found.");
-  return serialize(c);
+  const found = await readStanding({ id, merchantId: caller.merchant.id, mode: caller.mode });
+  if (!found) throw notFound("Checkout not found.");
+  return serialize(found);
 }
 
 /** Whether a checkout is a test one, and where it stands now. */
 export async function checkoutStanding(
   id: string,
 ): Promise<{ mode: ApiMode; status: CheckoutStatus }> {
-  const c = await db.checkout.findUniqueOrThrow({ where: { id }, include: ATTEMPTS });
-  return { mode: c.mode, status: checkoutState(c).status };
+  const found = await readStanding({ id });
+  if (!found) throw notFound("Checkout not found.");
+  return { mode: found.checkout.mode, status: found.status };
 }
 
 /** Why a checkout cannot be paid, as the payer reads it; null when it can. */
