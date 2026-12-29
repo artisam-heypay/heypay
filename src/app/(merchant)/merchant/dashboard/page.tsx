@@ -9,7 +9,7 @@ import {
   serializeMerchant,
 } from "@/server/merchant/service";
 import { shopQrSvg } from "@/server/merchant/qr-svg";
-import { Icon } from "@/components/ui";
+import { Badge, Icon } from "@/components/ui";
 import { EarningsPanel } from "@/components/merchant/EarningsPanel";
 import { PendingPayoutsCard } from "@/components/merchant/PendingPayoutsCard";
 import { TransactionsTable } from "@/components/merchant/TransactionsTable";
@@ -18,15 +18,16 @@ import { LiveQrCard } from "@/components/merchant/LiveQrCard";
 import { LiveRefresh } from "@/components/merchant/LiveRefresh";
 import type { MerchantStatus } from "@/generated/prisma/client";
 import { SUPPORTED_BANKS } from "@/server/merchant/banks";
+import type { StatusTone } from "@/lib/payment-status";
 import { SUPPORT_HREF } from "@/lib/support";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
-const STATUS_LABEL: Record<MerchantStatus, string> = {
-  DRAFT: "Setup not finished",
-  PENDING_REVIEW: "In review",
-  ACTIVE: "Live",
-  SUSPENDED: "Suspended",
+const STATUS: Record<MerchantStatus, { label: string; tone: StatusTone }> = {
+  DRAFT: { label: "Setup not finished", tone: "neutral" },
+  PENDING_REVIEW: { label: "In review", tone: "pending" },
+  ACTIVE: { label: "Live", tone: "settled" },
+  SUSPENDED: { label: "Suspended", tone: "failed" },
 };
 
 export default async function MerchantDashboard({
@@ -47,38 +48,14 @@ export default async function MerchantDashboard({
   const isPendingReview = merchant.status === "PENDING_REVIEW";
   const isSuspended = merchant.status === "SUSPENDED";
   const bank = SUPPORTED_BANKS.find((b) => b.code === merchant.settlementBankCode);
-  const statusLabel = STATUS_LABEL[merchant.status];
+  const status = STATUS[merchant.status];
 
   return (
     <div className="flex flex-col gap-stack-lg">
       <div className="flex flex-wrap items-center justify-between gap-stack-sm">
         <div className="flex items-center gap-stack-md">
           <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">Dashboard</h1>
-          <span
-            className={`inline-flex items-center gap-stack-sm whitespace-nowrap rounded-full px-stack-md py-1 text-label-md ${
-              isLive
-                ? "bg-gain-container text-gain"
-                : isPendingReview
-                  ? "bg-tint text-primary-ink"
-                  : isSuspended
-                    ? "bg-error/10 text-error"
-                    : "bg-surface-container-high text-on-surface-variant"
-            }`}
-          >
-            <span
-              className={`h-2 w-2 rounded-full ${
-                isLive
-                  ? "bg-gain"
-                  : isPendingReview
-                    ? "bg-tertiary"
-                    : isSuspended
-                      ? "bg-error"
-                      : "bg-outline"
-              }`}
-              aria-hidden
-            />
-            {statusLabel}
-          </span>
+          <Badge tone={status.tone}>{status.label}</Badge>
         </div>
         <LiveRefresh />
       </div>

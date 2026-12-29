@@ -13,6 +13,7 @@
 >   buttons are ink or cyan. The orange dot belongs to the logo alone.
 > - **Money up and down:** `gain` green and `loss` red, through `PesoChange`, always
 >   with a sign and an arrow. Settled is green, on its way is cyan, failed is red.
+> - **Statuses:** an icon and a word in the status colour (`Badge`). No tinted pill, no dot.
 > - **Labels:** sentence case. No uppercase, no wide tracking.
 > - **Shadows:** none on cards or buttons, no glow and no blur behind cards.
 > - **Icons:** Phosphor, bold and filled, from one sprite (`src/lib/icons.ts`,

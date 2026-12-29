@@ -1,3 +1,4 @@
+import { Icon } from "@/components/ui";
 import { dec, displayPhp } from "@/lib/money";
 import type { MerchantEarnings } from "@/server/merchant/service";
 
@@ -19,7 +20,7 @@ export function PendingPayoutsCard({
       </p>
       <p className="flex items-center gap-stack-sm text-body-sm text-on-ink-variant">
         {pendingCount > 0 && (
-          <span aria-hidden className="animate-status-pulse h-2 w-2 rounded-full bg-primary" />
+          <Icon name="schedule" filled className="animate-status-pulse text-lg text-primary" />
         )}
         {pendingCount > 0
           ? `${pendingCount} ${pendingCount === 1 ? "payment" : "payments"} being paid out`
