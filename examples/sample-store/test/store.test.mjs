@@ -409,18 +409,51 @@ test("one visitor with many old orders cannot stop the checks of a paid order", 
   await eventually(async () => (await s.page(bought)).order.status === "PAID");
 });
 
-test("orders that nobody paid are removed after two days, and paid ones stay", async (t) => {
-  const s = await shop(t);
-  const [unpaid, sold] = [await s.order(), await s.order()];
-  await s.webhook(paid(sold));
+/** Three days pass for every order, and HeyPay now gives each one this status. */
+function threeDaysPass(s, statuses) {
+  const then = new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString();
   const db = new DatabaseSync(join(s.dataDir, "orders.sqlite"));
-  const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString();
-  db.prepare("UPDATE orders SET body = json_set(body, '$.createdAt', ?)").run(threeDaysAgo);
+  db.prepare(
+    "UPDATE orders SET body = json_set(body, '$.createdAt', ?, '$.checkout.expiresAt', ?)",
+  ).run(then, then);
   db.close();
-  const recent = await s.order();
+  for (const [path, status] of statuses) {
+    Object.assign(s.checkouts.get("chk_" + path.slice(8)), { status, expiresAt: then });
+  }
+}
+
+/** The status in the database, read without a page view, which would refresh it. */
+function savedStatus(s, path) {
+  const db = new DatabaseSync(join(s.dataDir, "orders.sqlite"), { readOnly: true });
+  const row = db.prepare("SELECT body ->> 'status' AS status FROM orders WHERE id = ?");
+  const { status } = row.get(path.slice(8));
+  db.close();
+  return status;
+}
+
+test("an old order goes only after HeyPay says that nobody paid it", async (t) => {
+  const s = await shop(t);
+  const unpaid = await s.order();
+  threeDaysPass(s, [[unpaid, "EXPIRED"]]);
+  s.fake.down = true;
+  await s.order();
+  assert.equal((await s.page(unpaid)).order.status, "OPEN");
+  await s.restart();
+  s.fake.down = false;
+  await s.order();
+  await eventually(() => savedStatus(s, unpaid) === "EXPIRED");
+  await s.order();
   assert.equal((await s.get(unpaid)).status, 404);
-  assert.equal((await s.page(sold)).order.status, "PAID");
-  assert.equal((await s.page(recent)).order.status, "OPEN");
+});
+
+test("a payment that the store missed is found when somebody else orders", async (t) => {
+  const s = await shop(t);
+  const missed = await s.order();
+  threeDaysPass(s, [[missed, "PAID"]]);
+  await s.order();
+  await eventually(() => savedStatus(s, missed) === "PAID");
+  await s.order();
+  assert.equal((await s.page(missed)).order.status, "PAID");
 });
 
 test("an event that comes before its checkout is saved is asked for again", async (t) => {

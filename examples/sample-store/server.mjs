@@ -91,9 +91,9 @@ const SETTLES_WITHIN_MS = 60 * 60_000;
 export function createStore({ config, views, items, log = console.log }) {
   const orders = openOrders(config.dataDir);
   const api = merchant(config, orders);
-  // Together these stay under the 120 requests a minute that HeyPay allows one key.
+  // HeyPay allows one key 120 requests a minute, and one refresh can take two.
   const canOrder = rateLimit(40, { max: 5, ms: 60_000 });
-  const canRefresh = rateLimit(60, { max: 1, ms: 30_000 }, { max: 10, ms: 60_000 });
+  const canRefresh = rateLimit(40, { max: 1, ms: 30_000 }, { max: 10, ms: 60_000 });
   const testMode = config.mode === "TEST";
   const pending = new Map();
 
@@ -185,6 +185,9 @@ export function createStore({ config, views, items, log = console.log }) {
       if (!match && !item) return message(400, "Unknown item", "Choose an item from the shop.");
       if (!canOrder(visitor(req)))
         return message(429, "Too many orders", "Wait a minute and try again.");
+      // Each new order settles an old one, so that a lost payment is found and the rest can go.
+      const late = orders.getLate();
+      if (late && mayChange(late) && canRefresh(late.id, visitor(req))) void sync(late);
       const order = match ? orders.get(match[1]) : orders.create(item);
       if (!order) return missing();
       if (order.status === "NEW") await sync(order);

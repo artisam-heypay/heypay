@@ -5,7 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 
 /** @import { Item, Order, OrderStatus } from "./types.d.ts" */
 
-// Each saved order holds a QR picture, so orders that nobody paid must not pile up.
+// Each saved order holds a QR picture, so orders that nobody paid must not pile up. An
+// order with a checkout goes only after HeyPay said that it ended without a payment.
 const KEEP_UNPAID_MS = 2 * 24 * 60 * 60_000;
 
 const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -42,15 +43,23 @@ export function openOrders(dataDir) {
     PRAGMA journal_mode = WAL;
     CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY);
-    CREATE INDEX IF NOT EXISTS unpaid_orders ON orders (body ->> 'createdAt')
-      WHERE body ->> 'status' IN ('NEW', 'OPEN', 'EXPIRED');
+    CREATE INDEX IF NOT EXISTS ended_orders ON orders (coalesce(body ->> '$.checkout.expiresAt', body ->> 'createdAt'))
+      WHERE body ->> 'status' IN ('NEW', 'EXPIRED');
+    CREATE INDEX IF NOT EXISTS open_orders ON orders (body ->> '$.checkout.expiresAt')
+      WHERE body ->> 'status' = 'OPEN';
   `);
   const insert = db.prepare("INSERT INTO orders VALUES (?, ?)");
   const select = db.prepare("SELECT body FROM orders WHERE id = ?");
   const save = db.prepare("UPDATE orders SET body = ? WHERE id = ?");
   const removeUnpaid = db.prepare(`
     DELETE FROM orders
-    WHERE body ->> 'status' IN ('NEW', 'OPEN', 'EXPIRED') AND body ->> 'createdAt' < ?
+    WHERE body ->> 'status' IN ('NEW', 'EXPIRED')
+      AND coalesce(body ->> '$.checkout.expiresAt', body ->> 'createdAt') < ?
+  `);
+  const selectLate = db.prepare(`
+    SELECT body FROM orders
+    WHERE body ->> 'status' = 'OPEN' AND body ->> '$.checkout.expiresAt' < ?
+    ORDER BY random() LIMIT 1
   `);
   const record = db.prepare("INSERT OR IGNORE INTO events VALUES (?)");
 
@@ -79,6 +88,12 @@ export function openOrders(dataDir) {
     return row ? JSON.parse(String(row.body)) : null;
   }
 
+  /** An order whose time to pay is over, and that nobody looked at since. @returns {Order | null} */
+  function getLate() {
+    const row = selectLate.get(new Date().toISOString());
+    return row ? JSON.parse(String(row.body)) : null;
+  }
+
   /** @param {Order} order */
   function put(order) {
     save.run(JSON.stringify(order), order.id);
@@ -97,5 +112,5 @@ export function openOrders(dataDir) {
     }
   }
 
-  return { create, get, put, once, close: () => db.close() };
+  return { create, get, getLate, put, once, close: () => db.close() };
 }
