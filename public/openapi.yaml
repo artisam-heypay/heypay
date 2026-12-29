@@ -272,6 +272,7 @@ components:
             The price in pesos, with at most 2 decimals. Send it as a string. During the pilot one
             payment can be up to ₱250.00.
           type: [string, number]
+          pattern: "^\\d+(\\.\\d{1,2})?$"
           examples: ["20.00"]
         orderRef:
           description: Your own order number. The customer sees it before they pay.
@@ -472,8 +473,13 @@ components:
           properties:
             code:
               type: string
-              description: |
-                `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`,
-                `TOO_MANY_REQUESTS` or `SERVER_ERROR`.
+              enum:
+                - BAD_REQUEST
+                - UNAUTHORIZED
+                - FORBIDDEN
+                - NOT_FOUND
+                - CONFLICT
+                - TOO_MANY_REQUESTS
+                - SERVER_ERROR
             message: { type: string, description: A sentence you can show to your own staff. }
             details: { description: "More about the problem, such as which field is wrong." }
