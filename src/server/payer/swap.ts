@@ -35,12 +35,12 @@ import {
 } from "@/server/stellar/wallet";
 import {
   creditAsset,
-  debitAsset,
-  getAssetBalance,
   lockWallet,
   releaseAsset,
   reserveAsset,
+  spendHold,
 } from "@/server/wallet/balances";
+import { assertSpendable } from "./spendable";
 
 export const SWAP_ASSETS = ["XLM", "USDC"] as const satisfies readonly SwapAsset[];
 export type SwapMode = SwapLeg["mode"];
@@ -194,19 +194,6 @@ function failureMessage(code: string | null, from: SwapAsset): string {
   }
 }
 
-/** Takes `spent` out of a hold of `held` and frees the rest. Returns the new balance. */
-async function spendHold(
-  tx: TxClient,
-  walletId: string,
-  asset: PaymentAsset,
-  held: Decimal,
-  spent: Decimal,
-): Promise<Decimal> {
-  const after = await debitAsset(tx, walletId, asset, spent);
-  await releaseAsset(tx, walletId, asset, held.minus(spent));
-  return after;
-}
-
 /** What a swap put on hold in the wallet before it was sent. */
 type SwapHolds = {
   walletId: string;
@@ -341,35 +328,13 @@ export async function executeSwap(input: {
   const beforeSend = async (txHash: string) => {
     await db.$transaction(async (tx) => {
       await lockWallet(tx, wallet.id);
-      const xlm = await getAssetBalance(tx, wallet.id, "XLM");
-      const spendableXlm = Decimal.max(xlm.available.minus(locked), 0);
-      if (from === "XLM") {
-        const max = Decimal.max(spendableXlm.minus(fee), 0);
-        if (amount.greaterThan(max)) {
-          throw refused(
-            "insufficient_balance",
-            `Not enough XLM. You can swap up to ${max.toFixed(7)} XLM; ` +
-              `${locked.toFixed(1)} XLM stays in your wallet as the network's minimum balance.`,
-            { asset: from, max: max.toFixed(7), lockedXlm: locked.toFixed(7) },
-          );
-        }
-      } else {
-        const source = await getAssetBalance(tx, wallet.id, from);
-        if (amount.greaterThan(source.available)) {
-          throw refused(
-            "insufficient_balance",
-            `Not enough ${from}. You can swap up to ${source.available.toFixed(7)} ${from}.`,
-            { asset: from, max: source.available.toFixed(7) },
-          );
-        }
-        if (spendableXlm.lessThan(fee)) {
-          throw refused(
-            "insufficient_fee",
-            `Not enough XLM for the network fee. Add about ${fee.toFixed(7)} XLM.`,
-            { requiredXlm: fee.toFixed(7) },
-          );
-        }
-      }
+      await assertSpendable(tx, wallet.id, {
+        asset: from,
+        amount,
+        feeXlm: fee,
+        lockedXlm: locked,
+        to: "swap",
+      });
       await reserveAsset(tx, wallet.id, from, amount);
       await reserveAsset(tx, wallet.id, "XLM", fee);
       await tx.unconfirmedSwap.create({

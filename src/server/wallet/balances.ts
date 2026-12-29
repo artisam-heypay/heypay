@@ -173,6 +173,19 @@ export async function debitAsset(
   return nextCached;
 }
 
+/** Takes `spent` out of a hold of `held` and frees the rest. Returns the new cached balance. */
+export async function spendHold(
+  tx: TxClient,
+  walletId: string,
+  asset: PaymentAsset,
+  held: Decimal,
+  spent: Decimal,
+): Promise<Decimal> {
+  const after = await debitAsset(tx, walletId, asset, spent);
+  await releaseAsset(tx, walletId, asset, held.minus(spent));
+  return after;
+}
+
 /**
  * Debit an amount nothing was held for, such as a network fee whose size is known
  * only afterwards. What is held belongs to other payments and stays held. Returns
