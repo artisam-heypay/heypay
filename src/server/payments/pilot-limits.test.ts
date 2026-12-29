@@ -54,6 +54,7 @@ const confirm = (paymentId: string, payerId: string) =>
 beforeEach(async () => {
   vi.stubEnv("PILOT_MAX_PAYMENT_PHP", "250");
   vi.stubEnv("PILOT_MAX_USER_DAILY_PHP", "500");
+  vi.stubEnv("QR_PAYOUT_RAIL", "mock"); // the payments here have no shop
   await resetDb();
 });
 afterEach(() => vi.unstubAllEnvs());

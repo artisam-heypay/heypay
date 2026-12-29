@@ -306,6 +306,7 @@ describe("a payer taken off the list", () => {
   });
 
   it("cannot pay again, neither with a new quote nor with one made before", async () => {
+    vi.stubEnv("QR_PAYOUT_RAIL", "mock"); // the payments here have no shop
     const user = await makeUser("stranger@example.com");
     await payment(user.id, "REFUND_PENDING");
     const quoted = await payment(user.id, "QUOTED");

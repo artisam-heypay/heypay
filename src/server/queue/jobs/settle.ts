@@ -1658,6 +1658,7 @@ async function markSettled(
 
 /** Never throws: the payment is settled, whether or not its email could be queued. */
 async function queueMerchantPaidEmail(p: PaymentWithRels): Promise<void> {
+  if (!p.merchantId) return; // a code no shop owns: there is no shop to tell
   try {
     await queues.enqueueMerchantPaidEmail(p.id);
   } catch (err) {

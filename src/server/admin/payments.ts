@@ -99,6 +99,7 @@ export async function listAdminPayments(input: {
         { reference: { contains: input.q, mode: "insensitive" } },
         { payer: { username: { contains: input.q, mode: "insensitive" } } },
         { merchant: { businessName: { contains: input.q, mode: "insensitive" } } },
+        { payeeName: { contains: input.q, mode: "insensitive" } },
       ],
     });
   const cur = input.cursor ? decodeCursor(input.cursor) : null;
