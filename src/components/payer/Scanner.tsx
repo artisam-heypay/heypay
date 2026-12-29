@@ -22,7 +22,12 @@ type Decoded = {
     logoKey?: string | null;
   } | null;
   /** Set when no shop owns the code but it can still be paid. */
-  recipient?: { name: string | null; city: string | null; maxPhp: string } | null;
+  recipient?: {
+    name: string;
+    city: string | null;
+    amountPhp: string | null;
+    maxPhp: string;
+  } | null;
   decoded: { amountPhp?: string | null };
   /** Set when the code is a store's checkout, which has a page of its own. */
   checkoutId?: string | null;
@@ -213,7 +218,7 @@ export function Scanner({
         return;
       }
       setReading(false);
-      const fixed = data.decoded.amountPhp ?? null;
+      const fixed = (data.recipient ?? data.decoded).amountPhp ?? null;
       const found = payeeOf(data, raw, fixed !== null);
       setPayee(found);
       if (!found) {

@@ -31,3 +31,20 @@ export async function resolveMerchant(decoded: QrphDecoded): Promise<Merchant | 
   if (byId.length > 1) throw conflict(AMBIGUOUS, { match: "qrphMerchantId" });
   return byId[0] ?? null;
 }
+
+/**
+ * Whether any shop linked this code, also one that is suspended or still in review.
+ * Such a shop takes no payments, and its code must not be paid as if it had no shop.
+ */
+export async function linkedToShop(decoded: QrphDecoded): Promise<boolean> {
+  const shop = await db.merchant.findFirst({
+    where: {
+      OR: [
+        { qrphRaw: decoded.raw },
+        ...(decoded.merchantId ? [{ qrphMerchantId: decoded.merchantId }] : []),
+      ],
+    },
+    select: { id: true },
+  });
+  return shop !== null;
+}

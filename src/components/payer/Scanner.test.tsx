@@ -303,6 +303,37 @@ describe("Scanner", () => {
     expect(screen.queryByRole("button", { name: "Change amount" })).not.toBeInTheDocument();
   });
 
+  it("warns about a payee no shop stands behind, and quotes the code itself", async () => {
+    const fetchMock = mockApi({
+      "/api/qrph/decode": [
+        {
+          status: 200,
+          body: {
+            merchant: null,
+            recipient: { name: "AN** T.", city: "MANILA", amountPhp: null, maxPhp: "100.00" },
+            decoded: {},
+          },
+        },
+      ],
+      "/api/payments/quote": [{ status: 200, body: { paymentId: "p8" } }],
+    });
+    render(<Scanner maxPhp="250.00" />);
+    await uploadQr();
+
+    expect(await screen.findByRole("heading", { name: "Pay AN** T." })).toBeInTheDocument();
+    expect(screen.getByText("MANILA")).toBeInTheDocument();
+    expect(screen.getByText(/HeyPay has not verified this payee/)).toBeInTheDocument();
+    // The code's own limit is lower than the page's.
+    expect(screen.queryByRole("button", { name: "₱200" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "₱100" }));
+    await userEvent.click(screen.getByRole("button", { name: /Continue/ }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/payer/pay/p8/confirm"));
+    expect(quotes(fetchMock)).toEqual([
+      { qrRaw: "QRPH-RAW", amountPhp: "100.00", chooseAsset: true },
+    ]);
+  });
+
   it("says what is wrong with a code it cannot use", async () => {
     mockApi({
       "/api/qrph/decode": [refused(400, "This QR Ph code is damaged.")],
