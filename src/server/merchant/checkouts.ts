@@ -211,6 +211,14 @@ export async function getApiCheckout(caller: ApiCaller, id: string): Promise<Api
   return serialize(c);
 }
 
+/** Whether a checkout is a test one, and where it stands now. */
+export async function checkoutStanding(
+  id: string,
+): Promise<{ mode: ApiMode; status: CheckoutStatus }> {
+  const c = await db.checkout.findUniqueOrThrow({ where: { id }, include: ATTEMPTS });
+  return { mode: c.mode, status: checkoutState(c).status };
+}
+
 /** Why a checkout cannot be paid, as the payer reads it; null when it can. */
 export function checkoutRefusal(checkout: {
   mode: ApiMode;

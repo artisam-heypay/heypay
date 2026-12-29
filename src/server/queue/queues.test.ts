@@ -54,6 +54,7 @@ describe("queues", () => {
       reconcile: "reconcile",
       walletActivate: "wallet-activate",
       merchantPaidEmail: "merchant-paid-email",
+      merchantWebhooks: "merchant-webhooks",
     });
   });
 

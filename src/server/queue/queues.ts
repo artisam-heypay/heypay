@@ -22,12 +22,17 @@ export interface MerchantPaidEmailJobData {
   paymentId: string;
 }
 
+export interface DeliverWebhookJobData {
+  deliveryId: string;
+}
+
 export const QUEUE_NAMES = {
   settle: "settle",
   depositPoll: "deposit-poll",
   reconcile: "reconcile",
   walletActivate: "wallet-activate",
   merchantPaidEmail: "merchant-paid-email",
+  merchantWebhooks: "merchant-webhooks",
 } as const;
 
 // BullMQ requires maxRetriesPerRequest: null on the shared connection.
@@ -64,6 +69,13 @@ export const merchantPaidEmailQueue = new Queue(QUEUE_NAMES.merchantPaidEmail, {
   // Ten tries take 17 minutes. The usual five are over in 30 seconds, and nothing looks
   // at a settled payment again. Must stay under the 30 minutes Brevo remembers a key.
   defaultJobOptions: { ...defaultJobOpts, attempts: 10 },
+});
+
+export const merchantWebhooksQueue = new Queue(QUEUE_NAMES.merchantWebhooks, {
+  connection: bullConnection,
+  // Tried once: the delivery row says when to try again. A finished job is dropped
+  // at once, because BullMQ would take no new job with the same id.
+  defaultJobOptions: { attempts: 1, removeOnComplete: true, removeOnFail: true },
 });
 
 export interface PaymentLockHandle {
@@ -413,4 +425,21 @@ export async function enqueueMerchantPaidEmail(paymentId: string): Promise<void>
     await merchantPaidEmailQueue.add("email", { paymentId }, { jobId: paymentId });
   };
   await withCommandTimeout(enqueue(), REDIS_HOLD_CMD_TIMEOUT_MS, "enqueueMerchantPaidEmail");
+}
+
+/** Queue the next attempt to send an event (see jobs/deliver-webhook.ts). */
+export async function enqueueWebhookDelivery(d: {
+  id: string;
+  attemptCount: number;
+}): Promise<void> {
+  // jobId drops a second request for the same attempt while one is waiting or running.
+  await withCommandTimeout(
+    merchantWebhooksQueue.add(
+      "deliver",
+      { deliveryId: d.id },
+      { jobId: `${d.id}-${d.attemptCount + 1}` },
+    ),
+    REDIS_HOLD_CMD_TIMEOUT_MS,
+    "enqueueWebhookDelivery",
+  );
 }

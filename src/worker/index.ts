@@ -6,7 +6,9 @@ import {
   QUEUE_NAMES,
   bullConnection,
   depositPollQueue,
+  merchantWebhooksQueue,
   reconcileQueue,
+  type DeliverWebhookJobData,
   type MerchantPaidEmailJobData,
   type SettleJobData,
 } from "@/server/queue/queues";
@@ -15,6 +17,10 @@ import { processDepositPollJob } from "@/server/queue/jobs/deposit-poller";
 import { processReconcileJob } from "@/server/queue/jobs/reconcile";
 import { processWalletActivateJob } from "@/server/queue/jobs/wallet-activate";
 import { processMerchantPaidEmailJob } from "@/server/queue/jobs/merchant-paid-email";
+import {
+  processDeliverWebhookJob,
+  processWebhookSweepJob,
+} from "@/server/queue/jobs/deliver-webhook";
 import { enabledAssets } from "@/lib/assets";
 import { recordAssetRates } from "@/server/payments/rate";
 import { isAssetConfigured } from "@/server/stellar/assets";
@@ -75,6 +81,14 @@ async function main() {
     },
     { connection: bullConnection, concurrency: 5 },
   );
+  const merchantWebhooksWorker = new Worker(
+    QUEUE_NAMES.merchantWebhooks,
+    async (job) => {
+      if (job.name === "sweep") await processWebhookSweepJob();
+      else await processDeliverWebhookJob({ data: job.data as DeliverWebhookJobData });
+    },
+    { connection: bullConnection, concurrency: 10 },
+  );
 
   for (const w of [
     settleWorker,
@@ -82,6 +96,7 @@ async function main() {
     reconcileWorker,
     walletActivateWorker,
     merchantPaidEmailWorker,
+    merchantWebhooksWorker,
   ]) {
     w.on("failed", (job, err) => {
       console.error(`[worker] ${w.name} job ${job?.id} failed`, err.message);
@@ -101,9 +116,14 @@ async function main() {
     {},
     { repeat: { every: 5 * 60_000 }, jobId: "reconcile-cron" },
   );
+  await merchantWebhooksQueue.add(
+    "sweep",
+    {},
+    { repeat: { every: 5_000 }, jobId: "webhook-sweep-cron" },
+  );
 
   console.log(
-    "[worker] started: settle, deposit-poll, reconcile, wallet-activate, merchant-paid-email",
+    "[worker] started: settle, deposit-poll, reconcile, wallet-activate, merchant-paid-email, merchant-webhooks",
   );
 
   const shutdown = async (signal: string) => {
@@ -114,6 +134,7 @@ async function main() {
       reconcileWorker.close(),
       walletActivateWorker.close(),
       merchantPaidEmailWorker.close(),
+      merchantWebhooksWorker.close(),
     ]);
     await bullConnection.quit();
     await flushLogs();

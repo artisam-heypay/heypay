@@ -4,6 +4,7 @@ import { PaymentStatus, type Payment, type Prisma } from "@/generated/prisma/cli
 import { AppError, conflict } from "@/lib/errors";
 import { analyticsEnabled, captureUserEvent } from "@/server/observability/analytics";
 import { assetContract } from "@/server/observability/payment-trail";
+import { recordPaymentEvent } from "@/server/webhooks/outbox";
 
 export type TxClient = Prisma.TransactionClient;
 
@@ -106,6 +107,7 @@ export async function applyTransition(
       detail: detail ?? undefined,
     },
   });
+  await recordPaymentEvent(client, updated, payment.status, toStatus);
   // Every status change passes through here, so these two events are the whole
   // payment funnel, once from the payer's side and once from the merchant's.
   // They are sent before the surrounding transaction commits; a rollback (rare)
