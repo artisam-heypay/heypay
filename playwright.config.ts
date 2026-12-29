@@ -31,6 +31,8 @@ const serverEnv = (port: string) => ({
   MOCK_FAIL_PHP_AMOUNT: "66.66",
   // Codes no shop owns are paid by the mock too (payer-any-qr.spec.ts).
   QR_PAYOUT_RAIL: "mock",
+  // The sample store's address is on this machine (sample-store.spec.ts).
+  WEBHOOK_ALLOW_LOCAL: "true",
   STELLAR_NETWORK: "testnet",
   STELLAR_HORIZON_URL: "https://horizon-testnet.stellar.org",
   STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015",
