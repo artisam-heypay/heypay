@@ -100,7 +100,13 @@ function basicSurvey_() {
   choice_(
     form,
     "If you signed up by email this week, did the 6-digit code reach you?",
-    ["Yes, within 1 minute", "Yes, but it was slow", "It was in spam", "No", "I did not need a code"],
+    [
+      "Yes, within 1 minute",
+      "Yes, but it was slow",
+      "It was in spam",
+      "No",
+      "I did not need a code",
+    ],
     true,
   );
 
