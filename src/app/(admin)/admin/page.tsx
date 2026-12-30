@@ -25,9 +25,18 @@ function ReasonText({ reason }: { reason: string | null }) {
   return <span>{reason}</span>;
 }
 
+function formatPendingDuration(since: Date): string {
+  const mins = Math.max(1, Math.floor((Date.now() - since.getTime()) / 60_000));
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem > 0 ? `${hrs}h ${rem}m` : `${hrs}h`;
+}
+
 export default async function AdminOverviewPage() {
   const o = await getOverview();
-  const hasAttention = o.heldPayments.length > 0 || o.counts.pendingReviewMerchants > 0;
+  const hasAttention =
+    o.heldPayments.length > 0 || o.stuckPayouts.length > 0 || o.counts.pendingReviewMerchants > 0;
 
   return (
     <section aria-labelledby="admin-overview-heading" className="flex flex-col gap-stack-lg">
@@ -79,6 +88,51 @@ export default async function AdminOverviewPage() {
               </Link>
             )}
           </div>
+
+          {o.stuckPayouts.length > 0 && (
+            <ul className="divide-y divide-outline-variant">
+              {o.stuckPayouts.map((s) => (
+                <li
+                  key={s.id}
+                  className="flex flex-wrap items-center justify-between gap-stack-md py-stack-sm"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-stack-sm">
+                      <Link
+                        href={`/admin/payments?q=${encodeURIComponent(s.reference)}`}
+                        className="font-mono text-mono-data font-bold text-primary-ink hover:underline"
+                      >
+                        {s.reference}
+                      </Link>
+                      <span className="text-body-sm font-semibold text-error">
+                        Pending {formatPendingDuration(s.pendingSince)}
+                      </span>
+                      <span className="text-body-sm text-on-surface-variant">
+                        {formatDayTime(s.createdAt)}
+                      </span>
+                    </div>
+                    <p className="text-body-md text-on-surface">{s.merchantName}</p>
+                    <p className="text-body-sm text-error">
+                      Transfer <span className="font-mono">{s.payoutRef}</span> has been pending
+                      over 20 minutes. Contact PayMongo support with this ID — do not refund or
+                      resend while pending.
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-stack-md">
+                    <span className="font-mono text-mono-data font-semibold tabular-nums text-on-surface">
+                      {displayPhp(s.amountPhp)}
+                    </span>
+                    <Link
+                      href={`/admin/payments?q=${encodeURIComponent(s.reference)}`}
+                      className="inline-flex min-h-11 items-center rounded-lg border border-outline px-stack-md py-2 font-display text-body-sm font-semibold text-on-surface hover:bg-surface-container-high"
+                    >
+                      Inspect
+                    </Link>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
 
           {o.heldPayments.length > 0 && (
             <ul className="divide-y divide-outline-variant">

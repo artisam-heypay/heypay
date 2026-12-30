@@ -9,6 +9,7 @@ import { enqueueSettle } from "@/server/queue/queues";
 import { audit } from "@/server/auth/audit";
 import { captureException } from "@/server/observability/error-tracking";
 import { dec } from "@/lib/money";
+import { PAYOUT_PENDING_ALERT_MS, PAYOUT_PENDING_TOO_LONG_ACTION } from "@/lib/payment-status";
 import { enabledAssets } from "@/lib/assets";
 import { isAssetConfigured } from "@/server/stellar/assets";
 import { getAssetBalances } from "@/server/wallet/balances";
@@ -234,7 +235,12 @@ async function reconcilePayments(): Promise<{ checked: number; drift: number }> 
       try {
         if (await isPaymentUnderManualReview(p.id)) return;
         const finding = await inspectPayment(p);
-        if (!finding) return;
+        if (!finding) {
+          if (p.status === PaymentStatus.PAYOUT_SUBMITTED && p.payoutRef) {
+            await alertIfPayoutPendingTooLong(p);
+          }
+          return;
+        }
         drift++;
         await audit({
           action: "reconcile.payment_drift",
@@ -269,6 +275,58 @@ async function reconcilePayments(): Promise<{ checked: number; drift: number }> 
 }
 
 type Finding = { railKind: "payout" | "none"; railState: string } | null;
+
+async function alertIfPayoutPendingTooLong(p: {
+  id: string;
+  reference: string;
+  payoutRef: string | null;
+  payoutRequestedAt: Date | null;
+  updatedAt: Date;
+  amountPhp: { toFixed: (dp?: number) => string };
+  asset: string;
+}): Promise<void> {
+  if (!p.payoutRef) return;
+  const pendingSince = p.payoutRequestedAt ?? p.updatedAt;
+  const pendingMs = Date.now() - pendingSince.getTime();
+  if (pendingMs < PAYOUT_PENDING_ALERT_MS) return;
+
+  const existing = await db.auditLog.findFirst({
+    where: { action: PAYOUT_PENDING_TOO_LONG_ACTION, target: p.id },
+    select: { id: true },
+  });
+  if (existing) return;
+
+  const pendingMinutes = Math.floor(pendingMs / 60_000);
+  await audit({
+    action: PAYOUT_PENDING_TOO_LONG_ACTION,
+    target: p.id,
+    metadata: {
+      reference: p.reference,
+      payoutRef: p.payoutRef,
+      pendingMinutes,
+      payoutRequestedAt: pendingSince.toISOString(),
+      amountPhp: p.amountPhp.toFixed(2),
+      asset: p.asset,
+    },
+  });
+  console.error("[reconcile] payout pending past 20-minute threshold", {
+    paymentId: p.id,
+    reference: p.reference,
+    payoutRef: p.payoutRef,
+    pendingMinutes,
+  });
+  captureException(
+    new Error(`Payout ${p.payoutRef} for ${p.reference} pending for ${pendingMinutes} minutes`),
+    {
+      source: "reconcile",
+      alert: PAYOUT_PENDING_TOO_LONG_ACTION,
+      paymentId: p.id,
+      reference: p.reference,
+      payoutRef: p.payoutRef,
+      pendingMinutes,
+    },
+  );
+}
 
 async function inspectPayment(p: {
   status: PaymentStatus;

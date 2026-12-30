@@ -1,7 +1,7 @@
 import "server-only";
 import { prisma } from "@/server/db";
 import { dec, Decimal } from "@/lib/money";
-import { MANUAL_REVIEW_FAILURE_PREFIX } from "@/lib/payment-status";
+import { MANUAL_REVIEW_FAILURE_PREFIX, PAYOUT_PENDING_ALERT_MS } from "@/lib/payment-status";
 import { payeeName } from "@/lib/payee";
 import type { PaymentStatus, Prisma } from "@/generated/prisma/client";
 
@@ -24,6 +24,15 @@ export type AdminOverview = {
     amountPhp: Decimal;
     failureReason: string | null;
     status: PaymentStatus;
+    createdAt: Date;
+  }>;
+  stuckPayouts: Array<{
+    id: string;
+    reference: string;
+    merchantName: string;
+    amountPhp: Decimal;
+    payoutRef: string;
+    pendingSince: Date;
     createdAt: Date;
   }>;
   recentFailures: Array<{
@@ -50,6 +59,7 @@ const FAILED_WHERE: Prisma.PaymentWhereInput = {
 };
 
 export async function getOverview(): Promise<AdminOverview> {
+  const stuckCutoff = new Date(Date.now() - PAYOUT_PENDING_ALERT_MS);
   const [
     users,
     payers,
@@ -62,6 +72,7 @@ export async function getOverview(): Promise<AdminOverview> {
     settledXlmAgg,
     settledPhpAgg,
     held,
+    stuckPayoutRows,
     failures,
   ] = await Promise.all([
     prisma.user.count(),
@@ -87,6 +98,29 @@ export async function getOverview(): Promise<AdminOverview> {
       where: {
         failureReason: { startsWith: MANUAL_REVIEW_FAILURE_PREFIX },
         status: { notIn: ["SETTLED", "FAILED", "REFUNDED", "CANCELLED"] },
+      },
+      orderBy: { createdAt: "asc" },
+      take: 10,
+      include: { merchant: { select: { businessName: true } } },
+    }),
+    prisma.payment.findMany({
+      where: {
+        status: "PAYOUT_SUBMITTED",
+        payoutRef: { not: null },
+        AND: [
+          {
+            OR: [
+              { failureReason: null },
+              { NOT: { failureReason: { startsWith: MANUAL_REVIEW_FAILURE_PREFIX } } },
+            ],
+          },
+          {
+            OR: [
+              { payoutRequestedAt: { lte: stuckCutoff } },
+              { payoutRequestedAt: null, updatedAt: { lte: stuckCutoff } },
+            ],
+          },
+        ],
       },
       orderBy: { createdAt: "asc" },
       take: 10,
@@ -126,6 +160,17 @@ export async function getOverview(): Promise<AdminOverview> {
       totalPhpSettled: dec(settledPhpAgg._sum.netSettledPhp?.toString() ?? "0"),
     },
     heldPayments: held.map(mapItem),
+    stuckPayouts: stuckPayoutRows
+      .filter((p): p is typeof p & { payoutRef: string } => typeof p.payoutRef === "string")
+      .map((p) => ({
+        id: p.id,
+        reference: p.reference,
+        merchantName: payeeName(p),
+        amountPhp: dec(p.amountPhp.toString()),
+        payoutRef: p.payoutRef,
+        pendingSince: p.payoutRequestedAt ?? p.updatedAt,
+        createdAt: p.createdAt,
+      })),
     recentFailures: failures.map(mapItem),
   };
 }
