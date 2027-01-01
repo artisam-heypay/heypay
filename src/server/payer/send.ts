@@ -57,9 +57,13 @@ export type SendOutcome = {
   destination: string;
 };
 
-/** Sends are on unless WALLET_SEND_ENABLED is "false", which needs no deploy. */
+/**
+ * Sends are on unless WALLET_SEND_ENABLED is "false", which needs no deploy. Typed
+ * in a hurry into the server's settings, it counts in any case, with quotes too.
+ */
 export function sendsAvailable(): boolean {
-  return process.env.WALLET_SEND_ENABLED !== "false";
+  const flag = (process.env.WALLET_SEND_ENABLED ?? "").replace(/[\s"']/g, "");
+  return flag.toLowerCase() !== "false";
 }
 
 /** The assets a payer can send: the ones that are switched on, with a known issuer. */

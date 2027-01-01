@@ -2,7 +2,8 @@
 //
 // Sends XLM or USDC from the payer's HeyPay wallet to an address they chose. A
 // browser left signed in, or a copied session, must not be able to empty the
-// wallet, so the payer shows it's them every time.
+// wallet, so the payer shows it's them: with their password each time, or for an
+// account with only Google, a Google sign-in from the last few minutes.
 import { route, json, parseBody } from "@/lib/http";
 import { dec } from "@/lib/money";
 import { sendRequestSchema, type SendResponse } from "@/lib/send";

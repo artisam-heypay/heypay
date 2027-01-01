@@ -14,6 +14,7 @@ import {
   Notice,
   PasswordInput,
 } from "@/components/ui";
+import { makeRequestId, postMoneyRequest } from "@/lib/client/money-request";
 import { dec, displayPhp, glanceAmount } from "@/lib/money";
 import {
   sendDestinationSchema,
@@ -46,6 +47,11 @@ type ApiError = {
 const EMPTY_ERRORS: FieldErrors = { amount: null, destination: null, memo: null };
 const EMPTY_DIRTY: FieldDirty = { amount: false, destination: false, memo: false };
 
+const OUTCOME_UNKNOWN =
+  "We lost the connection, so we do not know yet if this send went through. Check again. It cannot send twice.";
+const CHECK_RECENT_SENDS =
+  "We do not know yet if this send went through. Check Recent sends before you send again.";
+
 const DIGITS_ONLY = /^\d+$/;
 
 /** "10.0000000" -> "10", "1.5000000" -> "1.5", "0.0000100" -> "0.00001". */
@@ -66,17 +72,6 @@ function addressGroups(address: string): string[] {
     groups.push(address.slice(i, i + 4));
   }
   return groups;
-}
-
-function makeRequestId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  // Fallback for environments without randomUUID.
-  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-    const r = (Math.random() * 16) | 0;
-    return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
-  });
 }
 
 function buildMemo(raw: string, type: SendMemo["type"]): SendMemo | null {
@@ -186,6 +181,8 @@ export function SendPanel({
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  // The send's outcome is not known: it can only be asked about again, as it is.
+  const [outcomeOpen, setOutcomeOpen] = useState(false);
   const [unconfirmedMsg, setUnconfirmedMsg] = useState<string | null>(null);
   const [done, setDone] = useState<SendResponse | null>(null);
 
@@ -468,6 +465,7 @@ export function SendPanel({
     setPassword("");
     setPasswordError(null);
     setSendError(null);
+    setOutcomeOpen(false);
     setUnconfirmedMsg(null);
     setStep("form");
   }
@@ -485,6 +483,7 @@ export function SendPanel({
     setPassword("");
     setPasswordError(null);
     setSendError(null);
+    setOutcomeOpen(false);
     setUnconfirmedMsg(null);
     setDone(null);
     clearAnnouncement();
@@ -504,70 +503,62 @@ export function SendPanel({
     setSending(true);
     setPasswordError(null);
     setSendError(null);
-    try {
-      const res = await fetch("/api/wallet/send", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          asset: plan.asset,
-          amount: plan.amount,
-          destination: plan.destination,
-          memo: plan.memo,
-          requestId,
-          ...(currentProof === "password" ? { password } : {}),
-        }),
-      });
-      const body = (await res.json().catch(() => null)) as (SendResponse & ApiError) | null;
-      if (!res.ok || !body) {
-        const code = body?.error?.code;
-        const reason = body?.error?.details?.reason;
-        const message = body?.error?.message ?? "The send did not go through. Try again.";
+    const reply = await postMoneyRequest<SendResponse>("/api/wallet/send", {
+      asset: plan.asset,
+      amount: plan.amount,
+      destination: plan.destination,
+      memo: plan.memo,
+      requestId,
+      ...(currentProof === "password" ? { password } : {}),
+    });
+    setSending(false);
+    router.refresh();
 
-        if (code === "WRONG_PASSWORD") {
-          setPassword("");
-          setPasswordError(message);
-          focusField("password");
-          return;
-        }
-        if (code === "CONFIRM_WITH_GOOGLE") {
-          setConfirmNotice(message);
-          setCurrentProof("google");
-          router.refresh();
-          return;
-        }
-        if (reason === "unconfirmed") {
-          setUnconfirmedMsg(message);
-          router.refresh();
-          return;
-        }
-        const target = refusalField(reason);
-        if (target) {
-          setPlan(null);
-          setRequestId(null);
-          setPassword("");
-          setStep("form");
-          setFieldErrors((prev) => ({ ...prev, [target]: message }));
-          focusField(target);
-          router.refresh();
-          return;
-        }
-        setSendError(message);
-        router.refresh();
-        return;
-      }
-
-      setDone(body);
+    if (reply.outcome === "done") {
+      setDone(reply.body);
       setPassword("");
+      setOutcomeOpen(false);
       setStep("done");
-      router.refresh();
-    } catch {
-      // Keep the review open with the SAME requestId so retrying cannot double-send.
-      setSendError(
-        "Connection lost. Check Recent sends first before trying again with the button below.",
-      );
-      router.refresh();
-    } finally {
-      setSending(false);
+      return;
+    }
+    if (reply.outcome === "unknown") {
+      setOutcomeOpen(true);
+      setSendError(OUTCOME_UNKNOWN);
+      return;
+    }
+    const { code, message } = reply;
+    const reason = reply.reason as SendRefusal | undefined;
+    if (code === "WRONG_PASSWORD") {
+      setPassword("");
+      setPasswordError(message);
+      focusField("password");
+      return;
+    }
+    if (code === "CONFIRM_WITH_GOOGLE") {
+      setConfirmNotice(message);
+      setCurrentProof("google");
+      // Google brings the payer back to an empty form, so this send cannot be asked
+      // about again from here.
+      if (outcomeOpen) setUnconfirmedMsg(CHECK_RECENT_SENDS);
+      return;
+    }
+    if (reason === "unconfirmed") {
+      setUnconfirmedMsg(message);
+      return;
+    }
+    if (!reason) {
+      // Turned away before the send was looked up: that says nothing about it.
+      setSendError(message);
+      return;
+    }
+    // This request is answered for good. Sending again is a new one, reviewed again.
+    handleBackToForm();
+    const target = refusalField(reason);
+    if (target) {
+      setFieldErrors((prev) => ({ ...prev, [target]: message }));
+      focusField(target);
+    } else {
+      setFormNotice(message);
     }
   }
 
@@ -636,20 +627,16 @@ export function SendPanel({
     </section>
   );
 
+  // A send that was turned down says why here too: the form is not on screen.
+  const googleCardNotice =
+    formNotice ??
+    fieldErrors.amount ??
+    fieldErrors.destination ??
+    fieldErrors.memo ??
+    confirmNotice;
+
   const mainCard =
-    currentProof === "google" ? (
-      <Card as="section" className="flex flex-col gap-stack-md">
-        <h2 className="font-display text-headline-md">Confirm it&apos;s you</h2>
-        <p className="text-body-md text-on-surface-variant">
-          You sign in with Google, so confirm it&apos;s you before sending money out of your HeyPay
-          wallet.
-        </p>
-        {confirmNotice && <Notice tone="error">{confirmNotice}</Notice>}
-        <div>
-          <GoogleButton confirm returnTo="/payer/send" />
-        </div>
-      </Card>
-    ) : step === "done" && done ? (
+    step === "done" && done ? (
       <Card as="section" className="flex flex-col items-start gap-stack-md">
         <div role="status" className="flex flex-col items-start gap-stack-md">
           <HeyPayLogo size={48} />
@@ -676,6 +663,18 @@ export function SendPanel({
           <Button type="button" variant="outline-pill" size="md" onClick={resetAll}>
             Send again
           </Button>
+        </div>
+      </Card>
+    ) : currentProof === "google" && !outcomeOpen && !unconfirmedMsg ? (
+      <Card as="section" className="flex flex-col gap-stack-md">
+        <h2 className="font-display text-headline-md">Confirm it&apos;s you</h2>
+        <p className="text-body-md text-on-surface-variant">
+          You sign in with Google, so confirm it&apos;s you before sending money out of your HeyPay
+          wallet.
+        </p>
+        {googleCardNotice && <Notice tone="error">{googleCardNotice}</Notice>}
+        <div>
+          <GoogleButton confirm returnTo="/payer/send" />
         </div>
       </Card>
     ) : step === "review" && plan ? (
@@ -833,19 +832,27 @@ export function SendPanel({
                   longLabel
                   loading={sending}
                   disabled={sending}
-                  trailingIcon="send"
+                  trailingIcon={outcomeOpen ? undefined : "send"}
                   className="sm:flex-1"
                 >
-                  {sending ? "Sending…" : `Send ${trimAmount(plan.amount)} ${plan.asset}`}
+                  {outcomeOpen
+                    ? sending
+                      ? "Checking…"
+                      : "Check again"
+                    : sending
+                      ? "Sending…"
+                      : `Send ${trimAmount(plan.amount)} ${plan.asset}`}
                 </Button>
-                <Button
-                  type="button"
-                  variant="outline-pill"
-                  disabled={sending}
-                  onClick={handleBackToForm}
-                >
-                  Back
-                </Button>
+                {!outcomeOpen && (
+                  <Button
+                    type="button"
+                    variant="outline-pill"
+                    disabled={sending}
+                    onClick={handleBackToForm}
+                  >
+                    Back
+                  </Button>
+                )}
               </div>
             </>
           )}
@@ -1050,7 +1057,8 @@ export function SendPanel({
       <div aria-live="polite" className="sr-only">
         {liveAnnouncement}
       </div>
-      <div className="grid grid-cols-1 items-start gap-stack-lg lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      {/* ph-no-capture: analytics must not read addresses and amounts off what is clicked. */}
+      <div className="ph-no-capture grid grid-cols-1 items-start gap-stack-lg lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <div className="min-w-0">{mainCard}</div>
         <aside className="flex min-w-0 flex-col gap-stack-lg">
           {walletRailCard}

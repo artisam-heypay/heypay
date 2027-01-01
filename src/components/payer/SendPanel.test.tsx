@@ -194,48 +194,143 @@ describe("SendPanel", () => {
     expect(screen.getByLabelText("Stellar address")).toHaveValue("");
   });
 
-  it("reuses the exact same requestId when retrying after a network error", async () => {
-    const user = userEvent.setup();
+  const CHECKED = {
+    asset: "XLM",
+    amount: "5.0000000",
+    destination: DEST,
+    memo: null,
+    feeXlm: "0.0000100",
+    opensAccount: false,
+  };
+  const SENT = { ...CHECKED, txHash: "deadbeef", txUrl: TX_URL };
+  const gateway = { ok: false, status: 502, json: async () => JSON.parse("<html>") } as Response;
+  const lostConnection = () => {
+    throw new TypeError("Failed to fetch");
+  };
+
+  /** Passes every check, and answers each send with the next of `answers`; returns the ids asked for. */
+  function mockSends(answers: (() => Response)[]) {
     const requestIds: string[] = [];
-    let sendCalls = 0;
-
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
-      if (String(url) === "/api/wallet/send/check") {
-        return ok({
-          asset: "XLM",
-          amount: "5.0000000",
-          destination: DEST,
-          memo: null,
-          feeXlm: "0.0000100",
-          opensAccount: false,
-        });
-      }
-      const parsed = JSON.parse(String(init?.body)) as { requestId: string };
-      requestIds.push(parsed.requestId);
-      sendCalls++;
-      if (sendCalls === 1) throw new TypeError("Failed to fetch");
-      return ok({
-        txHash: "deadbeef",
-        txUrl: TX_URL,
-        asset: "XLM",
-        amount: "5.0000000",
-        destination: DEST,
-      });
+      if (String(url) === "/api/wallet/send/check") return ok(CHECKED);
+      requestIds.push((JSON.parse(String(init?.body)) as { requestId: string }).requestId);
+      return answers.shift()!();
     });
+    return requestIds;
+  }
 
+  async function sendFive() {
+    await userEvent.type(screen.getByLabelText("Amount in XLM"), "5");
+    await userEvent.type(screen.getByLabelText("Stellar address"), DEST);
+    await userEvent.click(screen.getByRole("button", { name: "Review" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Send 5 XLM" }));
+  }
+
+  it.each([
+    ["the connection drops", lostConnection],
+    ["the server answers with an error page", () => gateway],
+    ["the server fails", () => errRes(500, { code: "INTERNAL", message: "Something went wrong" })],
+  ])("asks about the same send again when %s, and offers no way to a second", async (_w, lost) => {
+    const requestIds = mockSends([
+      lost,
+      () => errRes(429, { code: "RATE_LIMITED", message: "Too many requests." }),
+      () => ok(SENT),
+    ]);
     renderPanel({ proof: "none" });
-    await user.type(screen.getByLabelText("Amount in XLM"), "5");
-    await user.type(screen.getByLabelText("Stellar address"), DEST);
-    await user.click(screen.getByRole("button", { name: "Review" }));
-    await screen.findByRole("heading", { name: "Review send" });
+    await sendFive();
 
-    await user.click(screen.getByRole("button", { name: "Send 5 XLM" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/Check Recent sends/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/It cannot send twice/);
+    expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send 5 XLM" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Send 5 XLM" }));
+    // Turned away at the door: the first send is still not accounted for.
+    await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Too many requests."));
+    expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Check again" }));
     expect(await screen.findByRole("heading", { name: "Sent 5 XLM" })).toBeInTheDocument();
-    expect(requestIds).toHaveLength(2);
-    expect(requestIds[0]).toBe(requestIds[1]);
+    expect(requestIds).toHaveLength(3);
+    expect(new Set(requestIds).size).toBe(1);
+  });
+
+  it("points to Recent sends when Google has to confirm before a lost send can be checked", async () => {
+    mockSends([
+      lostConnection,
+      () => errRes(403, { code: "CONFIRM_WITH_GOOGLE", message: "Confirm with Google." }),
+    ]);
+    renderPanel({ proof: "none" });
+    await sendFive();
+    await userEvent.click(await screen.findByRole("button", { name: "Check again" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(/Check Recent sends before/);
+    expect(screen.queryByRole("heading", { name: "Confirm it's you" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Start a new send" }));
+    expect(screen.getByRole("heading", { name: "Confirm it's you" })).toBeInTheDocument();
+  });
+
+  it.each(["failed", "request_reused"])(
+    "goes back to the form as typed after %s, and the next send is a new one",
+    async (reason) => {
+      const requestIds = mockSends([
+        () => errRes(409, { message: "It was not sent.", details: { reason } }),
+        () => ok(SENT),
+      ]);
+      renderPanel({ proof: "none" });
+      await sendFive();
+      expect(await screen.findByRole("alert")).toHaveTextContent("It was not sent.");
+      expect(screen.getByLabelText("Amount in XLM")).toHaveValue("5");
+      expect(screen.getByLabelText("Stellar address")).toHaveValue(DEST);
+
+      await userEvent.click(screen.getByRole("button", { name: "Review" }));
+      await userEvent.click(await screen.findByRole("button", { name: "Send 5 XLM" }));
+      await screen.findByRole("heading", { name: "Sent 5 XLM" });
+      expect(requestIds[0]).not.toBe(requestIds[1]);
+    },
+  );
+
+  it.each([
+    ["the result", () => ok(SENT), "Sent 5 XLM"],
+    ["a send still being checked", lostConnection, "Review send"],
+  ])(
+    "keeps %s on screen when the Google sign-in runs out meanwhile",
+    async (_what, answer, heading) => {
+      mockSends([answer]);
+      const { rerender } = renderPanel({ proof: "none" });
+      await sendFive();
+      await waitFor(() => expect(refresh).toHaveBeenCalled());
+      rerender(
+        <SendPanel
+          assets={ASSETS}
+          rates={RATES}
+          lockedXlm="1.5000000"
+          proof="google"
+          username="ana"
+          recentSends={[]}
+        />,
+      );
+      expect(await screen.findByRole("heading", { name: heading })).toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Confirm it's you" })).not.toBeInTheDocument();
+    },
+  );
+
+  it("says why a send failed next to the Google step when that is what comes next", async () => {
+    mockSends([() => errRes(409, { message: "It was not sent.", details: { reason: "failed" } })]);
+    const { rerender } = renderPanel({ proof: "none" });
+    await sendFive();
+    await screen.findByText("It was not sent.");
+    rerender(
+      <SendPanel
+        assets={ASSETS}
+        rates={RATES}
+        lockedXlm="1.5000000"
+        proof="google"
+        username="ana"
+        recentSends={[]}
+      />,
+    );
+    expect(await screen.findByRole("heading", { name: "Confirm it's you" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("It was not sent.");
   });
 
   it("hides the send button and shows a Checking status when the server answers unconfirmed", async () => {

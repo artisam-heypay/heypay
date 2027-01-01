@@ -45,6 +45,7 @@ import {
   resolveUnconfirmedTransfers,
   sendable,
   type SendInput,
+  sendsAvailable,
 } from "./send";
 
 const HASH = "a".repeat(64);
@@ -314,6 +315,14 @@ describe("what refuses a send before money moves", () => {
     expect((await refusal(planSend({ userId: user.id, ...details() }))).status).toBe(400);
     expect((await refusal(send(user.id))).status).toBe(400);
     expect(submit).not.toHaveBeenCalled();
+    for (const typed of ["False", "FALSE", " false ", '"false"', "'false'\n"]) {
+      vi.stubEnv("WALLET_SEND_ENABLED", typed);
+      expect(sendsAvailable(), typed).toBe(false);
+    }
+    for (const typed of ["true", "0", "falsey"]) {
+      vi.stubEnv("WALLET_SEND_ENABLED", typed);
+      expect(sendsAvailable(), typed).toBe(true);
+    }
     vi.stubEnv("WALLET_SEND_ENABLED", "");
     await expect(send(user.id)).resolves.toMatchObject({ txHash: HASH });
   });
