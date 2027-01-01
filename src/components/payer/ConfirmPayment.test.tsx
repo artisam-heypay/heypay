@@ -319,6 +319,23 @@ describe("ConfirmPayment — refused payments", () => {
     expect(screen.queryByRole("link", { name: /^Add / })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Turn on|Pay with/ })).not.toBeInTheDocument();
   });
+
+  it("brings a refusal into view, since the Pay bar covers it on a phone", async () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function () {
+      scrolled.push(this);
+    };
+    const user = userEvent.setup();
+    mockApi({
+      "/api/payments/quote": [refused(400, "Could not quote that.", {})],
+    });
+    renderConfirm("XLM");
+
+    await user.click(screen.getByRole("radio", { name: /USDC/ }));
+
+    const alert = await screen.findByRole("alert");
+    expect(scrolled.some((el) => el.contains(alert))).toBe(true);
+  });
 });
 
 describe("ConfirmPayment when the payer turned on their own wallet meanwhile", () => {

@@ -27,6 +27,11 @@ export type ConfirmOwnWallet = {
   networkName: string;
 };
 
+/** On a phone the Pay bar covers the bottom of the page, and would hide the refusal under it. */
+function showRefusal(notice: HTMLDivElement | null) {
+  notice?.scrollIntoView?.({ block: "center" });
+}
+
 /** Where a payment signed in the payer's own wallet has got to. */
 type SigningStep = "preparing" | "signing" | "resigning" | "sending";
 
@@ -407,14 +412,16 @@ export function ConfirmPayment(props: {
       />
 
       {!processing && refused && (
-        <PaymentRefusalNotice
-          refused={refused}
-          currentAsset={props.asset}
-          busy={busy}
-          onPayWith={switchAsset}
-          onRetry={() => void switchAsset(refused.refusal?.asset ?? props.asset)}
-          onUseHeypayWallet={(asset) => void switchAsset(asset)}
-        />
+        <div ref={showRefusal}>
+          <PaymentRefusalNotice
+            refused={refused}
+            currentAsset={props.asset}
+            busy={busy}
+            onPayWith={switchAsset}
+            onRetry={() => void switchAsset(refused.refusal?.asset ?? props.asset)}
+            onUseHeypayWallet={(asset) => void switchAsset(asset)}
+          />
+        </div>
       )}
 
       {signingStep && (
