@@ -6,14 +6,16 @@ import { encryptSecret } from "@/server/crypto/envelope";
 import { newPaymentReference } from "@/server/payments/reference";
 
 // ---- mock externals ----
-const { sendAsset, confirmTx } = vi.hoisted(() => ({
+const { sendAsset, confirmTx, feeCharged } = vi.hoisted(() => ({
   sendAsset: vi.fn(),
   confirmTx: vi.fn(),
+  feeCharged: vi.fn(),
 }));
 vi.mock("@/server/stellar/wallet", () => ({
   walletService: {
     sendAsset: (i: unknown) => sendAsset(i),
     confirmTx: (h: string) => confirmTx(h),
+    feeCharged: (h: string) => feeCharged(h),
   },
 }));
 
@@ -804,13 +806,14 @@ describe("processSettleJob — escrow on (ESCROW_ENABLED)", () => {
     expect((await drive(payment.id)).status).toBe("SETTLED");
 
     // Still not known: nothing is taken, and it is asked for again.
+    feeCharged.mockResolvedValue(null);
     expect(await resolveUnreadFees()).toEqual({ checked: 1, resolved: 0 });
-    escrow.getFeeCharged.mockResolvedValue(dec("0.1060597"));
+    feeCharged.mockResolvedValue(dec("0.1060597"));
     const runs = await Promise.all([resolveUnreadFees(), resolveUnreadFees()]);
     expect(runs[0].resolved + runs[1].resolved).toBe(1);
     expect(await resolveUnreadFees()).toEqual({ checked: 0, resolved: 0 });
 
-    expect(escrow.getFeeCharged).toHaveBeenLastCalledWith("DEPOSITHASH-LATE");
+    expect(feeCharged).toHaveBeenLastCalledWith("DEPOSITHASH-LATE");
     const w = await db.custodialWallet.findUniqueOrThrow({ where: { id: wallet.id } });
     expect(w.cachedXlmBalance.toFixed(7)).toBe("91.5605969"); // as when it is read at once
     const fees = await db.walletTransaction.findMany({
@@ -827,11 +830,22 @@ describe("processSettleJob — escrow on (ESCROW_ENABLED)", () => {
     const { wallet, payment } = await makeAuthorizedUsdc();
     await drive(payment.id);
 
-    escrow.getFeeCharged.mockReset().mockResolvedValue(dec("0.1060597"));
+    feeCharged.mockResolvedValue(dec("0.1060597"));
     await resolveUnreadFees();
 
     const w = await db.custodialWallet.findUniqueOrThrow({ where: { id: wallet.id } });
     expect(w.cachedXlmBalance.toFixed(7)).toBe("9.8939403");
+  });
+
+  it("takes the fee of a deposit a ledger took and failed", async () => {
+    escrow.deposit.mockRejectedValue(new EscrowTxFailedError("deposit", "FAILEDHASH", "FAILED"));
+    feeCharged.mockResolvedValue(dec("0.0500000"));
+    const { wallet, payment } = await makeAuthorized();
+    expect((await drive(payment.id)).status).toBe("FAILED");
+    await resolveUnreadFees();
+    const w = await db.custodialWallet.findUniqueOrThrow({ where: { id: wallet.id } });
+    expect(w.cachedXlmBalance.toFixed(7)).toBe("99.9500000");
+    expect(w.reservedXlm.toFixed(7)).toBe("0.0000000");
   });
 
   it("still settles when the deposit's fee cannot be read", async () => {

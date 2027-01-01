@@ -179,6 +179,8 @@ export interface WalletService {
   }): Promise<TransferResult>;
   /** Asks again about a transfer that was sent no later than `sentBy`, as {@link swapOutcome} does. */
   transferOutcome(txHash: string, sentBy: Date): Promise<TxLookup<TransferResult>>;
+  /** The network fee a transaction took, or null while no ledger has it. */
+  feeCharged(txHash: string): Promise<Decimal | null>;
   /** Reads what `publicKey` can be sent. */
   inspectAccount(publicKey: string): Promise<AccountInspection>;
   /**
@@ -672,6 +674,10 @@ export function createWalletService(
         state: "landed",
         result: { txHash, ok: landed.successful, feeXlm: landed.feeCharged, failure: null },
       };
+    },
+
+    async feeCharged(txHash) {
+      return (await findTx(txHash, 1))?.feeCharged ?? null;
     },
 
     async inspectAccount(publicKey) {

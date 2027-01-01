@@ -582,7 +582,17 @@ async function stepDepositEscrow(p: PaymentWithRels): Promise<void> {
         // Sent but not seen landing in time; the confirm step decides from the hash.
         txHash = err.txHash;
       } else if (!(err instanceof EscrowContractError && err.code === "JobExists")) {
-        // Refused before it was sent, or failed in a ledger: nothing moved.
+        // Refused before it was sent, or failed in a ledger: nothing moved. A ledger
+        // takes its fee for a failed one too.
+        if (err instanceof EscrowTxFailedError) {
+          await recordUnreadFee(db, {
+            walletId: wallet.id,
+            paymentId: p.id,
+            txHash: err.txHash,
+            booked: null,
+            memo: escrowFeeMemo(p),
+          });
+        }
         await unmark();
         throw err;
       }

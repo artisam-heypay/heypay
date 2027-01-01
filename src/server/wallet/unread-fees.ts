@@ -8,12 +8,11 @@ import { db } from "@/server/db";
 import { dec, type Decimal } from "@/lib/money";
 import { captureException } from "@/server/observability/error-tracking";
 import type { TxClient } from "@/server/payments/state-machine";
-import { escrowFor } from "@/server/stellar/escrow";
+import { walletService } from "@/server/stellar/wallet";
 import { debitUnheld, lockWallet } from "@/server/wallet/balances";
 
+// Cap Horizon lookups per run. What is left over is picked up by the next one.
 const MAX_PER_RUN = 50;
-// The Stellar RPC keeps a transaction for at most 7 days.
-const READABLE_MS = 7 * 24 * 60 * 60_000;
 
 /** Writes down a fee that could not be read, in the transaction that books the rest. */
 export async function recordUnreadFee(
@@ -42,15 +41,16 @@ export async function recordUnreadFee(
 /** Takes the fees that can be read by now off their wallets, each one once. */
 export async function resolveUnreadFees(): Promise<{ checked: number; resolved: number }> {
   const open = await db.unreadFee.findMany({
-    where: { resolvedAt: null, createdAt: { gt: new Date(Date.now() - READABLE_MS) } },
+    where: { resolvedAt: null },
     orderBy: { createdAt: "asc" },
     take: MAX_PER_RUN,
   });
   let resolved = 0;
   for (const row of open) {
     try {
-      // Any instance can read any transaction's fee.
-      const charged = await escrowFor("XLM").getFeeCharged(row.txHash);
+      // From Horizon, which keeps every transaction; the Soroban RPC drops them
+      // after a day or so.
+      const charged = await walletService.feeCharged(row.txHash);
       if (!charged) continue;
       const fee = charged.minus(dec(row.bookedXlm.toString()));
       const taken = await db.$transaction(async (tx) => {
