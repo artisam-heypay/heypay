@@ -13,12 +13,13 @@ import { personProperties, type AnalyticsPerson } from "@/lib/analytics-person";
 const KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim();
 const UI_HOST = process.env.NEXT_PUBLIC_POSTHOG_UI_HOST?.trim() || "https://us.posthog.com";
 
-// Pages that show wallet funding details, account or bank settings, the camera
+// Pages that show wallet funding details or where a wallet sends to, account or bank settings, the camera
 // feed, or other users' data (admin) are never recorded.
 const NO_REPLAY_PREFIXES = [
   "/payer/prefund",
   "/payer/settings",
   "/payer/scan",
+  "/payer/send",
   "/merchant/settings",
   "/merchant/onboarding",
   "/admin",

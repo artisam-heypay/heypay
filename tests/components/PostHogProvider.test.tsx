@@ -14,6 +14,7 @@ describe("replayAllowed", () => {
       "/payer/settings",
       "/payer/settings/password",
       "/payer/scan",
+      "/payer/send",
       "/merchant/settings",
       "/merchant/onboarding",
       "/admin",
