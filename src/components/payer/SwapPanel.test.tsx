@@ -266,6 +266,7 @@ describe("SwapPanel", () => {
     const asked = mockSwaps([
       lost,
       () => refusedWith("Too many requests.", undefined, 429),
+      () => refusedWith("We are still working on this swap.", "in_progress"),
       () => ok(SWAPPED),
     ]);
     await swapTenXlm();
@@ -280,8 +281,11 @@ describe("SwapPanel", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Too many requests."));
 
     await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/still working on/));
+
+    await userEvent.click(screen.getByRole("button", { name: "Check again" }));
     expect(await screen.findByText(/Swapped 10.0000000 XLM/)).toBeInTheDocument();
-    expect(asked).toHaveLength(3);
+    expect(asked).toHaveLength(4);
     expect(new Set(asked.map((a) => JSON.stringify(a))).size).toBe(1);
   });
 

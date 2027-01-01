@@ -14,7 +14,7 @@
 // conversion failed) is recorded afterwards.
 import "server-only";
 import type { Asset } from "@stellar/stellar-sdk";
-import type { UnconfirmedSwap } from "@/generated/prisma/client";
+import type { CustodialWallet, UnconfirmedSwap } from "@/generated/prisma/client";
 import { Decimal, dec, displayAsset } from "@/lib/money";
 import { isAssetEnabled, type PaymentAsset } from "@/lib/assets";
 import { AppError, badRequest, conflict, notFound } from "@/lib/errors";
@@ -23,6 +23,7 @@ import type { SwapAsset, SwapRates } from "@/lib/swap";
 import { audit } from "@/server/auth/audit";
 import { db } from "@/server/db";
 import { captureException } from "@/server/observability/error-tracking";
+import { oneAtATime } from "@/server/payments/idempotency";
 import { STELLAR_BASE_FEE_XLM } from "@/server/payments/quote";
 import { getAssetRate } from "@/server/payments/rate";
 import type { TxClient } from "@/server/payments/state-machine";
@@ -65,6 +66,8 @@ export type SwapRefusal =
   | "insufficient_fee"
   | "request_reused"
   | "failed"
+  /** The same request is being worked on right now. */
+  | "in_progress"
   | "unconfirmed";
 
 export type SwapQuote = {
@@ -300,6 +303,14 @@ async function recordSwap(tx: TxClient, held: SwapHolds, result: SwapResult): Pr
   });
 }
 
+/** One swap as the payer confirmed it; `requestId` names that confirmation. */
+type ConfirmedSwap = {
+  requestId: string;
+  from: SwapAsset;
+  amount: Decimal;
+  minReceived: Decimal;
+};
+
 const NOT_SWAPPED =
   "The swap did not go through, and nothing was taken from your wallet. Try again.";
 
@@ -352,21 +363,26 @@ async function answerAgain(
  * the two numbers the payer confirmed. `requestId` names that one confirmation:
  * asked again with it, however often and however close together, this answers
  * from the first and swaps nothing. Throws a 409 with a `reason` when the swap is
- * refused or fails; nothing was converted then, except that `unconfirmed` cannot
- * tell yet.
+ * refused or fails; nothing was converted then, except that `unconfirmed` and
+ * `in_progress` cannot tell yet.
  */
-export async function executeSwap(input: {
-  userId: string;
-  requestId: string;
-  from: SwapAsset;
-  amount: Decimal;
-  minReceived: Decimal;
-}): Promise<SwapOutcome> {
+export async function executeSwap(input: ConfirmedSwap & { userId: string }): Promise<SwapOutcome> {
   assertAvailable();
-  const { requestId, from, amount, minReceived } = input;
-  const to = swapCounterpart(from);
   const wallet = await db.custodialWallet.findUnique({ where: { userId: input.userId } });
   if (!wallet) throw notFound("wallet not found");
+  // A repeat must not be refused over a price or a lost connection while the first
+  // is still getting ready: the payer would be told nothing was swapped.
+  return oneAtATime(
+    `${wallet.id}:${input.requestId}`,
+    "swap",
+    () => refused("in_progress", "We are still working on this swap. Check again in a moment."),
+    () => swapOnce(wallet, input),
+  );
+}
+
+async function swapOnce(wallet: CustodialWallet, input: ConfirmedSwap): Promise<SwapOutcome> {
+  const { requestId, from, amount, minReceived } = input;
+  const to = swapCounterpart(from);
   const earlier = () =>
     db.unconfirmedSwap.findUnique({
       where: { walletId_requestId: { walletId: wallet.id, requestId } },

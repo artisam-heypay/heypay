@@ -18,6 +18,7 @@ import { audit } from "@/server/auth/audit";
 import { db } from "@/server/db";
 import { captureUserEvent } from "@/server/observability/analytics";
 import { captureException } from "@/server/observability/error-tracking";
+import { oneAtATime } from "@/server/payments/idempotency";
 import { STELLAR_BASE_FEE_XLM } from "@/server/payments/quote";
 import { assetIssuer, isAssetConfigured } from "@/server/stellar/assets";
 import { TxOutcomeUnknownError, walletService, type TransferResult } from "@/server/stellar/wallet";
@@ -41,6 +42,9 @@ export type SendInput = {
   destination: string;
   memo: SendMemo | null;
 };
+
+/** One send as the payer confirmed it; `requestId` names that confirmation. */
+type ConfirmedSend = SendInput & { userId: string; requestId: string };
 
 export type SendPlan = SendInput & {
   feeXlm: Decimal;
@@ -344,14 +348,24 @@ function answerAgain(transfer: WalletTransfer, input: SendInput): SendOutcome {
  * Sends what the payer confirmed. `requestId` names that one confirmation: asked
  * again with it, however often and however close together, this answers from the
  * first and sends nothing. Throws a 409 with a `reason` when the send is refused
- * or fails; nothing was sent then, except that `unconfirmed` cannot tell yet.
+ * or fails; nothing was sent then, except that `unconfirmed` and `in_progress`
+ * cannot tell yet.
  */
-export async function executeSend(
-  input: SendInput & { userId: string; requestId: string },
-): Promise<SendOutcome> {
+export async function executeSend(input: ConfirmedSend): Promise<SendOutcome> {
   assertAvailable(input.asset);
+  const wallet = await walletOf(input.userId);
+  // A repeat must not be refused over a lost connection while the first is still
+  // getting ready: the payer would be told nothing was sent, and send again.
+  return oneAtATime(
+    `${wallet.id}:${input.requestId}`,
+    "send",
+    () => refused("in_progress", "We are still working on this send. Check again in a moment."),
+    () => sendOnce(wallet, input),
+  );
+}
+
+async function sendOnce(wallet: CustodialWallet, input: ConfirmedSend): Promise<SendOutcome> {
   const { userId, requestId, asset, amount, destination, memo } = input;
-  const wallet = await walletOf(userId);
   const earlier = () =>
     db.walletTransfer.findUnique({
       where: { walletId_requestId: { walletId: wallet.id, requestId } },

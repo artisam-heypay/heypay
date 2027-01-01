@@ -367,13 +367,26 @@ describe("the same request twice", () => {
     expect(submit).toHaveBeenCalledTimes(1);
     expect(both.filter((r) => r.status === "fulfilled").length).toBeGreaterThanOrEqual(1);
     for (const r of both) {
-      if (r.status === "rejected") expect(r.reason.details.reason).toBe("unconfirmed");
+      if (r.status === "rejected") expect(r.reason.details.reason).toBe("in_progress");
     }
     expect(await db.walletTransfer.count()).toBe(1);
     expect(await balancesOf(wallet.id)).toMatchObject({
       xlm: dec("100").minus(amount).minus(FEE).toFixed(7),
       xlmHeld: "0.0000000",
     });
+  });
+
+  it("never refuses for good while the first is still getting ready", async () => {
+    const { user } = await makePayer({ cachedXlm: "100.0000000" });
+    const read = inspectAccount.getMockImplementation()!;
+    // Asked again when Horizon is down, while the first reads the account.
+    inspectAccount.mockImplementationOnce(async (...args: unknown[]) => {
+      inspectAccount.mockRejectedValue(new Error("Horizon 504"));
+      expect(await refusal(send(user.id, {}, ID))).toEqual({ status: 409, reason: "in_progress" });
+      return read(...args);
+    });
+    await expect(send(user.id, {}, ID)).resolves.toMatchObject({ asset: "XLM" });
+    expect(submit).toHaveBeenCalledTimes(1);
   });
 
   it("says not to send again while the first is still open", async () => {

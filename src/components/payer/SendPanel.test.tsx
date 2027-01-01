@@ -234,6 +234,7 @@ describe("SendPanel", () => {
     const requestIds = mockSends([
       lost,
       () => errRes(429, { code: "RATE_LIMITED", message: "Too many requests." }),
+      () => errRes(409, { message: "Still working on it.", details: { reason: "in_progress" } }),
       () => ok(SENT),
     ]);
     renderPanel({ proof: "none" });
@@ -249,8 +250,13 @@ describe("SendPanel", () => {
     expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent("Still working on it."),
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Check again" }));
     expect(await screen.findByRole("heading", { name: "Sent 5 XLM" })).toBeInTheDocument();
-    expect(requestIds).toHaveLength(3);
+    expect(requestIds).toHaveLength(4);
     expect(new Set(requestIds).size).toBe(1);
   });
 

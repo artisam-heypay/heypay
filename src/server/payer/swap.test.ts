@@ -562,7 +562,7 @@ describe("executeSwap, asked twice for one confirmed swap", () => {
 
   it("answers the second from the first and swaps nothing more", async () => {
     const { user, wallet } = await makePayer({ cachedXlm: "100.0000000" });
-    swap.mockResolvedValueOnce(landed(HASH)).mockResolvedValueOnce(landed(OTHER_HASH));
+    swap.mockResolvedValue(landed(HASH));
 
     const first = await ask(user.id);
     nextHash.value = OTHER_HASH;
@@ -591,20 +591,23 @@ describe("executeSwap, asked twice for one confirmed swap", () => {
 
     expect(ends.filter((e) => e.status === "fulfilled").length).toBeGreaterThan(0);
     for (const e of ends) {
-      if (e.status === "rejected") expect(e.reason.details.reason).toBe("unconfirmed");
+      if (e.status === "rejected") expect(e.reason.details.reason).toBe("in_progress");
     }
     expect(swap).toHaveBeenCalledTimes(1);
     expect(await balancesOf(wallet.id)).toEqual(swappedOnce);
   });
 
-  it("gives the first one's answer when the price moves while the second is getting ready", async () => {
+  it("never refuses for good while the first is still getting ready", async () => {
     const { user } = await makePayer({ cachedXlm: "100.0000000" });
     swap.mockResolvedValue(landed(HASH));
-    findStrictSendPaths.mockImplementationOnce(async () => {
-      await ask(user.id); // the first one goes through while this one looks for a path
-      return [];
+    const path = findStrictSendPaths.getMockImplementation()!;
+    // Asked again when the price has moved, while the first looks for its path.
+    findStrictSendPaths.mockImplementationOnce(async (...args: unknown[]) => {
+      findStrictSendPaths.mockResolvedValue([]);
+      expect(await refusal(ask(user.id))).toEqual({ status: 409, reason: "in_progress" });
+      return path(...args);
     });
-    expect(await ask(user.id)).toMatchObject({ txHash: HASH });
+    await expect(ask(user.id)).resolves.toMatchObject({ txHash: HASH });
     expect(swap).toHaveBeenCalledTimes(1);
   });
 

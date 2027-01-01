@@ -546,6 +546,11 @@ export function SendPanel({
       setUnconfirmedMsg(message);
       return;
     }
+    if (reason === "in_progress") {
+      setOutcomeOpen(true);
+      setSendError(message);
+      return;
+    }
     if (!reason) {
       // Turned away before the send was looked up: that says nothing about it.
       setSendError(message);

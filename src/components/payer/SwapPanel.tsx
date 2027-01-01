@@ -181,9 +181,9 @@ function SwapForm({
       setOpen({ request, message: OUTCOME_UNKNOWN, held: false });
     } else if (reply.reason === "unconfirmed") {
       setOpen({ request, message: reply.message, held: true });
-    } else if (open && !reply.reason) {
+    } else if (reply.reason === "in_progress" || (open && !reply.reason)) {
       // Turned away before the swap was looked up: that says nothing about it.
-      setOpen({ ...open, message: reply.message });
+      setOpen({ request, message: reply.message, held: false });
     } else {
       setOpen(null);
       setError(reply.message);

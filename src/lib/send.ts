@@ -129,4 +129,6 @@ export type SendRefusal =
   | "insufficient_fee"
   | "request_reused"
   | "failed"
+  /** The same request is being worked on right now. */
+  | "in_progress"
   | "unconfirmed";
