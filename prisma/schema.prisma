@@ -222,6 +222,9 @@ model UnconfirmedSwap {
   id         String          @id @default(cuid())
   walletId   String
   wallet     CustodialWallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  // The client's id for one confirmed swap: asked twice, it is swapped once.
+  // Null for swaps from before 2027.
+  requestId  String?
   txHash     String          @unique
   fromAsset  PaymentAsset
   toAsset    PaymentAsset
@@ -233,6 +236,7 @@ model UnconfirmedSwap {
   resolvedAt DateTime?
   outcome    String?
 
+  @@unique([walletId, requestId])
   @@index([resolvedAt])
 }
 

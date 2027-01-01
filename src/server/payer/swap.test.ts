@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetDb, makePayer } from "../../../tests/helpers/db";
 import { db } from "@/server/db";
@@ -36,13 +37,18 @@ vi.mock("@/server/stellar/wallet", async (importOriginal) => ({
 import { TxOutcomeUnknownError } from "@/server/stellar/wallet";
 import { reserveAsset } from "@/server/wallet/balances";
 import {
-  executeSwap,
+  executeSwap as executeSwapRequest,
   getPayerSwaps,
   getRecentSwaps,
   phpToSwapAmount,
   quoteSwap,
   resolveUnconfirmedSwaps,
 } from "./swap";
+
+type SwapInput = Parameters<typeof executeSwapRequest>[0];
+/** One confirmed swap. A call that names no request is a new one. */
+const executeSwap = (input: Omit<SwapInput, "requestId"> & { requestId?: string }) =>
+  executeSwapRequest({ requestId: randomUUID(), ...input });
 
 const HASH = "a".repeat(64);
 /** The hash the next swap is signed with. */
@@ -524,6 +530,119 @@ describe("executeSwap", () => {
     });
     expect(row!.heldAmount.toFixed(7)).toBe("10.0000000");
     expect(row!.heldFeeXlm.toFixed(7)).toBe(FEE);
+  });
+});
+
+describe("executeSwap, asked twice for one confirmed swap", () => {
+  const requestId = "0b2f8a52-4a8e-4d7c-9f0e-6f1f5f0f7a11";
+  const OTHER_HASH = "b".repeat(64);
+  const landed = (txHash: string) => ({
+    txHash,
+    ok: true,
+    sent: dec("10"),
+    received: dec("9.4458598"),
+    feeXlm: dec(FEE),
+    failure: null,
+  });
+  const ask = (userId: string, over: Partial<SwapInput> = {}) =>
+    executeSwap({
+      userId,
+      requestId,
+      from: "XLM",
+      amount: dec("10"),
+      minReceived: dec("9.3514012"),
+      ...over,
+    });
+  const swappedOnce = {
+    xlm: "89.9999900",
+    xlmHeld: "0.0000000",
+    usdc: "9.4458598",
+    usdcHeld: "0.0000000",
+  };
+
+  it("answers the second from the first and swaps nothing more", async () => {
+    const { user, wallet } = await makePayer({ cachedXlm: "100.0000000" });
+    swap.mockResolvedValueOnce(landed(HASH)).mockResolvedValueOnce(landed(OTHER_HASH));
+
+    const first = await ask(user.id);
+    nextHash.value = OTHER_HASH;
+    // The price has moved since: what was swapped already is still the answer.
+    findStrictSendPaths.mockResolvedValue([]);
+    const second = await ask(user.id);
+
+    expect(second).toEqual(first);
+    expect(swap).toHaveBeenCalledTimes(1);
+    expect(await balancesOf(wallet.id)).toEqual(swappedOnce);
+  });
+
+  it("swaps once when both arrive together", async () => {
+    const { user, wallet } = await makePayer({ cachedXlm: "100.0000000" });
+    let hashes = 0;
+    beforeSwap.mockImplementation(async () => {
+      nextHash.value = [HASH, OTHER_HASH][hashes++]!;
+    });
+    swap.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      return landed(HASH);
+    });
+
+    const ends = await Promise.allSettled([ask(user.id), ask(user.id)]);
+    beforeSwap.mockImplementation(async () => {});
+
+    expect(ends.filter((e) => e.status === "fulfilled").length).toBeGreaterThan(0);
+    for (const e of ends) {
+      if (e.status === "rejected") expect(e.reason.details.reason).toBe("unconfirmed");
+    }
+    expect(swap).toHaveBeenCalledTimes(1);
+    expect(await balancesOf(wallet.id)).toEqual(swappedOnce);
+  });
+
+  it("gives the first one's answer when the price moves while the second is getting ready", async () => {
+    const { user } = await makePayer({ cachedXlm: "100.0000000" });
+    swap.mockResolvedValue(landed(HASH));
+    findStrictSendPaths.mockImplementationOnce(async () => {
+      await ask(user.id); // the first one goes through while this one looks for a path
+      return [];
+    });
+    expect(await ask(user.id)).toMatchObject({ txHash: HASH });
+    expect(swap).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not swap again while the first is still being checked", async () => {
+    const { user, wallet } = await makePayer({ cachedXlm: "100.0000000" });
+    swap.mockRejectedValue(new TxOutcomeUnknownError(HASH, new Error("timeout")));
+    expect(await refusal(ask(user.id))).toEqual({ status: 409, reason: "unconfirmed" });
+    nextHash.value = OTHER_HASH;
+    expect(await refusal(ask(user.id))).toEqual({ status: 409, reason: "unconfirmed" });
+    expect(swap).toHaveBeenCalledTimes(1);
+    expect((await balancesOf(wallet.id)).xlmHeld).toBe("10.0000100");
+
+    // Once the reconcile job has found it, asking again gives the real answer.
+    swapOutcome.mockResolvedValue({ state: "landed", result: landed(HASH) });
+    await resolveUnconfirmedSwaps();
+    expect(await ask(user.id)).toMatchObject({ txHash: HASH, from: "XLM", to: "USDC" });
+    expect(await balancesOf(wallet.id)).toEqual(swappedOnce);
+  });
+
+  it("says a swap that failed has failed, and does not try it again", async () => {
+    const { user } = await makePayer({ cachedXlm: "100.0000000" });
+    swap.mockRejectedValue(new Error("never sent"));
+    expect(await refusal(ask(user.id))).toMatchObject({ reason: "failed" });
+    expect(await refusal(ask(user.id))).toMatchObject({ reason: "failed" });
+    expect(swap).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses the same request for other numbers, and another payer's is their own", async () => {
+    const { user } = await makePayer({ cachedXlm: "100.0000000" });
+    const { user: other } = await makePayer({ cachedXlm: "100.0000000" });
+    swap.mockResolvedValueOnce(landed(HASH)).mockResolvedValueOnce(landed(OTHER_HASH));
+    await ask(user.id);
+    nextHash.value = OTHER_HASH;
+    expect(await refusal(ask(user.id, { amount: dec("20") }))).toEqual({
+      status: 409,
+      reason: "request_reused",
+    });
+    expect(await ask(other.id)).toMatchObject({ txHash: OTHER_HASH });
   });
 });
 

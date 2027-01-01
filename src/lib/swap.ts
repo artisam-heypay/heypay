@@ -34,6 +34,16 @@ export type SwapQuoteResponse = {
   rates: SwapRates;
 };
 
+/** One swap, as the payer confirmed it. */
+export const swapRequestSchema = z.object({
+  /** Names that confirmation, so that asking twice swaps once. */
+  requestId: z.uuid(),
+  from: swapAssetSchema,
+  amount: swapAmountSchema,
+  minReceived: swapAmountSchema,
+});
+export type SwapRequest = z.infer<typeof swapRequestSchema>;
+
 export type SwapResponse = {
   txHash: string;
   txUrl: string;

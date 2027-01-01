@@ -14,6 +14,7 @@
 // conversion failed) is recorded afterwards.
 import "server-only";
 import type { Asset } from "@stellar/stellar-sdk";
+import type { UnconfirmedSwap } from "@/generated/prisma/client";
 import { Decimal, dec, displayAsset } from "@/lib/money";
 import { isAssetEnabled, type PaymentAsset } from "@/lib/assets";
 import { AppError, badRequest, conflict, notFound } from "@/lib/errors";
@@ -62,6 +63,7 @@ export type SwapRefusal =
   | "payer_no_trustline"
   | "insufficient_balance"
   | "insufficient_fee"
+  | "request_reused"
   | "failed"
   | "unconfirmed";
 
@@ -203,6 +205,9 @@ type SwapHolds = {
   fee: Decimal;
 };
 
+/** How a swap ended: converted, failed in a ledger (only its fee went), or in no ledger. */
+type SwapEnd = "swapped" | "failed" | "expired";
+
 async function releaseHolds(tx: TxClient, held: SwapHolds): Promise<void> {
   await releaseAsset(tx, held.walletId, held.from, held.amount);
   await releaseAsset(tx, held.walletId, "XLM", held.fee);
@@ -217,9 +222,12 @@ async function closeSwap(
   held: SwapHolds,
   txHash: string,
   result: SwapResult | null,
-): Promise<"swapped" | "failed" | "expired" | null> {
-  const outcome = !result ? "expired" : result.ok ? "swapped" : "failed";
+): Promise<SwapEnd | null> {
+  const outcome: SwapEnd = !result ? "expired" : result.ok ? "swapped" : "failed";
   return db.$transaction(async (tx) => {
+    // The wallet before the swap, as when it is held: the other way round, the same
+    // request made twice at once would have each waiting for the other.
+    await lockWallet(tx, held.walletId);
     // Claimed first, so the holds are settled only once.
     const claim = await tx.unconfirmedSwap.updateMany({
       where: { txHash, resolvedAt: null },
@@ -292,40 +300,92 @@ async function recordSwap(tx: TxClient, held: SwapHolds, result: SwapResult): Pr
   });
 }
 
+const NOT_SWAPPED =
+  "The swap did not go through, and nothing was taken from your wallet. Try again.";
+
+function unconfirmed(txHash: string): AppError {
+  return refused(
+    "unconfirmed",
+    "We could not confirm your swap yet. The amount is on hold while we check it.",
+    { txHash },
+  );
+}
+
+/** Answers a request that was made before from what became of it, swapping nothing. */
+async function answerAgain(
+  swap: UnconfirmedSwap,
+  input: { from: SwapAsset; amount: Decimal },
+): Promise<SwapOutcome> {
+  const { from, amount } = input;
+  const { txHash } = swap;
+  if (swap.fromAsset !== from || !amount.equals(swap.heldAmount.toString())) {
+    throw refused("request_reused", PRICE_CHANGED);
+  }
+  switch (swap.outcome as SwapEnd | null) {
+    case null:
+      throw unconfirmed(txHash);
+    case "failed":
+      throw refused("failed", failureMessage(null, from), { txHash });
+    case "expired":
+      throw refused("failed", NOT_SWAPPED, { txHash });
+    case "swapped": {
+      // Written in the same transaction as the outcome, so both are there.
+      const [sent, received] = await Promise.all([
+        db.walletTransaction.findUniqueOrThrow({ where: { stellarTxHash: txHash } }),
+        db.walletTransaction.findFirstOrThrow({
+          where: { walletId: swap.walletId, type: "SWAP", memo: receivedMemo(txHash) },
+        }),
+      ]);
+      return {
+        txHash,
+        from,
+        to: swapCounterpart(from),
+        sent: dec(sent.amount.toString()).abs(),
+        received: dec(received.amount.toString()),
+      };
+    }
+  }
+}
+
 /**
  * Swaps up to `amount` of `from` for at least `minReceived` of the other asset,
- * the two numbers the payer confirmed. Throws a 409 with a `reason` when the
- * swap is refused or fails; in every such case nothing was converted.
+ * the two numbers the payer confirmed. `requestId` names that one confirmation:
+ * asked again with it, however often and however close together, this answers
+ * from the first and swaps nothing. Throws a 409 with a `reason` when the swap is
+ * refused or fails; nothing was converted then, except that `unconfirmed` cannot
+ * tell yet.
  */
 export async function executeSwap(input: {
   userId: string;
+  requestId: string;
   from: SwapAsset;
   amount: Decimal;
   minReceived: Decimal;
 }): Promise<SwapOutcome> {
   assertAvailable();
-  const { from, amount, minReceived } = input;
+  const { requestId, from, amount, minReceived } = input;
   const to = swapCounterpart(from);
   const wallet = await db.custodialWallet.findUnique({ where: { userId: input.userId } });
   if (!wallet) throw notFound("wallet not found");
+  const earlier = () =>
+    db.unconfirmedSwap.findUnique({
+      where: { walletId_requestId: { walletId: wallet.id, requestId } },
+    });
+  const before = await earlier();
+  if (before) return answerAgain(before, input);
 
   // Both directions need the trustline: to receive USDC, or to hold any to send.
   if (!(await walletService.canReceive(wallet.stellarPublicKey, "USDC"))) {
     throw refused("payer_no_trustline", "Turn on USDC first.", { asset: "USDC" });
   }
 
-  const { leg, path } = await findRoute(from, to, amount, minReceived);
   const fee = STELLAR_BASE_FEE_XLM;
-  // The network keeps a minimum XLM balance in every account. It refuses a
-  // transaction that would dip into it only after charging the fee.
-  const locked = await walletService.lockedXlm(wallet.stellarPublicKey);
-
   const held: SwapHolds = { walletId: wallet.id, from, to, amount, fee };
   // The holds and the swap's hash are written together, just before it is sent.
   // Whatever happens from then on, a lost answer, a failed write or a restart,
   // resolveUnconfirmedSwaps can finish it by its hash.
   let sentHash: string | null = null;
-  const beforeSend = async (txHash: string) => {
+  const hold = async (txHash: string, locked: Decimal) => {
     await db.$transaction(async (tx) => {
       await lockWallet(tx, wallet.id);
       await assertSpendable(tx, wallet.id, {
@@ -340,6 +400,8 @@ export async function executeSwap(input: {
       await tx.unconfirmedSwap.create({
         data: {
           walletId: wallet.id,
+          // Refused by its unique index when the same request is already on its way.
+          requestId,
           txHash,
           fromAsset: from,
           toAsset: to,
@@ -351,43 +413,47 @@ export async function executeSwap(input: {
     sentHash = txHash;
   };
   // The holds stay: the wallet must not spend what the swap may have spent.
-  const unconfirmed = (err: unknown, txHash: string) => {
+  const lostTrack = (err: unknown, txHash: string) => {
     captureException(err, { source: "swap", walletId: wallet.id, txHash });
-    return refused(
-      "unconfirmed",
-      "We could not confirm your swap. The amount is on hold while we check it. Please do not swap again yet.",
-      { txHash },
-    );
+    return unconfirmed(txHash);
   };
 
   let result: SwapResult;
   try {
+    const { leg, path } = await findRoute(from, to, amount, minReceived);
+    // The network keeps a minimum XLM balance in every account. It refuses a
+    // transaction that would dip into it only after charging the fee.
+    const locked = await walletService.lockedXlm(wallet.stellarPublicKey);
     result = await walletService.swap({
       encryptedSecret: wallet.encryptedSecret,
       sendAsset: from,
       destAsset: to,
       path,
       feeXlm: fee,
-      beforeSend,
+      beforeSend: (txHash) => hold(txHash, locked),
       ...leg,
     });
   } catch (err) {
-    if (err instanceof TxOutcomeUnknownError) throw unconfirmed(err, err.txHash);
-    // It never reached a ledger: nothing moved and no fee was charged.
-    if (sentHash) await closeSwap(held, sentHash, null);
-    else if (err instanceof AppError) throw err; // refused by the balance check above
+    if (err instanceof TxOutcomeUnknownError) throw lostTrack(err, err.txHash);
+    if (sentHash) {
+      // It never reached a ledger: nothing moved and no fee was charged.
+      await closeSwap(held, sentHash, null);
+    } else {
+      // This call sent nothing, but the same request made twice at once may have:
+      // its twin's hold is then what refused this one.
+      const twin = await earlier();
+      if (twin) return answerAgain(twin, input);
+      if (err instanceof AppError) throw err; // refused by a check above
+    }
     console.error("[swap] not submitted", { walletId: wallet.id, error: (err as Error).message });
-    throw refused(
-      "failed",
-      "The swap did not go through, and nothing was taken from your wallet. Try again.",
-    );
+    throw refused("failed", NOT_SWAPPED);
   }
 
   const { txHash } = result;
   try {
     await closeSwap(held, txHash, result);
   } catch (err) {
-    throw unconfirmed(err, txHash);
+    throw lostTrack(err, txHash);
   }
 
   if (!result.ok) {

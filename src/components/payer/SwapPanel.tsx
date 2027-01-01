@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { clsx } from "clsx";
 import { useRouter } from "next/navigation";
 import { Button, Card, FloatingInput, Icon, Notice } from "@/components/ui";
+import { makeRequestId, postMoneyRequest } from "@/lib/client/money-request";
 import { dec, displayPhp } from "@/lib/money";
 import {
   swapAmountSchema,
@@ -10,6 +11,7 @@ import {
   type SwapAsset,
   type SwapQuoteResponse,
   type SwapRates,
+  type SwapRequest,
   type SwapResponse,
 } from "@/lib/swap";
 import { AssetPicker } from "./AssetPicker";
@@ -23,6 +25,17 @@ type ApiError = { error?: { message?: string; details?: { reason?: string } } };
 const QUOTE_DELAY_MS = 400;
 /** A quote left on screen is asked for again this often, so it stays current. */
 const QUOTE_REFRESH_MS = 15_000;
+
+const OUTCOME_UNKNOWN =
+  "We lost the connection, so we do not know yet if this swap went through. Check again. It cannot swap twice.";
+
+/** A confirmed swap whose outcome is not known yet. */
+type OpenSwap = {
+  request: SwapRequest;
+  message: string;
+  /** The server has it on record with its coins on hold, and finishes it by itself. */
+  held: boolean;
+};
 
 const other = (asset: SwapAsset): SwapAsset => (asset === "XLM" ? "USDC" : "XLM");
 
@@ -96,6 +109,7 @@ function SwapForm({
   const [quoteRound, setQuoteRound] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState<OpenSwap | null>(null);
   const [done, setDone] = useState<SwapResponse | null>(null);
 
   const to = other(from);
@@ -108,7 +122,7 @@ function SwapForm({
       : null;
 
   useEffect(() => {
-    if (!valid) return;
+    if (!valid || open) return;
     const controller = new AbortController();
     async function load() {
       setQuoting(true);
@@ -139,7 +153,7 @@ function SwapForm({
       clearTimeout(first);
       clearInterval(refresh);
     };
-  }, [from, inPesos, amount, valid, quoteRound]);
+  }, [from, inPesos, amount, valid, open, quoteRound]);
 
   function reset(next: { from?: SwapAsset; unit?: Unit; amount?: string }) {
     if (next.from) setFrom(next.from);
@@ -149,38 +163,35 @@ function SwapForm({
     setQuote(null);
     setQuoteError(null);
     setError(null);
+    setOpen(null);
     setDone(null);
   }
 
-  async function swap() {
-    if (!quote) return;
+  async function swap(request: SwapRequest) {
     setBusy(true);
     setError(null);
     setDone(null);
-    try {
-      const res = await fetch("/api/wallet/swap", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ from, amount: quote.amount, minReceived: quote.minReceived }),
-      });
-      const body = (await res.json().catch(() => null)) as (SwapResponse & ApiError) | null;
-      if (!res.ok || !body) {
-        setError(body?.error?.message ?? "The swap did not go through. Try again.");
-        // A failed swap can still have cost the network fee.
-        onSwapped();
-        setQuoteRound((n) => n + 1);
-        return;
-      }
-      setDone(body);
+    const reply = await postMoneyRequest<SwapResponse>("/api/wallet/swap", request);
+    if (reply.outcome === "done") {
+      setOpen(null);
+      setDone(reply.body);
       setAmount("");
       setQuote(null);
-      onSwapped();
-    } catch {
-      setError("Network error. Check your swaps below before trying again.");
-      onSwapped();
-    } finally {
-      setBusy(false);
+    } else if (reply.outcome === "unknown") {
+      setOpen({ request, message: OUTCOME_UNKNOWN, held: false });
+    } else if (reply.reason === "unconfirmed") {
+      setOpen({ request, message: reply.message, held: true });
+    } else if (open && !reply.reason) {
+      // Turned away before the swap was looked up: that says nothing about it.
+      setOpen({ ...open, message: reply.message });
+    } else {
+      setOpen(null);
+      setError(reply.message);
+      setQuoteRound((n) => n + 1);
     }
+    // Even a failed swap can have cost the network fee.
+    onSwapped();
+    setBusy(false);
   }
 
   // Shown only for the numbers still in the form.
@@ -188,6 +199,8 @@ function SwapForm({
     valid && quote?.from === from && Number(inPesos ? quote.php : quote.amount) === Number(amount)
       ? quote
       : null;
+
+  const locked = busy || open !== null;
 
   // A quote brings newer prices than the page was opened with.
   const prices = quote?.rates ?? rates;
@@ -208,12 +221,12 @@ function SwapForm({
         }))}
         value={from}
         onChange={(asset) => reset({ from: asset as SwapAsset })}
-        busy={busy}
+        busy={locked}
       />
 
       <div className="flex flex-col gap-stack-sm">
         {(rates[from] || inPesos) && (
-          <fieldset disabled={busy} className="mb-stack-sm">
+          <fieldset disabled={locked} className="mb-stack-sm">
             <legend className="text-label-md text-on-surface-variant">Type the amount in</legend>
             <div className="mt-stack-sm inline-flex rounded-full bg-surface-container p-1">
               {(["coin", "php"] as const).map((option) => (
@@ -246,7 +259,7 @@ function SwapForm({
           inputMode="decimal"
           autoComplete="off"
           value={amount}
-          disabled={busy}
+          disabled={locked}
           error={amountError}
           onChange={(e) => reset({ amount: e.target.value })}
           aria-describedby="swap-direction"
@@ -305,15 +318,49 @@ function SwapForm({
         </p>
       )}
 
-      <Button
-        type="button"
-        onClick={swap}
-        loading={busy}
-        disabled={!current}
-        trailingIcon="swap_horiz"
-      >
-        {busy ? "Swapping…" : `Swap to ${to}`}
-      </Button>
+      {open ? (
+        <>
+          <Notice tone="error">{open.message}</Notice>
+          <div className="flex flex-col gap-stack-sm sm:flex-row sm:items-center">
+            <Button
+              type="button"
+              className="sm:flex-1"
+              onClick={() => swap(open.request)}
+              loading={busy}
+            >
+              {busy ? "Checking…" : "Check again"}
+            </Button>
+            {open.held && (
+              <Button
+                type="button"
+                variant="outline-pill"
+                disabled={busy}
+                onClick={() => reset({ amount: "" })}
+              >
+                Start a new swap
+              </Button>
+            )}
+          </div>
+        </>
+      ) : (
+        <Button
+          type="button"
+          onClick={() =>
+            current &&
+            swap({
+              requestId: makeRequestId(),
+              from,
+              amount: current.amount,
+              minReceived: current.minReceived,
+            })
+          }
+          loading={busy}
+          disabled={!current}
+          trailingIcon="swap_horiz"
+        >
+          {busy ? "Swapping…" : `Swap to ${to}`}
+        </Button>
+      )}
 
       {error && <Notice tone="error">{error}</Notice>}
       {done && (

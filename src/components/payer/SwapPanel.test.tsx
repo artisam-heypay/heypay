@@ -11,8 +11,47 @@ const RATES = { XLM: "12.50000000", USDC: "58.00000000" };
 const TX_URL = "https://stellar.expert/explorer/testnet/tx/abc123";
 
 const ok = (body: unknown) => ({ ok: true, json: async () => body }) as Response;
-const refusedWith = (message: string) =>
-  ({ ok: false, json: async () => ({ error: { message } }) }) as Response;
+const refusedWith = (message: string, reason?: string, status = 409) =>
+  ({
+    ok: false,
+    status,
+    json: async () => ({ error: { message, details: { reason } } }),
+  }) as Response;
+const QUOTE = {
+  from: "XLM",
+  to: "USDC",
+  mode: "strict_send",
+  amount: "10.0000000",
+  estimated: "9.4458598",
+  minReceived: "9.3514012",
+};
+const SWAPPED = {
+  txHash: "abc123",
+  txUrl: TX_URL,
+  from: "XLM",
+  to: "USDC",
+  sent: "10.0000000",
+  received: "9.4458598",
+};
+const gateway = { ok: false, status: 502, json: async () => JSON.parse("<html>") } as Response;
+
+/** Quotes every time, and answers each swap with the next of `answers`; returns what was asked. */
+function mockSwaps(answers: (() => Response)[]) {
+  const asked: Record<string, unknown>[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    if (String(url).startsWith("/api/wallet/swap/quote")) return ok(QUOTE);
+    asked.push(JSON.parse(String(init?.body)));
+    return answers.shift()!();
+  });
+  return asked;
+}
+
+async function swapTenXlm() {
+  render(<SwapPanel balances={BALANCES} rates={RATES} usdcOn />);
+  await userEvent.type(screen.getByLabelText("Amount in XLM"), "10");
+  await screen.findByText("9.3514012 USDC");
+  await userEvent.click(screen.getByRole("button", { name: "Swap to USDC" }));
+}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -50,6 +89,7 @@ describe("SwapPanel", () => {
         });
       }
       expect(JSON.parse(String(init?.body))).toEqual({
+        requestId: expect.any(String),
         from: "XLM",
         amount: "10.0000000",
         minReceived: "9.3514012",
@@ -159,7 +199,7 @@ describe("SwapPanel", () => {
     expect(asked.at(-1)).toBe("/api/wallet/swap/quote?from=XLM&php=100");
     await userEvent.click(screen.getByRole("button", { name: "Swap to USDC" }));
     await screen.findByRole("alert");
-    expect(sent).toEqual([{ from: "XLM", amount: "8.0000000", minReceived: "1.6830000" }]);
+    expect(sent).toMatchObject([{ from: "XLM", amount: "8.0000000", minReceived: "1.6830000" }]);
   });
 
   it("starts the number again when what it counts changes", async () => {
@@ -205,12 +245,63 @@ describe("SwapPanel", () => {
             estimated: "9.4458598",
             minReceived: "9.3514012",
           })
-        : refusedWith("The price changed. Check the new amount and swap again."),
+        : refusedWith("The price changed. Check the new amount and swap again.", "price_changed"),
     );
     render(<SwapPanel balances={BALANCES} rates={RATES} usdcOn />);
     await userEvent.type(screen.getByLabelText("Amount in XLM"), "10");
     await screen.findByText("9.3514012 USDC");
     await userEvent.click(screen.getByRole("button", { name: "Swap to USDC" }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/The price changed/));
+  });
+
+  it.each([
+    [
+      "the connection drops",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+    ],
+    ["the server answers with an error page", () => gateway],
+  ])("asks about the same swap again when %s, and can start no other", async (_why, lost) => {
+    const asked = mockSwaps([
+      lost,
+      () => refusedWith("Too many requests.", undefined, 429),
+      () => ok(SWAPPED),
+    ]);
+    await swapTenXlm();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/It cannot swap twice/);
+    expect(screen.queryByRole("button", { name: "Swap to USDC" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start a new swap" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Amount in XLM")).toBeDisabled();
+
+    // Turned away at the door: the first swap is still not accounted for.
+    await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Too many requests."));
+
+    await userEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText(/Swapped 10.0000000 XLM/)).toBeInTheDocument();
+    expect(asked).toHaveLength(3);
+    expect(new Set(asked.map((a) => JSON.stringify(a))).size).toBe(1);
+  });
+
+  it("lets a swap the server keeps on hold be checked again, or left for a new one", async () => {
+    mockSwaps([() => refusedWith("We could not confirm your swap yet.", "unconfirmed")]);
+    await swapTenXlm();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/could not confirm your swap yet/);
+    expect(screen.getByRole("button", { name: "Check again" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Start a new swap" }));
+    expect(screen.getByLabelText("Amount in XLM")).toBeEnabled();
+    expect(screen.getByLabelText("Amount in XLM")).toHaveValue("");
+  });
+
+  it("names a new swap after one that failed for good", async () => {
+    const asked = mockSwaps([() => refusedWith("The swap failed.", "failed"), () => ok(SWAPPED)]);
+    await swapTenXlm();
+    await screen.findByText("The swap failed.");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Swap to USDC" })).toBeEnabled());
+    await userEvent.click(screen.getByRole("button", { name: "Swap to USDC" }));
+    await screen.findByText(/Swapped 10.0000000 XLM/);
+    expect(asked[0]!.requestId).not.toBe(asked[1]!.requestId);
   });
 });
