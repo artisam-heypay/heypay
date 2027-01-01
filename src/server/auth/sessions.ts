@@ -1,5 +1,6 @@
 import "server-only";
 import { randomBytes, createHash } from "node:crypto";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { db } from "@/server/db";
 import { unauthorized, forbidden } from "@/lib/errors";
@@ -66,7 +67,9 @@ export async function lookupSession(token: string | undefined): Promise<SessionU
   return toSessionUser(session.user);
 }
 
-export async function getSessionUser(): Promise<SessionUser | null> {
+export const getSessionUser = cache(readSessionUser);
+
+async function readSessionUser(): Promise<SessionUser | null> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE)?.value;
   if (!token) return null;
