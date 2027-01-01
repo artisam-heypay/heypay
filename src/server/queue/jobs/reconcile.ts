@@ -15,6 +15,7 @@ import { isAssetConfigured } from "@/server/stellar/assets";
 import { getAssetBalances } from "@/server/wallet/balances";
 import { resolveUnconfirmedTransfers } from "@/server/payer/send";
 import { resolveUnconfirmedSwaps } from "@/server/payer/swap";
+import { resolveUnreadFees } from "@/server/wallet/unread-fees";
 import {
   escalatePayoutManualReview,
   isManualReviewFailureReason,
@@ -51,12 +52,15 @@ export type ReconcileResult = {
   transfersResolved: number;
   swapsChecked: number; // swaps whose outcome was unknown when they were sent
   swapsResolved: number; // of those, the ones recorded or freed in this run
+  feesChecked: number; // network fees that could not be read when they were charged
+  feesResolved: number; // of those, the ones taken off a wallet in this run
 };
 
 export async function processReconcileJob(): Promise<ReconcileResult> {
-  // Resolve both kinds of hold before comparing the wallets with Horizon.
-  const swap = await reconcileHolds("reconcile.swaps", resolveUnconfirmedSwaps);
-  const transfer = await reconcileHolds("reconcile.transfers", resolveUnconfirmedTransfers);
+  // Settle what is still open on the wallets before comparing them with Horizon.
+  const swap = await settleOpen("reconcile.swaps", resolveUnconfirmedSwaps);
+  const transfer = await settleOpen("reconcile.transfers", resolveUnconfirmedTransfers);
+  const fee = await settleOpen("reconcile.fees", resolveUnreadFees);
   const wallet = await reconcileWallets();
   const payment = await reconcilePayments();
   return {
@@ -68,11 +72,13 @@ export async function processReconcileJob(): Promise<ReconcileResult> {
     transfersResolved: transfer.resolved,
     swapsChecked: swap.checked,
     swapsResolved: swap.resolved,
+    feesChecked: fee.checked,
+    feesResolved: fee.resolved,
   };
 }
 
-// A failed lookup must not stop the other holds, wallets or payouts.
-async function reconcileHolds(
+// A failed lookup must not stop the other legs.
+async function settleOpen(
   source: string,
   resolve: () => Promise<{ checked: number; resolved: number }>,
 ) {

@@ -30,6 +30,9 @@ vi.mock("@/server/payer/swap", () => ({
   resolveUnconfirmedSwaps: () => resolveUnconfirmedSwaps(),
 }));
 
+const resolveUnreadFees = vi.hoisted(() => vi.fn(async () => ({ checked: 0, resolved: 0 })));
+vi.mock("@/server/wallet/unread-fees", () => ({ resolveUnreadFees }));
+
 const resolveUnconfirmedTransfers = vi.hoisted(() =>
   vi.fn(async () => ({ checked: 0, resolved: 0 })),
 );
@@ -91,6 +94,26 @@ describe("processReconcileJob — unresolved swaps and sends", () => {
     resolveUnconfirmedSwaps.mockResolvedValue({ checked: 2, resolved: 1 });
     const res = await processReconcileJob();
     expect(res).toMatchObject({ swapsChecked: 2, swapsResolved: 1 });
+  });
+
+  it("takes unread fees off before it compares the wallets, and goes on when that throws", async () => {
+    const { wallet } = await makePayer({ cachedXlm: "10.0000000" });
+    getBalances.mockResolvedValue(horizonXlm("9.9"));
+    resolveUnreadFees.mockImplementationOnce(async () => {
+      await db.custodialWallet.update({
+        where: { id: wallet.id },
+        data: { cachedXlmBalance: "9.9" },
+      });
+      return { checked: 1, resolved: 1 };
+    });
+    expect(await processReconcileJob()).toMatchObject({
+      feesChecked: 1,
+      feesResolved: 1,
+      checked: 1,
+      drift: 0,
+    });
+    resolveUnreadFees.mockRejectedValueOnce(new Error("unavailable"));
+    expect(await processReconcileJob()).toMatchObject({ feesChecked: 0, checked: 1 });
   });
 
   it("still checks sends and wallets when the swap leg throws", async () => {

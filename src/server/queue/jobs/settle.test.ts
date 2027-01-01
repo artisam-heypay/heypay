@@ -32,7 +32,17 @@ const { escrow, escrowFor } = vi.hoisted(() => {
     // The chain is up to date unless a test says otherwise.
     getLastClosedLedger: vi.fn(async () => ({ sequence: 1, closedAt: new Date() })),
   };
-  return { escrow, escrowFor: vi.fn((_asset: string) => escrow) };
+  type Deposit = { beforeSend: (txHash: string) => Promise<void> };
+  // Like the real one, a deposit that was sent had its hash handed over first.
+  const deposit = async (input: Deposit) => {
+    const sent = await escrow.deposit(input).catch(async (err: { txHash?: string }) => {
+      if (err.txHash) await input.beforeSend(err.txHash);
+      throw err;
+    });
+    await input.beforeSend(sent.txHash);
+    return sent;
+  };
+  return { escrow, escrowFor: vi.fn((_asset: string) => ({ ...escrow, deposit })) };
 });
 vi.mock("@/server/stellar/escrow", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/server/stellar/escrow")>()),
@@ -83,6 +93,7 @@ const TREASURY = "GHEYPAYTREASURYXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX";
 const TREASURY_SECRET = "STREASURYSECRETXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX";
 
 import { PayoutNotFoundError } from "@/server/rails/provider";
+import { resolveUnreadFees } from "@/server/wallet/unread-fees";
 import { processSettleJob } from "./settle";
 import {
   escrowJobId,
@@ -784,6 +795,45 @@ describe("processSettleJob — escrow on (ESCROW_ENABLED)", () => {
     expect(w.reservedXlm.toFixed(7)).toBe("0.0000000");
   });
 
+  it("takes the deposit's fee off later, once, when it could not be read at first", async () => {
+    escrow.deposit.mockResolvedValue({ txHash: "DEPOSITHASH-LATE" });
+    escrow.release.mockResolvedValue({ txHash: "RELEASEHASH-LATE" });
+    escrow.getFeeCharged.mockResolvedValue(null);
+    mockHappyRail();
+    const { wallet, payment } = await makeAuthorized();
+    expect((await drive(payment.id)).status).toBe("SETTLED");
+
+    // Still not known: nothing is taken, and it is asked for again.
+    expect(await resolveUnreadFees()).toEqual({ checked: 1, resolved: 0 });
+    escrow.getFeeCharged.mockResolvedValue(dec("0.1060597"));
+    const runs = await Promise.all([resolveUnreadFees(), resolveUnreadFees()]);
+    expect(runs[0].resolved + runs[1].resolved).toBe(1);
+    expect(await resolveUnreadFees()).toEqual({ checked: 0, resolved: 0 });
+
+    expect(escrow.getFeeCharged).toHaveBeenLastCalledWith("DEPOSITHASH-LATE");
+    const w = await db.custodialWallet.findUniqueOrThrow({ where: { id: wallet.id } });
+    expect(w.cachedXlmBalance.toFixed(7)).toBe("91.5605969"); // as when it is read at once
+    const fees = await db.walletTransaction.findMany({
+      where: { paymentId: payment.id, memo: `${payment.reference} escrow network fee` },
+    });
+    expect(fees.map((f) => f.amount.toFixed(7))).toEqual(["-0.1060597"]);
+  });
+
+  it("takes off only what is left of a USDC deposit's fee read later", async () => {
+    escrow.deposit.mockResolvedValue({ txHash: "USDCDEPOSIT-LATE" });
+    escrow.release.mockResolvedValue({ txHash: "USDCRELEASE-LATE" });
+    escrow.getFeeCharged.mockRejectedValue(new Error("rpc down"));
+    mockHappyRail();
+    const { wallet, payment } = await makeAuthorizedUsdc();
+    await drive(payment.id);
+
+    escrow.getFeeCharged.mockReset().mockResolvedValue(dec("0.1060597"));
+    await resolveUnreadFees();
+
+    const w = await db.custodialWallet.findUniqueOrThrow({ where: { id: wallet.id } });
+    expect(w.cachedXlmBalance.toFixed(7)).toBe("9.8939403");
+  });
+
   it("still settles when the deposit's fee cannot be read", async () => {
     escrow.deposit.mockResolvedValue({ txHash: "DEPOSITHASH-NOFEE" });
     escrow.release.mockResolvedValue({ txHash: "RELEASEHASH-NOFEE" });
@@ -1041,25 +1091,51 @@ describe("processSettleJob — escrow on (ESCROW_ENABLED)", () => {
     expect(debits).toBe(1);
   });
 
-  describe("a database error after the deposit landed", () => {
-    it("while saving its hash: the payment still settles", async () => {
+  describe("a database error around the deposit", () => {
+    it("before it is sent: the payment fails and its hold is given back", async () => {
+      const { wallet, payment } = await makeAuthorized();
+      const updateMany = vi.spyOn(db.payment, "updateMany");
+      escrow.deposit.mockImplementation(async ({ beforeSend }) => {
+        updateMany.mockRejectedValueOnce(new Error("connection lost"));
+        await beforeSend("DEPOSITHASH-UNSENT");
+      });
+      const final = await drive(payment.id);
+      updateMany.mockRestore();
+
+      expect(final).toMatchObject({ status: "FAILED", stellarTxHash: null, escrowJobId: null });
+      const w = await db.custodialWallet.findUniqueOrThrow({ where: { id: wallet.id } });
+      expect([w.cachedXlmBalance.toFixed(7), w.reservedXlm.toFixed(7)]).toEqual([
+        "100.0000000",
+        "0.0000000",
+      ]);
+    });
+
+    it("right after it is sent, in a run that saves nothing more: its fee is still taken", async () => {
       mockHappyRail();
       escrow.release.mockResolvedValue({ txHash: "RELEASEHASH-DB" });
+      escrow.getFeeCharged.mockResolvedValue(dec("0.1060597"));
       const { wallet, payment } = await makeAuthorized();
       escrow.getJob.mockResolvedValue(held(wallet.stellarPublicKey));
-      const update = vi.spyOn(db.payment, "update");
-      escrow.deposit.mockImplementation(async () => {
-        update.mockRejectedValueOnce(new Error("connection lost"));
-        return { txHash: "DEPOSITHASH-DB" };
-      });
+      const gone = () => Promise.reject(new Error("the worker stopped")) as never;
+      const writes = [vi.spyOn(db.payment, "update"), vi.spyOn(db.payment, "updateMany")];
+      const real = escrowFor.getMockImplementation()!;
+      escrowFor.mockImplementationOnce((asset) => ({
+        ...real(asset),
+        deposit: async (input) => {
+          const sent = await real(asset).deposit(input);
+          for (const write of writes) write.mockImplementation(gone);
+          return sent;
+        },
+      }));
+      escrow.deposit.mockResolvedValue({ txHash: "DEPOSITHASH-DB" });
+      await processSettleJob({ data: { paymentId: payment.id } });
+      for (const write of writes) write.mockRestore();
 
       const final = await drive(payment.id);
-      update.mockRestore();
-
-      expect(final.status).toBe("SETTLED");
+      expect(final).toMatchObject({ status: "SETTLED", stellarTxHash: "DEPOSITHASH-DB" });
       expect(escrow.deposit).toHaveBeenCalledTimes(1);
       const w = await db.custodialWallet.findUniqueOrThrow({ where: { id: wallet.id } });
-      expect(w.cachedXlmBalance.toFixed(7)).toBe("91.6666566");
+      expect(w.cachedXlmBalance.toFixed(7)).toBe("91.5605969");
       expect(w.reservedXlm.toFixed(7)).toBe("0.0000000");
     });
 

@@ -38,6 +38,9 @@ vi.mock("@/server/payer/swap", () => ({
 vi.mock("@/server/payer/send", () => ({
   resolveUnconfirmedTransfers: vi.fn().mockResolvedValue({ checked: 0, resolved: 0 }),
 }));
+vi.mock("@/server/wallet/unread-fees", () => ({
+  resolveUnreadFees: vi.fn().mockResolvedValue({ checked: 0, resolved: 0 }),
+}));
 const mockGetPayoutStatus = vi.fn();
 
 vi.mock("@/server/rails/qr", () => ({

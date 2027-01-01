@@ -36,6 +36,7 @@ import { audit } from "@/server/auth/audit";
 import { captureException } from "@/server/observability/error-tracking";
 import { captureUserEvent } from "@/server/observability/analytics";
 import { assetContract, railPayload } from "@/server/observability/payment-trail";
+import { recordUnreadFee } from "@/server/wallet/unread-fees";
 import { payoutRailFor, qrRail } from "@/server/rails/qr";
 import {
   PaymongoAmbiguousError,
@@ -480,7 +481,10 @@ async function stepSubmitStellar(p: PaymentWithRels): Promise<void> {
   if (p.externalPublicKey) return stepPayerDeposited(p);
   // ESCROW_ENABLED only decides for new payments. Later steps follow `escrowJobId`,
   // so turning it off never strands a payment already in the escrow.
-  if (p.escrowJobId || escrowAppliesTo(p.asset)) return stepDepositEscrow(p);
+  // Likewise a payment already sent to the treasury, which has a hash but no job.
+  if (p.escrowJobId || (!p.stellarTxHash && escrowAppliesTo(p.asset))) {
+    return stepDepositEscrow(p);
+  }
   const wallet = p.payer.wallet!;
   const { asset, assetAmount } = legs(p);
   // Idempotency: if a tx was already submitted, just advance.
@@ -531,23 +535,22 @@ async function stepDepositEscrow(p: PaymentWithRels): Promise<void> {
   const jobId = escrowJobId(p.id);
   const mark = jobId.toString("hex");
   let txHash = p.stellarTxHash;
-  // Marked with a job but no hash, an earlier run may have sent the deposit and
-  // stopped before saving it. It is not sent again: the confirm step asks the
-  // contract whether it landed.
-  if (!txHash && !p.escrowJobId) {
+  // Marked with a job, an earlier run may have sent the deposit and stopped there.
+  // It is not sent again: the confirm step asks whether it landed.
+  if (!p.escrowJobId) {
     await syncEscrowTimeout(escrow);
     // The mark says a deposit may be out there. It goes in before anything is
     // sent, only one run can put it in, and that run alone takes it back, when
     // nothing can have moved.
-    const unsent = { id: p.id, status: PaymentStatus.AUTHORIZED, stellarTxHash: null };
+    const authorized = { id: p.id, status: PaymentStatus.AUTHORIZED };
     const claimed = await db.payment.updateMany({
-      where: { ...unsent, escrowJobId: null },
+      where: { ...authorized, stellarTxHash: null, escrowJobId: null },
       data: { escrowJobId: mark },
     });
     const unmark = () =>
       db.payment.updateMany({
-        where: { ...unsent, escrowJobId: mark },
-        data: { escrowJobId: null },
+        where: { ...authorized, escrowJobId: mark },
+        data: { escrowJobId: null, stellarTxHash: null },
       });
     const lockHeld = claimed.count === 1 && (await assertCurrentPaymentLockHeld(p.id));
     if (!lockHeld) {
@@ -563,10 +566,19 @@ async function stepDepositEscrow(p: PaymentWithRels): Promise<void> {
         jobId,
         encryptedSecret: wallet.encryptedSecret,
         amount: assetAmount,
+        // Saved before it is sent: a run that stops right after sending still
+        // leaves the hash the deposit and its fee are looked up by.
+        beforeSend: async (hash) => {
+          const saved = await db.payment.updateMany({
+            where: { ...authorized, stellarTxHash: null, escrowJobId: mark },
+            data: { stellarTxHash: hash },
+          });
+          if (saved.count === 0) throw new Error(`Another run took over ${p.reference}`);
+        },
       });
       txHash = res.txHash;
     } catch (err) {
-      if (err instanceof EscrowTxFailedError && err.status !== "FAILED" && err.txHash) {
+      if (err instanceof EscrowTxFailedError && err.status !== "FAILED") {
         // Sent but not seen landing in time; the confirm step decides from the hash.
         txHash = err.txHash;
       } else if (!(err instanceof EscrowContractError && err.code === "JobExists")) {
@@ -577,7 +589,6 @@ async function stepDepositEscrow(p: PaymentWithRels): Promise<void> {
       // JobExists: the escrow has a deposit for this payment already, and the
       // confirm step finds it there.
     }
-    if (txHash) await db.payment.update({ where: { id: p.id }, data: { stellarTxHash: txHash } });
     captureUserEvent(
       "payment_crypto_sent",
       { id: p.payerId, role: "PAYER" },
@@ -595,14 +606,14 @@ async function stepDepositEscrow(p: PaymentWithRels): Promise<void> {
       },
     );
   }
-  // Without a hash the mark has to be there still: the run that made it may have
-  // just taken it back, and then there is no deposit to confirm.
+  // The mark has to be there still: the run that made it may have just taken it
+  // back, and then there is no deposit to confirm.
   await applyTransition(
     db,
     p,
     PaymentStatus.STELLAR_SUBMITTED,
     { stellarTxHash: txHash, escrowJobId: mark },
-    txHash ? {} : { extraWhere: { escrowJobId: mark } },
+    { extraWhere: { escrowJobId: mark } },
   );
 }
 
@@ -725,8 +736,17 @@ async function stepConfirmStellar(p: PaymentWithRels): Promise<void> {
             amount: escrowFee.negated().toFixed(7),
             balanceAfter: xlmAfter.toFixed(7),
             paymentId: p.id,
-            memo: `${p.reference} escrow network fee`,
+            memo: escrowFeeMemo(p),
           },
+        });
+      }
+      if (p.escrowJobId && p.stellarTxHash && !sorobanFee) {
+        await recordUnreadFee(tx, {
+          walletId: wallet.id,
+          paymentId: p.id,
+          txHash: p.stellarTxHash,
+          booked: xlmFee,
+          memo: escrowFeeMemo(p),
         });
       }
     }
@@ -1925,6 +1945,8 @@ async function verifyExpiredPayout(p: PaymentWithRels): Promise<void> {
  * to FAILED while its crypto sits in the escrow. An unread fee is reported so a
  * person can correct the payer's balance.
  */
+const escrowFeeMemo = (p: { reference: string }) => `${p.reference} escrow network fee`;
+
 async function escrowFeeCharged(p: PaymentWithRels): Promise<Decimal | null> {
   const txHash = p.stellarTxHash;
   try {
@@ -2225,14 +2247,27 @@ export async function creditRefundEntry(
 /**
  * Debits the Soroban fee the payer's wallet paid for its own escrow refund, so
  * the balance matches the chain. The entry shares the refund's tx hash, which is
- * unique on WalletTransaction, so it carries none.
+ * unique on WalletTransaction, so it carries none. A null fee could not be read
+ * and is written down to be taken off later.
  */
 export async function debitRefundFee(
   tx: TxClient,
   p: { id: string; reference: string; payer: { wallet: { id: string } | null } },
-  fee: Decimal,
+  fee: Decimal | null,
+  txHash: string,
 ): Promise<void> {
   const wallet = p.payer.wallet!;
+  const memo = `${p.reference} escrow refund network fee`;
+  if (!fee) {
+    await recordUnreadFee(tx, {
+      walletId: wallet.id,
+      paymentId: p.id,
+      txHash,
+      booked: null,
+      memo,
+    });
+    return;
+  }
   const xlmAfter = await debitUnheld(tx, wallet.id, "XLM", fee);
   await tx.walletTransaction.create({
     data: {
@@ -2242,7 +2277,7 @@ export async function debitRefundFee(
       amount: fee.negated().toFixed(7),
       balanceAfter: xlmAfter.toFixed(7),
       paymentId: p.id,
-      memo: `${p.reference} escrow refund network fee`,
+      memo,
     },
   });
 }

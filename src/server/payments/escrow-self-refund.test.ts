@@ -56,6 +56,7 @@ import {
   selfRefundEscrow,
 } from "./escrow-self-refund";
 import { processSettleJob } from "@/server/queue/jobs/settle";
+import { resolveUnreadFees } from "@/server/wallet/unread-fees";
 import { escrowJobId, EscrowContractError, EscrowNotSentError } from "@/server/stellar/escrow";
 
 const DEADLINE = 1_000;
@@ -207,6 +208,22 @@ describe("selfRefundEscrow", () => {
     expect(usdc.cached.toFixed(7)).toBe("50.0000000");
     // 9.99999 - 0.0025226: the refund's own fee is XLM.
     expect(await balanceOf(wallet.id)).toBe("9.9974674");
+  });
+
+  it("takes the refund's own fee off later when it could not be read at first", async () => {
+    const { user, wallet, payment } = await makeEscrowed("STELLAR_CONFIRMED");
+    escrow.getJob.mockResolvedValue(heldJob(wallet.stellarPublicKey));
+    escrow.getLatestLedger.mockResolvedValue(DEADLINE);
+    escrow.refundAfterTimeout.mockResolvedValue({ txHash: "SELFREFUND-LATE" });
+    escrow.getFeeCharged.mockRejectedValueOnce(new Error("rpc down"));
+    await selfRefundEscrow({ id: payment.id, payerId: user.id });
+    expect(await balanceOf(wallet.id)).toBe("100.0000000");
+
+    escrow.getFeeCharged.mockResolvedValue(dec("0.0025226"));
+    expect(await resolveUnreadFees()).toEqual({ checked: 1, resolved: 1 });
+
+    expect(escrow.getFeeCharged).toHaveBeenLastCalledWith("SELFREFUND-LATE");
+    expect(await balanceOf(wallet.id)).toBe("99.9974774");
   });
 
   it("refunds a payment whose payout was never requested, without asking the rail", async () => {

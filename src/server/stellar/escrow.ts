@@ -94,11 +94,16 @@ export type EscrowJob = {
 };
 
 export interface EscrowService {
-  /** Locks `amount` from the payer's custodial wallet under `jobId`. */
+  /**
+   * Locks `amount` from the payer's custodial wallet under `jobId`. `beforeSend`
+   * gets the signed transaction's hash before anything is sent, so the caller can
+   * write it down; when it throws, nothing is sent.
+   */
   deposit(input: {
     jobId: Buffer;
     encryptedSecret: string;
     amount: Decimal;
+    beforeSend: (txHash: string) => Promise<void>;
   }): Promise<{ txHash: string }>;
   /**
    * Admin: pays a held job to the treasury after a successful payout. The treasury's
@@ -349,6 +354,7 @@ export function createEscrowService(
     method: string,
     encryptedSecret: string,
     build: (client: Client) => Promise<AssembledTransaction<Result<unknown>>>,
+    beforeSend?: (txHash: string) => Promise<void>,
   ): Promise<{ txHash: string }> {
     // Decrypt only here, in-memory; the secret never leaves this scope.
     const keypair = Keypair.fromSecret(decryptSecret(encryptedSecret));
@@ -358,14 +364,16 @@ export function createEscrowService(
     }
     // force: every escrow write is a state change; never let the client skip
     // sending because it misjudged the call as read-only.
-    const sent = await tx.signAndSend({ force: true }).catch((err: unknown) => {
-      // Never signed, or turned away by the RPC: it cannot land. Any other error (no
-      // answer to the send, or none while waiting) leaves a transaction that still
-      // may, so the caller gets its hash to look it up by.
-      if (!tx.signed) throw err;
+    await tx.sign({ force: true });
+    const signedHash = tx.signed!.hash().toString("hex");
+    await beforeSend?.(signedHash);
+    const sent = await tx.send().catch((err: unknown) => {
+      // Turned away by the RPC: it cannot land. Any other error (no answer to the
+      // send, or none while waiting) leaves a transaction that still may, so the
+      // caller gets its hash to look it up by.
       const answer = turnedAwayWith(err);
       if (answer) throw new EscrowNotSentError(method, answer);
-      throw new EscrowTxFailedError(method, tx.signed.hash().toString("hex"), "UNKNOWN");
+      throw new EscrowTxFailedError(method, signedHash, "UNKNOWN");
     });
     const txHash = sent.sendTransactionResponse?.hash ?? "";
     const status = sent.getTransactionResponse?.status ?? "UNKNOWN";
@@ -378,13 +386,17 @@ export function createEscrowService(
   const txOptions = { timeoutInSeconds: TX_TIMEOUT_SECONDS };
 
   return {
-    deposit({ jobId, encryptedSecret, amount }) {
+    deposit({ jobId, encryptedSecret, amount, beforeSend }) {
       const stroops = toStroops(amount);
-      return submit("deposit", encryptedSecret, (client) =>
-        client.deposit(
-          { job_id: jobId, from: client.options.publicKey!, amount: stroops },
-          txOptions,
-        ),
+      return submit(
+        "deposit",
+        encryptedSecret,
+        (client) =>
+          client.deposit(
+            { job_id: jobId, from: client.options.publicKey!, amount: stroops },
+            txOptions,
+          ),
+        beforeSend,
       );
     },
 

@@ -170,6 +170,7 @@ model CustodialWallet {
   walletTxs          WalletTransaction[]
   balances           WalletBalance[]
   unconfirmedSwaps   UnconfirmedSwap[]
+  unreadFees         UnreadFee[]
   transfers          WalletTransfer[]
 }
 
@@ -238,6 +239,23 @@ model UnconfirmedSwap {
 
   @@unique([walletId, requestId])
   @@index([resolvedAt])
+}
+
+/// A network fee a wallet paid that could not be read when its transaction was
+/// recorded, so the balance shows too much. The reconcile job reads it later and
+/// takes it off, once.
+model UnreadFee {
+  id         String          @id @default(cuid())
+  walletId   String
+  wallet     CustodialWallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  paymentId  String
+  txHash     String          @unique // the transaction that charged it
+  bookedXlm  Decimal         @db.Decimal(20, 7) // the part already taken off the balance
+  memo       String // for the wallet entry
+  createdAt  DateTime        @default(now())
+  resolvedAt DateTime? // set when the fee was taken off
+
+  @@index([resolvedAt, createdAt])
 }
 
 // A send of XLM or USDC out of the wallet to an address the payer chose: one row

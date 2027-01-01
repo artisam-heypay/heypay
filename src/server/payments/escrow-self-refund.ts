@@ -390,7 +390,7 @@ export async function selfRefundEscrow(input: {
   const fee = await refundFeeCharged(escrow, txHash, p);
   await db.$transaction(async (tx) => {
     const credited = await creditRefundEntry(tx, p, txHash);
-    if (credited && fee?.greaterThan(0)) await debitRefundFee(tx, p, fee);
+    if (credited) await debitRefundFee(tx, p, fee, txHash);
     await markTakenBack(tx, p);
   });
   await enqueueSettle(p.id); // REFUND_PENDING → REFUNDED
