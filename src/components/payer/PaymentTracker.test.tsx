@@ -15,6 +15,8 @@ import { PaymentTrackerProvider, usePaymentTracker } from "./PaymentTracker";
 
 const PAYMENT = { paymentId: "p1", merchantName: "Sari Store", amountPhpDisplay: "₱500.00" };
 
+const stillQuoted = vi.fn();
+
 function Confirm() {
   const tracker = usePaymentTracker();
   return (
@@ -22,6 +24,13 @@ function Confirm() {
       <button onClick={() => tracker.show(PAYMENT)}>show</button>
       <button onClick={() => tracker.follow("STELLAR_SUBMITTED")}>follow</button>
       <button onClick={() => tracker.fail("Insufficient balance.")}>fail</button>
+      <button
+        onClick={() =>
+          tracker.follow("AUTHORIZED", "p1", { reconnecting: true, onStillQuoted: stillQuoted })
+        }
+      >
+        reconnect
+      </button>
     </>
   );
 }
@@ -110,6 +119,34 @@ describe("PaymentTracker", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.getByText("Processing payment…")).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledWith("/api/payments/p1");
+  });
+
+  describe("when the confirm's answer was lost", () => {
+    async function reconnect() {
+      mockStatus("QUOTED");
+      await startFollowing();
+      stillQuoted.mockClear();
+      await act(async () => {
+        fireEvent.click(screen.getByText("show"));
+        fireEvent.click(screen.getByText("reconnect"));
+      });
+    }
+
+    it("follows a payment the server takes a few seconds later", async () => {
+      await reconnect();
+      for (let i = 0; i < 4; i++) await nextPoll();
+      mockStatus("AUTHORIZED");
+      for (let i = 0; i < 10; i++) await nextPoll();
+      expect(stillQuoted).not.toHaveBeenCalled();
+    });
+
+    it("gives the payment back to the payer once it has stayed unconfirmed for a while", async () => {
+      await reconnect();
+      for (let i = 0; i < 6; i++) await nextPoll();
+      expect(stillQuoted).not.toHaveBeenCalled();
+      for (let i = 0; i < 3; i++) await nextPoll();
+      expect(stillQuoted).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("minimizes to a bar, sends the payer to their history and keeps following", async () => {

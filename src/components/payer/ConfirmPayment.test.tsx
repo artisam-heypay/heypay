@@ -264,6 +264,41 @@ describe("ConfirmPayment — refused payments", () => {
     expect(tracker.fail).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["a server error", JSON.stringify({ error: { code: "INTERNAL", message: "Oops" } }), 500],
+    ["a gateway's error page", "<html>Bad gateway</html>", 502],
+    ["an answer HeyPay did not write", "{}", 403],
+  ])(
+    "follows the payment as well after %s, which may have taken it",
+    async (_what, body, status) => {
+      vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(body, { status }));
+      renderConfirm("XLM");
+      await userEvent.click(screen.getByRole("button", { name: PAY_BUTTON }));
+      await waitFor(() =>
+        expect(tracker.follow).toHaveBeenCalledWith(
+          "AUTHORIZED",
+          "p1",
+          expect.objectContaining({ reconnecting: true }),
+        ),
+      );
+      expect(tracker.fail).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not go on to a new payment while the old one may still be paid", async () => {
+    mockApi({
+      "/api/payments/quote": [{ status: 200, body: { paymentId: "p2" } }],
+      "/api/payments/p1/cancel": [
+        { status: 409, body: { error: { message: "cannot cancel payment in status AUTHORIZED" } } },
+      ],
+    });
+    renderConfirm("XLM");
+    await userEvent.click(screen.getByRole("radio", { name: /USDC/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Check it before you pay again/);
+    expect(replace).not.toHaveBeenCalled();
+    expect(refresh).toHaveBeenCalled();
+  });
+
   it("shows any other failed quote as its message alone", async () => {
     const user = userEvent.setup();
     mockApi({
@@ -588,6 +623,20 @@ describe("ConfirmPayment for a payer who pays from their own wallet", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(/switched back to your HeyPay/);
     expect(refresh).toHaveBeenCalledTimes(1);
     expect(tracker.follow).not.toHaveBeenCalled();
+  });
+
+  it("does not say nothing was sent when the server fails after taking the signed payment", async () => {
+    mockApi({
+      "/api/payments/p1/prepare": [{ status: 200, body: INSTRUCTIONS }],
+      "/api/payments/p1/signed": [
+        { status: 502, body: { error: { code: "INTERNAL", message: "Something went wrong" } } },
+      ],
+    });
+    renderOwn();
+    await userEvent.click(screen.getByRole("button", { name: /sign with freighter/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "We lost the connection. Check History before you try again.",
+    );
   });
 
   it("shows why the server turned the signed transaction down", async () => {

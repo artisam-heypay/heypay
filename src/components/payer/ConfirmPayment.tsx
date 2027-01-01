@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { dec, displayAsset, displayAssetShort, displayPhp } from "@/lib/money";
 import { payingWalletChange, readRefusal, type RefusedRequest } from "@/lib/payment-refusal";
 import { EscrowCallBuildError } from "@/lib/client/escrow-call";
+import { outcomeUnknown } from "@/lib/client/money-request";
 import { buildEscrowDeposit, type EscrowDepositInstructions } from "@/lib/client/escrow-deposit";
 import { signWithOwnWallet } from "@/components/wallet/own-wallet";
 import { useOwnWalletName, type OwnWalletName } from "@/components/wallet/OwnWalletName";
@@ -166,11 +167,21 @@ export function ConfirmPayment(props: {
         return;
       }
       const { paymentId } = (await res.json()) as { paymentId: string };
-      // Release the superseded quote's reservation; the new one already holds funds.
-      await fetch(`/api/payments/${props.paymentId}/cancel`, {
+      // The new payment takes the place of this one only once this one can no longer
+      // be paid. One that was confirmed after all cannot be cancelled, and then the
+      // page shows where it is instead.
+      const cancelled = await fetch(`/api/payments/${props.paymentId}/cancel`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-      }).catch(() => {});
+      });
+      if (!cancelled.ok) {
+        setRefused({
+          message: "This payment could not be replaced. Check it before you pay again.",
+          refusal: null,
+        });
+        router.refresh();
+        return;
+      }
       router.replace(`/payer/pay/${paymentId}/confirm`);
     } catch {
       setRefused({ message: "Network error.", refusal: null });
@@ -196,6 +207,7 @@ export function ConfirmPayment(props: {
       });
       if (!res.ok) {
         const body: unknown = await res.json().catch(() => null);
+        if (outcomeUnknown(res.status, body)) throw new Error(`confirm answered ${res.status}`);
         const failed = readRefusal(body, "Could not authorize the payment.");
         // The payer turned on their own wallet after this page was drawn. The
         // HeyPay wallet paid nothing; draw the page again for the wallet that pays.
@@ -216,8 +228,9 @@ export function ConfirmPayment(props: {
       const { status } = (await res.json()) as { status: PaymentStatus };
       tracker.follow(status, props.paymentId);
     } catch {
-      // The confirm request may already have reached the server. Poll the same
-      // payment ID instead of offering "Pay again" and risking a double payment.
+      // No answer, or a server error: the payment may have been taken all the same.
+      // Poll the same payment ID instead of offering "Pay again" and risking a
+      // double payment.
       tracker.follow("AUTHORIZED", props.paymentId, {
         reconnecting: true,
         onStillQuoted: () => {
@@ -316,8 +329,9 @@ export function ConfirmPayment(props: {
             tracker.follow(status, props.paymentId);
             return;
           }
-          submitted = false;
           const body: unknown = await res.json().catch(() => null);
+          if (outcomeUnknown(res.status, body)) throw new Error(`signed answered ${res.status}`);
+          submitted = false;
           if (wrongWallet(res, body)) return backToHeyPayWallet();
           if (signedRefusalReason(body) !== "expired") {
             if (res.status === 409) router.refresh();

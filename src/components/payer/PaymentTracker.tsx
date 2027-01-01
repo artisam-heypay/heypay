@@ -75,6 +75,11 @@ export function usePaymentTracker(): PaymentTracker {
 const STORAGE_KEY = "heypay:tracked-payment";
 const POLL_MS = 2000;
 const MISSED_POLLS_BEFORE_NOTICE = 3;
+/**
+ * How long a payment has to stay unconfirmed before a confirm whose answer was lost
+ * counts as never taken: the request may still be on its way, or being worked on.
+ */
+const STILL_QUOTED_MS = 15_000;
 const TERMINAL = new Set<PaymentStatus>(["SETTLED", "FAILED", "REFUNDED", "CANCELLED"]);
 // The overlay's result screens. REFUND_PENDING is not final, but it already
 // tells the payer the payment failed.
@@ -168,6 +173,7 @@ export function PaymentTrackerProvider({
     let busy = false;
     let stopped = false;
     let missed = 0;
+    let quotedSince: number | null = null;
     const tick = async () => {
       if (busy) return;
       busy = true;
@@ -189,8 +195,10 @@ export function PaymentTrackerProvider({
         const { payment } = (await res.json()) as {
           payment: { status: PaymentStatus; failureReason?: string | null };
         };
-        // A dropped confirm never reached the server: safe to return to Confirm.
         if (payment.status === "QUOTED") {
+          quotedSince ??= Date.now();
+          if (Date.now() - quotedSince < STILL_QUOTED_MS) return;
+          // The dropped confirm never reached the server: back to Confirm.
           setTracking((t) => (t?.paymentId === paymentId ? null : t));
           if (onStillQuotedRef.current?.paymentId === paymentId) {
             const fn = onStillQuotedRef.current.fn;
