@@ -1,5 +1,7 @@
 "use client";
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
+import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 
 export function UserActiveToggle({
   id,
@@ -10,7 +12,9 @@ export function UserActiveToggle({
   isActive: boolean;
   username: string;
 }) {
+  const router = useRouter();
   const [active, setActive] = useState(isActive);
+  const [confirmDeactivate, setConfirmDeactivate] = useState(false);
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
@@ -22,30 +26,38 @@ export function UserActiveToggle({
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ isActive: !active }),
-      });
+      }).catch(() => null);
+      if (!res) {
+        setError("No connection. Check the status before you try again.");
+        setConfirmDeactivate(false);
+        return;
+      }
       if (!res.ok) {
         const refused = (await res.json().catch(() => null)) as {
           error?: { message?: string };
         } | null;
         setError(refused?.error?.message ?? "Update failed");
+        setConfirmDeactivate(false);
         return;
       }
       const body = await res.json();
       setActive(body.isActive);
+      setConfirmDeactivate(false);
+      router.refresh();
     });
   }
 
   return (
-    <div className="flex items-center gap-stack-sm">
+    <div className="flex flex-wrap items-center gap-stack-sm">
       <button
         type="button"
-        onClick={toggle}
+        onClick={() => (active ? setConfirmDeactivate(true) : toggle())}
         disabled={pending}
         aria-label={`${active ? "Deactivate" : "Activate"} ${username}`}
-        className={`rounded-lg px-stack-md py-2 text-label-md uppercase disabled:opacity-50 ${
+        className={`inline-flex min-h-11 items-center whitespace-nowrap rounded-lg border px-stack-md py-2 text-label-md disabled:opacity-50 ${
           active
-            ? "bg-error/10 text-error hover:bg-error/20"
-            : "bg-primary/10 text-primary hover:bg-primary/20"
+            ? "border-error/40 bg-error/5 text-error hover:bg-error/15"
+            : "border-primary-ink/40 bg-primary/5 text-primary-ink hover:bg-primary/15"
         }`}
       >
         {active ? "Deactivate" : "Activate"}
@@ -55,6 +67,16 @@ export function UserActiveToggle({
           {error}
         </span>
       ) : null}
+      <ConfirmDialog
+        open={confirmDeactivate}
+        tone="error"
+        pending={pending}
+        title={`Deactivate ${username}?`}
+        body="They won't be able to sign in until you activate them again."
+        confirmLabel="Deactivate user"
+        onCancel={() => setConfirmDeactivate(false)}
+        onConfirm={toggle}
+      />
     </div>
   );
 }

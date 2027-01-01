@@ -5,6 +5,9 @@
 export const PILOT_NOT_INVITED =
   "HeyPay on mainnet is an invite-only pilot, and this email is not on the list. Ask the HeyPay team for an invite.";
 
+/** The error code of a change that wants a recent sign-in (server/admin/gate.ts). */
+export const SIGN_IN_AGAIN = "SIGN_IN_AGAIN";
+
 const NOTICES: Record<string, string> = {
   google_cancelled: "Google sign-in was cancelled.",
   google_failed: "Google sign-in did not finish. Please try again.",

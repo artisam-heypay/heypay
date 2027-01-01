@@ -377,6 +377,54 @@ The same pair was run through `executeSwap` from a script, from wallet
 to compare the ledger with the chain afterwards. They agreed to the stroop:
 9996.0284682 XLM and 8.4343933 USDC.
 
+## Sending crypto out
+
+Payers can withdraw XLM or USDC from their HeyPay (custodial) wallet to any
+Stellar `G…` address from `/payer/send`, linked from the **Send crypto out**
+strip on the dashboard and **Send** in the desktop sidebar (available even while
+they pay from their own wallet, so a balance left in HeyPay is never trapped
+there). Sends are on unless `WALLET_SEND_ENABLED=false` (a kill switch that
+needs no redeploy).
+
+- **Pre-flight check (`POST /api/wallet/send/check`)** runs `planSend`
+  (`src/server/payer/send.ts`) without holding or moving funds. It refuses:
+  - the wallet's own address, or an issued asset's own issuer (sending USDC to
+    its issuer destroys it);
+  - a destination account that does not exist on Stellar when sending an issued
+    asset, or when sending less than `1 XLM` (the minimum `createAccount`
+    starting balance);
+  - a destination that lacks a trustline for an issued asset;
+  - a destination with SEP-29 `config.memo_required` when no memo was provided;
+  - an amount that exceeds what is spendable after the network's minimum
+    balance (`lockedXlm`) and fee (`src/server/payer/spendable.ts`).
+- **Owner confirmation (`POST /api/wallet/send`)** requires the payer's password
+  on every send, sharing the `password:user:<id>` guess budget (5 per 15 min)
+  with Settings and refunding the token when the password is right
+  (`src/server/auth/password-proof.ts`). Accounts created with Google (no
+  password) must have signed in within the last 10 minutes; otherwise the page
+  prompts **Confirm it's you** and returns to `/payer/send` via
+  `/api/auth/google/start?confirm=1&returnTo=%2Fpayer%2Fsend`.
+- **Idempotency and holds.** Each confirmed review carries a client `requestId`,
+  enforced by `WalletTransfer` (`@@unique([walletId, requestId])`). Inside
+  `beforeSend` under `lockWallet`, `executeSend` re-checks balances, reserves
+  the amount and fee, and writes the `WalletTransfer` row before submitting to
+  Horizon. Asking twice with the same `requestId` answers from the existing row
+  and never submits a second transaction.
+- **Ledger and recovery.** A completed send writes an amount debit
+  (`send <txHash>`) and a fee debit (`send <txHash> network fee`) with
+  `type = TRANSFER`, leaving `stellarTxHash` unset so sending to another HeyPay
+  wallet never clashes with the receiver's deposit entry. If Horizon's answer is
+  lost (`TxOutcomeUnknownError`), the holds remain and
+  `resolveUnconfirmedTransfers` (called by `reconcile.ts` before wallet drift
+  checks) looks up the hash until the transaction lands or expires, auditing
+  `wallet.send.unconfirmed.resolved`.
+- **History and UI.** `/payer/send` shows a two-step in-place flow (details,
+  then review with 4-character grouped address, no-memo warning, and password
+  check) alongside **Recent sends** (`TransferList`). `/payer/transactions`
+  includes a **Sent** card with cursor pagination (`loadMorePayerTransfers`),
+  showing **View transaction** for settled sends and a clock icon with
+  **Checking** for open unconfirmed ones.
+
 ## Trustlines are automatic
 
 Stellar cannot be talked out of requiring a trustline: the network rejects an
@@ -477,6 +525,14 @@ is XLM. `Payment.networkFeeXlm` remains XLM by definition.
   and the ledger after a swap that worked, failed or could not be confirmed.
 - `src/components/payer/SwapPanel.test.tsx` — the Turn on USDC card, the live
   quote in each direction and the link to the transaction.
+- `src/lib/send.test.ts`, `src/server/payer/send.test.ts`, and
+  `tests/api/wallet/send.test.ts` — address/memo validation, pre-flight
+  refusals, idempotent `requestId` handling, owner confirmation, and
+  unconfirmed transfer recovery.
+- `src/components/payer/SendPanel.test.tsx` and
+  `src/components/payer/TransferList.test.tsx` — blur/submit validation,
+  in-place review, password error handling, retry with reused `requestId`,
+  unconfirmed status, and transfer history.
 - `src/server/queue/jobs/settle.test.ts` — USDT settlement, split debits, refunds;
   USDC held, released and refunded by the USDC escrow.
 - `tests/server/rails/pdax-insti.test.ts` — deposit-address lookup, tag-as-memo,

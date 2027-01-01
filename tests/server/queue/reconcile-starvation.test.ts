@@ -35,16 +35,23 @@ vi.mock("@/server/auth/audit", () => ({ audit: mockAudit }));
 vi.mock("@/server/payer/swap", () => ({
   resolveUnconfirmedSwaps: vi.fn().mockResolvedValue({ checked: 0, resolved: 0 }),
 }));
+vi.mock("@/server/payer/send", () => ({
+  resolveUnconfirmedTransfers: vi.fn().mockResolvedValue({ checked: 0, resolved: 0 }),
+}));
+vi.mock("@/server/wallet/unread-fees", () => ({
+  resolveUnreadFees: vi.fn().mockResolvedValue({ checked: 0, resolved: 0 }),
+}));
 const mockGetPayoutStatus = vi.fn();
 
-vi.mock("@/server/rails", () => ({
-  rail: { getPayoutStatus: mockGetPayoutStatus },
+vi.mock("@/server/rails/qr", () => ({
+  payoutRailFor: () => ({ getPayoutStatus: mockGetPayoutStatus }),
 }));
 vi.mock("@/server/stellar/wallet", () => ({
   walletService: { getBalances: vi.fn() },
 }));
+const mockCaptureException = vi.fn();
 vi.mock("@/server/observability/error-tracking", () => ({
-  captureException: vi.fn(),
+  captureException: mockCaptureException,
 }));
 
 describe("reconcile manual-review starvation & cutoff guard (#276)", () => {
@@ -220,5 +227,86 @@ describe("reconcile manual-review starvation & cutoff guard (#276)", () => {
 
     expect(mockDb.auditLog.create).not.toHaveBeenCalled();
     expect(mockDb.payment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("raises exactly one alert when a payout stays pending past 20 minutes and keeps polling without resending or refunding", async () => {
+    const { PAYOUT_PENDING_TOO_LONG_ACTION } = await import("@/lib/payment-status");
+    const stuckAt = new Date(Date.now() - 25 * 60_000);
+    mockDb.auditLog.findMany.mockResolvedValue([]);
+    mockGetPayoutStatus.mockResolvedValue({ state: "PENDING" });
+    const stuckPayment = {
+      id: "pay_stuck_25m",
+      reference: "TXN-STUCK25",
+      status: PaymentStatus.PAYOUT_SUBMITTED,
+      asset: "XLM",
+      merchantId: "m1",
+      payoutRef: "tr_paymongo_stuck_25m",
+      payoutRequestedAt: stuckAt,
+      updatedAt: stuckAt,
+      amountPhp: { toFixed: () => "20.00" },
+      escrowJobId: null,
+    };
+
+    // First run: no prior alert -> raises exactly one audit + error-tracking alert, no settle/refund
+    mockDb.payment.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([stuckPayment]);
+    mockDb.auditLog.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+
+    const { processReconcileJob } = await import("@/server/queue/jobs/reconcile");
+    const first = await processReconcileJob();
+
+    expect(first.paymentsChecked).toBe(1);
+    expect(first.paymentDrift).toBe(0);
+    expect(mockEnqueueSettle).not.toHaveBeenCalled();
+    expect(mockAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: PAYOUT_PENDING_TOO_LONG_ACTION,
+        target: "pay_stuck_25m",
+        metadata: expect.objectContaining({
+          reference: "TXN-STUCK25",
+          payoutRef: "tr_paymongo_stuck_25m",
+        }),
+      }),
+    );
+    expect(mockCaptureException).toHaveBeenCalledTimes(1);
+
+    // Second run while still pending: existing alert found -> no duplicate alert
+    mockAudit.mockClear();
+    mockCaptureException.mockClear();
+    mockDb.payment.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([stuckPayment]);
+    mockDb.auditLog.findFirst
+      .mockResolvedValueOnce(null) // isPaymentUnderManualReview
+      .mockResolvedValueOnce({ id: "audit_existing_alert" }); // existing 20-min alert
+
+    await processReconcileJob();
+    expect(mockAudit).not.toHaveBeenCalled();
+    expect(mockCaptureException).not.toHaveBeenCalled();
+    expect(mockEnqueueSettle).not.toHaveBeenCalled();
+  });
+
+  it("does not raise the 20-minute alert when a pending payout is younger than 20 minutes", async () => {
+    const recentAt = new Date(Date.now() - 5 * 60_000);
+    mockDb.auditLog.findMany.mockResolvedValue([]);
+    mockGetPayoutStatus.mockResolvedValue({ state: "PENDING" });
+    mockDb.payment.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      {
+        id: "pay_pending_5m",
+        reference: "TXN-PEND5",
+        status: PaymentStatus.PAYOUT_SUBMITTED,
+        asset: "XLM",
+        merchantId: "m1",
+        payoutRef: "tr_paymongo_5m",
+        payoutRequestedAt: recentAt,
+        updatedAt: recentAt,
+        amountPhp: { toFixed: () => "20.00" },
+        escrowJobId: null,
+      },
+    ]);
+
+    const { processReconcileJob } = await import("@/server/queue/jobs/reconcile");
+    await processReconcileJob();
+
+    expect(mockAudit).not.toHaveBeenCalled();
+    expect(mockCaptureException).not.toHaveBeenCalled();
+    expect(mockEnqueueSettle).not.toHaveBeenCalled();
   });
 });

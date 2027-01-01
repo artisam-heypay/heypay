@@ -5,7 +5,7 @@ import type { ApiMode, PaymentStatus } from "@/generated/prisma/client";
 import { dec } from "@/lib/money";
 import { db } from "@/server/db";
 import { crc16ccitt } from "@/server/qrph/crc";
-import { makeMerchant, makePayer, resetDb } from "../helpers/db";
+import { invite, makeMerchant, makePayer, resetDb } from "../helpers/db";
 import { qrphFixture } from "../helpers/qrph";
 
 type TestUser = { id: string; username: string; role: string; isActive: boolean };
@@ -54,6 +54,7 @@ import { POST as postQuote } from "@/app/api/payments/quote/route";
 import { POST as postConfirm } from "@/app/api/payments/[id]/confirm/route";
 import { POST as postDecode } from "@/app/api/qrph/decode/route";
 import { createApiKey } from "@/server/merchant/api-keys";
+import { checkoutForPayer } from "@/server/merchant/checkouts";
 
 const QRPH = qrphFixture();
 const BASE = "http://localhost:3000";
@@ -187,7 +188,11 @@ describe("API keys", () => {
   it("stops working when its owner is switched off or not invited to the pilot", async () => {
     const { user, live } = await shop();
     vi.stubEnv("PILOT_INVITE_ONLY", "true");
-    vi.stubEnv("PILOT_ALLOWED_EMAILS", "someone@example.com");
+    await db.user.update({ where: { id: user.id }, data: { email: "shop@example.com" } });
+    expect((await newCheckout(live)).status).toBe(403);
+    await invite("shop@example.com");
+    expect((await newCheckout(live)).status).toBe(201);
+    await invite("shop@example.com", { removedAt: new Date() });
     expect((await newCheckout(live)).status).toBe(403);
     vi.unstubAllEnvs();
     await db.user.update({ where: { id: user.id }, data: { isActive: false } });
@@ -352,6 +357,44 @@ describe("paying a checkout", () => {
     expect((await confirmReq(q.body.paymentId)).status).toBe(409);
     expect((await quoteAs(await signInPayer(), c.id)).status).toBe(409);
     expect((await readCheckout(live, c.id)).body.status).toBe("EXPIRED");
+  });
+
+  it("never reads as expired while a payment confirmed in the last moment is being saved", async () => {
+    const { live } = await shop();
+    const idempotent = { "idempotency-key": "order-12" };
+    const { body: checkout } = await newCheckout(live, order, idempotent);
+    const payer = await signInPayer();
+    const quote = await quoteAs(payer, checkout.id);
+    const wallet = await db.custodialWallet.findUniqueOrThrow({ where: { userId: payer.id } });
+
+    // Another transaction of this payer holds the confirmation up until after the expiry.
+    let walletHeld = () => {};
+    let letGo = () => {};
+    const isHeld = new Promise<void>((resolve) => (walletHeld = resolve));
+    const released = new Promise<void>((resolve) => (letGo = resolve));
+    const holding = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "CustodialWallet" WHERE id = ${wallet.id} FOR UPDATE`;
+      walletHeld();
+      await released;
+    });
+    await isHeld;
+    const expiresAt = new Date(Date.now() + 500);
+    await db.checkout.update({ where: { id: checkout.id }, data: { expiresAt } });
+    const confirming = confirmReq(quote.body.paymentId);
+    await new Promise((resolve) => setTimeout(resolve, 700));
+
+    const reading = readCheckout(live, checkout.id);
+    const repeating = newCheckout(live, order, idempotent);
+    const page = checkoutForPayer(checkout.id);
+    const again = quoteAs(payer, checkout.id);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    letGo();
+    await holding;
+    expect((await confirming).status).toBe(200);
+    expect((await reading).body.status).toBe("PROCESSING");
+    expect((await repeating).body.status).toBe("PROCESSING");
+    expect((await page)?.refusal).toBe("This order is already being paid.");
+    expect((await again).body.error.message).toBe("This order is already being paid.");
   });
 
   it("stays open after a payment that failed before any crypto moved, then ends failed", async () => {

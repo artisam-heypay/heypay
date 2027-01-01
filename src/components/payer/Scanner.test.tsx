@@ -126,7 +126,10 @@ describe("Scanner", () => {
     await uploadQr();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Not enough XLM — add more.");
-    expect(screen.getByRole("link", { name: "Add XLM" })).toHaveAttribute("href", "/payer/prefund");
+    expect(screen.getByRole("link", { name: "Add XLM" })).toHaveAttribute(
+      "href",
+      "/payer/prefund?asset=XLM",
+    );
     expect(screen.queryByText(/Could not start payment/)).not.toBeInTheDocument();
     expect(push).not.toHaveBeenCalled();
   });
@@ -251,11 +254,42 @@ describe("Scanner", () => {
     await userEvent.click(screen.getByRole("button", { name: /Continue/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent("up to ₱250.00");
 
-    await userEvent.click(screen.getByRole("button", { name: "Change amount" }));
-    await userEvent.type(await screen.findByLabelText(/Amount to pay/), "200");
+    const input = await screen.findByLabelText(/Amount to pay/);
+    await userEvent.clear(input);
+    await userEvent.type(input, "200");
     await userEvent.click(screen.getByRole("button", { name: /Continue/ }));
     await waitFor(() => expect(push).toHaveBeenCalledWith("/payer/pay/p5/confirm"));
     expect(quotes(fetchMock).map((q) => q.amountPhp)).toEqual(["300.00", "200.00"]);
+  });
+
+  it("says where the shop is, and puts the practice code away once a shop is found", async () => {
+    mockApi({
+      "/api/qrph/decode": [
+        {
+          status: 200,
+          body: {
+            merchant: {
+              id: "m1",
+              businessName: "Nena's Store",
+              city: "Quezon City",
+              logoKey: "k1",
+            },
+            decoded: { amountPhp: null },
+          },
+        },
+      ],
+    });
+    const { container } = render(<Scanner testShop={<p>Practice code</p>} />);
+    expect(screen.getByText("Practice code")).toBeInTheDocument();
+    await uploadQr();
+
+    expect(await screen.findByRole("heading", { name: "Pay Nena's Store" })).toBeInTheDocument();
+    expect(screen.getByText("Quezon City")).toBeInTheDocument();
+    expect(container.querySelector("img")).toHaveAttribute("src", "/api/merchant/logo/k1");
+    expect(screen.queryByText("Practice code")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Scan again" }));
+    expect(screen.getByText("Practice code")).toBeInTheDocument();
   });
 
   it("offers no amount to change when the code carried it", async () => {
@@ -269,6 +303,46 @@ describe("Scanner", () => {
     expect(screen.queryByRole("button", { name: "Change amount" })).not.toBeInTheDocument();
   });
 
+  it("warns about a payee no shop stands behind, and quotes the code itself", async () => {
+    const fetchMock = mockApi({
+      "/api/qrph/decode": [
+        {
+          status: 200,
+          body: {
+            merchant: null,
+            recipient: { name: "AN** T.", city: "MANILA", amountPhp: null, maxPhp: "100.00" },
+            decoded: {},
+          },
+        },
+      ],
+      "/api/payments/quote": [{ status: 200, body: { paymentId: "p8" } }],
+    });
+    render(<Scanner maxPhp="250.00" />);
+    await uploadQr();
+
+    expect(await screen.findByRole("heading", { name: "Pay AN** T." })).toBeInTheDocument();
+    expect(screen.getByText("MANILA")).toBeInTheDocument();
+    expect(screen.getByText(/HeyPay has not verified this payee/)).toBeInTheDocument();
+    // The code's own limit is lower than the page's.
+    expect(screen.queryByRole("button", { name: "₱200" })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "₱100" }));
+    await userEvent.click(screen.getByRole("button", { name: /Continue/ }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/payer/pay/p8/confirm"));
+    expect(quotes(fetchMock)).toEqual([
+      { qrRaw: "QRPH-RAW", amountPhp: "100.00", chooseAsset: true },
+    ]);
+  });
+
+  it("says what is wrong with a code it cannot use", async () => {
+    mockApi({
+      "/api/qrph/decode": [refused(400, "This QR Ph code is damaged.")],
+    });
+    render(<Scanner />);
+    await uploadQr();
+    expect(await screen.findByText("This QR Ph code is damaged.")).toBeInTheDocument();
+  });
+
   it("falls back to a plain message when the server gives none", async () => {
     mockApi({
       "/api/qrph/decode": [DECODED],
@@ -280,6 +354,171 @@ describe("Scanner", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Could not start payment. Try again.",
     );
+  });
+});
+
+describe("Scanner — every refusal has a way forward (#260)", () => {
+  const OWN_SHORT =
+    "Your wallet has 1.0000000 XLM to spend. This payment needs 8.3333334 XLM. Add XLM to it, then try again.";
+
+  /** The body of each request to switch wallets, in order. */
+  function walletSwitches(fetchMock: ReturnType<typeof mockApi>): unknown[] {
+    return fetchMock.mock.calls
+      .filter(([url]) => url === "/api/wallet/external")
+      .map(([, init]) => ({ method: init?.method, body: JSON.parse(String(init?.body)) }));
+  }
+
+  async function refusedWith(reply: Reply, more: Record<string, Reply[]> = {}) {
+    const fetchMock = mockApi({
+      "/api/qrph/decode": [DECODED],
+      "/api/payments/quote": [reply],
+      ...more,
+    });
+    render(<Scanner />);
+    await uploadQr();
+    await screen.findByRole("alert");
+    return fetchMock;
+  }
+
+  it("HeyPay wallet short of the network fee: links to add XLM", async () => {
+    await refusedWith(
+      refused(409, "Not enough XLM for the network fee — add about 0.21 XLM.", {
+        reason: "insufficient_fee",
+        asset: "USDC",
+        feeXlm: "0.21",
+      }),
+    );
+    expect(screen.getByRole("link", { name: "Add XLM" })).toHaveAttribute(
+      "href",
+      "/payer/prefund?asset=XLM",
+    );
+  });
+
+  it("HeyPay wallet with no trustline: offers to turn the asset on", async () => {
+    await refusedWith(
+      refused(400, "Turn on USDC first.", { reason: "payer_no_trustline", asset: "USDC" }),
+    );
+    expect(screen.getByRole("button", { name: /Turn on USDC/ })).toBeInTheDocument();
+  });
+
+  it("own wallet short, HeyPay wallet can pay: offers the HeyPay wallet and a retry", async () => {
+    await refusedWith(
+      refused(409, OWN_SHORT, { reason: "own_wallet_short", asset: "XLM", heypayAsset: "XLM" }),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(OWN_SHORT);
+    expect(screen.getByRole("button", { name: "Use HeyPay wallet" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    // Topping up the HeyPay wallet would not help: it is not the one paying.
+    expect(screen.queryByRole("link", { name: /^Add / })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Wallet settings" })).not.toBeInTheDocument();
+  });
+
+  it("own wallet short, HeyPay wallet cannot pay either: links to wallet settings", async () => {
+    await refusedWith(refused(409, OWN_SHORT, { reason: "own_wallet_short", asset: "XLM" }));
+    expect(screen.getByRole("link", { name: "Wallet settings" })).toHaveAttribute(
+      "href",
+      "/payer/settings",
+    );
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Use HeyPay wallet" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^Add / })).not.toBeInTheDocument();
+  });
+
+  it("own wallet short of the network fee: no HeyPay top-up, a way to settings", async () => {
+    await refusedWith(
+      refused(
+        409,
+        "Your wallet needs about 0.21 XLM for network fees on top of this payment. Add XLM to it, then try again.",
+        { reason: "own_wallet_short_fee", asset: "USDC" },
+      ),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Add XLM to it, then try again.");
+    expect(screen.getByRole("link", { name: "Wallet settings" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(screen.queryByRole("link", { name: "Add XLM" })).not.toBeInTheDocument();
+  });
+
+  it("own wallet cannot hold the asset: no HeyPay turn-on button", async () => {
+    await refusedWith(
+      refused(409, "Your wallet cannot hold USDC on Testnet yet. Add USDC to it, then try again.", {
+        reason: "own_wallet_cannot_hold",
+        asset: "USDC",
+        heypayAsset: "USDC",
+      }),
+    );
+    expect(screen.queryByRole("button", { name: /Turn on/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Use HeyPay wallet" })).toBeEnabled();
+  });
+
+  it("switches to the HeyPay wallet, then starts the same payment again", async () => {
+    const fetchMock = mockApi({
+      "/api/qrph/decode": [DECODED],
+      "/api/payments/quote": [
+        refused(409, OWN_SHORT, { reason: "own_wallet_short", asset: "XLM", heypayAsset: "XLM" }),
+        { status: 200, body: { paymentId: "p6" } },
+      ],
+      "/api/wallet/external": [{ status: 200, body: { walletMode: "CUSTODIAL" } }],
+    });
+    render(<Scanner />);
+    await uploadQr();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Use HeyPay wallet" }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/payer/pay/p6/confirm"));
+    expect(walletSwitches(fetchMock)).toEqual([
+      { method: "PATCH", body: { walletMode: "CUSTODIAL" } },
+    ]);
+    expect(quotes(fetchMock)).toHaveLength(2);
+    expect(quotes(fetchMock)[1]).toEqual({
+      merchantId: "m1",
+      amountPhp: "100.00",
+      chooseAsset: true,
+    });
+  });
+
+  it("says so when the switch fails, and quotes nothing", async () => {
+    const fetchMock = await refusedWith(
+      refused(409, OWN_SHORT, { reason: "own_wallet_short", asset: "XLM", heypayAsset: "XLM" }),
+      { "/api/wallet/external": [{ status: 500, body: null }] },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Use HeyPay wallet" }));
+
+    expect(
+      await screen.findByText("Could not switch to your HeyPay wallet. Try again."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Use HeyPay wallet" })).toBeEnabled();
+    expect(quotes(fetchMock)).toHaveLength(1);
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("tries the same payment again", async () => {
+    const fetchMock = mockApi({
+      "/api/qrph/decode": [DECODED],
+      "/api/payments/quote": [
+        refused(409, OWN_SHORT, { reason: "own_wallet_short", asset: "XLM" }),
+        { status: 200, body: { paymentId: "p7" } },
+      ],
+    });
+    render(<Scanner />);
+    await uploadQr();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Try again" }));
+
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/payer/pay/p7/confirm"));
+    expect(quotes(fetchMock)[1]).toEqual({
+      merchantId: "m1",
+      amountPhp: "100.00",
+      chooseAsset: true,
+    });
+    expect(walletSwitches(fetchMock)).toEqual([]);
+  });
+
+  it("falls back to the plain line for a reason it does not know", async () => {
+    await refusedWith({ status: 409, body: { error: { details: { reason: "brand_new" } } } });
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not start payment. Try again.");
+    expect(screen.queryByRole("button", { name: "Use HeyPay wallet" })).toBeNull();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 });
 

@@ -1,13 +1,12 @@
 import { z } from "zod";
 import { NextResponse } from "next/server";
 import { route, parseBody } from "@/lib/http";
-import { AppError, unauthorized } from "@/lib/errors";
 import { db } from "@/server/db";
 import { clientIp } from "@/lib/net";
-import { requireUser, createSession, signedInRecently } from "@/server/auth/sessions";
-import { verifyPassword, hashPassword } from "@/server/auth/password";
+import { requireUser, createSession } from "@/server/auth/sessions";
+import { hashPassword } from "@/server/auth/password";
 import { assertSameOrigin } from "@/server/auth/csrf";
-import { rateLimit } from "@/server/auth/rate-limit";
+import { assertOwnerForPasswordChange } from "@/server/auth/password-proof";
 import { audit } from "@/server/auth/audit";
 import { captureUserEvent } from "@/server/observability/analytics";
 
@@ -21,23 +20,8 @@ export const POST = route(async (req) => {
   assertSameOrigin(req);
   const sessionUser = await requireUser(); // re-auth: must be logged in
   const ip = clientIp(req);
-  await rateLimit(`password:user:${sessionUser.id}`, { limit: 5, windowSec: 900 });
-
   const { currentPassword, newPassword } = await parseBody(req, passwordSchema);
-
-  const user = await db.user.findUniqueOrThrow({ where: { id: sessionUser.id } });
-  if (user.passwordHash) {
-    if (!(await verifyPassword(user.passwordHash, currentPassword ?? ""))) {
-      throw unauthorized("Current password is incorrect");
-    }
-  } else if (!(await signedInRecently())) {
-    // See PasswordProof (server/auth/password-proof.ts), which the settings page asks.
-    throw new AppError(
-      "CONFIRM_WITH_GOOGLE",
-      "For your safety, confirm it's you with Google first. Then set your password within 10 minutes.",
-      403,
-    );
-  }
+  const user = await assertOwnerForPasswordChange(sessionUser.id, currentPassword);
 
   const passwordHash = await hashPassword(newPassword);
   await db.user.update({ where: { id: user.id }, data: { passwordHash } });

@@ -1,13 +1,14 @@
 import "server-only";
 import { Queue } from "bullmq";
 import { redis } from "@/server/redis";
+import { readWorkerHealth } from "@/server/queue/heartbeat";
 import { QUEUE_NAMES } from "@/server/queue/queues";
 import { pingStorage } from "@/server/storage/s3";
 import { assertPaymongoConfig } from "@/server/rails/paymongo";
 import { getNetworkPassphrase, isMainnet } from "@/server/stellar/horizon";
 
 export type ComponentHealth = {
-  name: "stellar" | "payouts" | "rates" | "redis" | "queue" | "storage";
+  name: "stellar" | "payouts" | "rates" | "redis" | "queue" | "worker" | "storage";
   status: "ok" | "degraded" | "down";
   detail: string;
   latencyMs?: number;
@@ -245,6 +246,15 @@ async function checkQueue(): Promise<ComponentHealth> {
   }
 }
 
+async function checkWorker(): Promise<ComponentHealth> {
+  const { status, lastSeenSec } = await readWorkerHealth();
+  return {
+    name: "worker",
+    status,
+    detail: lastSeenSec === null ? "No heartbeat" : `Last heartbeat ${lastSeenSec} s ago`,
+  };
+}
+
 // Merchant logos and QRPH photos are uploaded here. With it down, onboarding
 // still links a QRPH (the photo is kept only when it uploads) and payments are
 // unaffected, so it degrades the system rather than taking it down.
@@ -267,6 +277,7 @@ export async function checkHealth(): Promise<SystemHealth> {
     checkRates(),
     checkRedis(),
     checkQueue(),
+    checkWorker(),
     checkStorage(),
   ]);
   const anyDown = components.some((c) => c.status === "down");

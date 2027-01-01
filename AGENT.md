@@ -32,6 +32,10 @@
    `evidence/<date>-<slug>/`) — never embed or store screenshots inside
    `AGENT.md`. Keep evidence files clear, dated, and linked in the final summary
    or issue comment.
+10. **Short, simple replies.** Always answer in plain words that a non-coder can
+    understand, and make the reply as short as possible. Lead with the answer,
+    explain any technical term you must use, and never leave out risks, failed
+    checks, or decisions the user needs to make.
 
 ---
 
@@ -204,9 +208,13 @@ heypay/
 - **Input/Output:** Zod validation in; encode/escape out (React handles most XSS,
   but sanitize any HTML and validate file uploads). Never build SQL by hand —
   Prisma parameterizes; avoid `$queryRawUnsafe`.
-- **File uploads (QRPH/logo):** presigned uploads with a strict content-type +
+- **File uploads (QRPH):** presigned uploads with a strict content-type +
   size limit; verify magic bytes server-side after upload; store under random
   keys; never trust client-provided filenames/paths; serve via signed URLs.
+- **Shop logos:** posted to HeyPay itself, size-limited, redrawn as a small WebP
+  and kept in Postgres (`MerchantLogo`); the uploaded file is never stored or
+  served. The live app has no file storage, so do not move them to presigned
+  uploads without adding one.
 - **QRPH trust:** validate **CRC-16** and structure before acting; resolve to a
   registered merchant; reject unverified/foreign-currency codes.
 - **PII protection:** encrypt merchant bank account numbers at rest; show only
@@ -371,7 +379,10 @@ S3_FORCE_PATH_STYLE=true              # true for MinIO
 - Set all secrets as Railway variables (never in the repo). `NODE_ENV=production`,
   `STELLAR_NETWORK=mainnet`, `PAYMENT_RAIL=pdax`, real `PDAX_*` from
   `institutions.pdax.ph`.
-- Health checks hit `/api/admin/health` (or a public `/api/health`).
+- Public health checks: `/api/health` (web app, DB, Redis) and `/api/health/worker`
+  (503 once the payment worker's heartbeat is over 3 minutes old). `/api/admin/health`
+  needs an admin. Both services read `railway.json`, so no healthcheck path goes in it:
+  the worker has no HTTP server and its deploy would fail.
 - Multi-stage Dockerfile: install with pnpm (frozen lockfile), `prisma generate`,
   build Next, run as non-root, minimal runtime image.
 

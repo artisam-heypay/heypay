@@ -18,11 +18,21 @@ export interface SettleJobData {
   persistManualReview?: ManualReviewPersistPayload;
 }
 
+export interface MerchantPaidEmailJobData {
+  paymentId: string;
+}
+
+export interface DeliverWebhookJobData {
+  deliveryId: string;
+}
+
 export const QUEUE_NAMES = {
   settle: "settle",
   depositPoll: "deposit-poll",
   reconcile: "reconcile",
   walletActivate: "wallet-activate",
+  merchantPaidEmail: "merchant-paid-email",
+  merchantWebhooks: "merchant-webhooks",
 } as const;
 
 // BullMQ requires maxRetriesPerRequest: null on the shared connection.
@@ -54,6 +64,20 @@ export const walletActivateQueue = new Queue(QUEUE_NAMES.walletActivate, {
   defaultJobOptions: defaultJobOpts,
 });
 
+export const merchantPaidEmailQueue = new Queue(QUEUE_NAMES.merchantPaidEmail, {
+  connection: bullConnection,
+  // Ten tries take 17 minutes. The usual five are over in 30 seconds, and nothing looks
+  // at a settled payment again. Must stay under the 30 minutes Brevo remembers a key.
+  defaultJobOptions: { ...defaultJobOpts, attempts: 10 },
+});
+
+export const merchantWebhooksQueue = new Queue(QUEUE_NAMES.merchantWebhooks, {
+  connection: bullConnection,
+  // Tried once: the delivery row says when to try again. A finished job is dropped
+  // at once, because BullMQ would take no new job with the same id.
+  defaultJobOptions: { attempts: 1, removeOnComplete: true, removeOnFail: true },
+});
+
 export interface PaymentLockHandle {
   /** Stops TTL renewal and releases the lock in Redis via token-checked Lua CAS. */
   release: () => Promise<void>;
@@ -72,9 +96,9 @@ const manualReviewSlotId = (paymentId: string, index: number) =>
 /**
  * Bounds a Redis/BullMQ command against `bullConnection` (which must keep
  * `maxRetriesPerRequest: null` for BullMQ) so a disconnected Redis socket
- * can never hang manual-review escalation or alert delivery indefinitely.
+ * can never hang manual-review escalation, alert delivery or a health check indefinitely.
  */
-function withCommandTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+export function withCommandTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   // Suppress unhandled rejection if the underlying Redis promise rejects after timeout.
   promise.catch(() => {});
   return new Promise<T>((resolve, reject) => {
@@ -386,4 +410,48 @@ export async function clearPendingManualReviewHold(paymentId: string): Promise<v
 export async function enqueueWalletActivation(userId: string): Promise<void> {
   // jobId drops a second request for the same payer.
   await walletActivateQueue.add("activate", { userId }, { jobId: userId });
+}
+
+/**
+ * Queue the email that tells a shop it was paid (see jobs/merchant-paid-email.ts).
+ * Bounded, because it is called while settling: Redis being down must not hold that up.
+ */
+export async function enqueueMerchantPaidEmail(paymentId: string): Promise<void> {
+  const enqueue = async (): Promise<void> => {
+    // jobId drops a second request for the same payment, also after the first is done.
+    // A job that used up its tries is cleared, or it would block every later one.
+    const existing = await merchantPaidEmailQueue.getJob(paymentId);
+    if (existing && (await existing.isFailed())) await existing.remove();
+    await merchantPaidEmailQueue.add("email", { paymentId }, { jobId: paymentId });
+  };
+  await withCommandTimeout(enqueue(), REDIS_HOLD_CMD_TIMEOUT_MS, "enqueueMerchantPaidEmail");
+}
+
+/**
+ * Looks for events to send every 5 seconds. Safe to ask for again: it stays one
+ * schedule. The worker does so every minute, because Redis can lose it.
+ */
+export async function scheduleWebhookSweep(): Promise<void> {
+  await merchantWebhooksQueue.add(
+    "sweep",
+    {},
+    { repeat: { every: 5_000 }, jobId: "webhook-sweep-cron" },
+  );
+}
+
+/** Queue the next attempt to send an event (see jobs/deliver-webhook.ts). */
+export async function enqueueWebhookDelivery(d: {
+  id: string;
+  attemptCount: number;
+}): Promise<void> {
+  // jobId drops a second request for the same attempt while one is waiting or running.
+  await withCommandTimeout(
+    merchantWebhooksQueue.add(
+      "deliver",
+      { deliveryId: d.id },
+      { jobId: `${d.id}-${d.attemptCount + 1}` },
+    ),
+    REDIS_HOLD_CMD_TIMEOUT_MS,
+    "enqueueWebhookDelivery",
+  );
 }

@@ -1,8 +1,11 @@
+import type { Metadata } from "next";
 import { authNotice } from "@/lib/auth-notices";
 import { pilotInviteOnly } from "@/server/auth/pilot";
 import { googleEnabled } from "@/server/auth/google";
 import { inLanternFrame } from "@/server/wallet/lantern-frame";
 import { LoginForm } from "@/components/auth/LoginForm";
+
+export const metadata: Metadata = { title: "Sign in" };
 
 type Props = { searchParams: Promise<{ error?: string | string[] }> };
 

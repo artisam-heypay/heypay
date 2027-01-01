@@ -125,6 +125,21 @@ describe("sendEmail", () => {
     ).rejects.toMatchObject({ code: "EMAIL_NOT_SENT", status: 502 });
   });
 
+  it("counts a message as sent when Brevo says it already took one with this key", async () => {
+    const fetchImpl = vi.fn(async () =>
+      Response.json({ code: "duplicate_parameter", message: "used" }, { status: 400 }),
+    );
+    const opts = { apiKey: "xkeysib-test", from: FROM, fetchImpl };
+    const idempotencyKey = "a1b2c3d4-e5f6-4a1b-8c2d-3e4f5a6b7c8d";
+    await expect(sendEmail({ ...EMAIL, idempotencyKey }, opts)).resolves.toBeUndefined();
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body)).headers).toEqual({ idempotencyKey });
+
+    // With no key of ours, the same answer is about something else.
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await expect(sendEmail(EMAIL, opts)).rejects.toMatchObject({ code: "EMAIL_NOT_SENT" });
+  });
+
   it("fails when Brevo cannot be reached", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const fetchImpl = vi.fn(async () => {

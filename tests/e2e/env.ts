@@ -15,5 +15,5 @@ export const E2E_PORT = process.env.E2E_PORT ?? "3100";
 export const PILOT_PORT = String(Number(E2E_PORT) + 1);
 /** The same app as mainnet runs it. */
 export const MAINNET_PORT = String(Number(E2E_PORT) + 2);
-/** The one email both of them let in. */
+/** The email pilot.spec.ts puts on the invite list, which both of them read. */
 export const PILOT_INVITED_EMAIL = "invited@e2e.test";

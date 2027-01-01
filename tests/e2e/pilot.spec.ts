@@ -6,9 +6,11 @@ import {
   DEMO_QRPH_MERCHANT_NAME,
   ensureActiveMerchant,
   fundPayer,
+  invite,
   login,
   newApiContext,
   setEmail,
+  signedInLongAgo,
   signup,
   uniqueUser,
 } from "./fixtures";
@@ -24,8 +26,46 @@ function payerWithEmail(email: string) {
   return user;
 }
 
+test.beforeAll(() => invite(PILOT_INVITED_EMAIL));
+
 test.describe("the invite-only pilot", () => {
   test.use({ baseURL: `http://localhost:${PILOT_PORT}` });
+
+  test("lets an admin invite someone and put them out again, at once", async ({
+    page,
+    browser,
+  }) => {
+    const email = "newcomer@e2e.test";
+    const newcomer = payerWithEmail(email);
+    const admin = {
+      username: process.env.ADMIN_USERNAME ?? "admin",
+      password: process.env.ADMIN_PASSWORD ?? "admin-e2e-pass",
+    };
+    const office = await browser.newPage();
+    const dialog = office.getByRole("dialog");
+    await login(office, admin);
+    await office.goto("/admin/invites");
+    await expect(office.getByText(email)).toHaveCount(0);
+
+    await office.getByLabel("Email addresses").fill(" Newcomer@E2E.test ");
+    await office.getByRole("button", { name: "Invite", exact: true }).click();
+    await expect(dialog).toContainText(email);
+    await dialog.getByRole("button", { name: "Invite" }).click();
+    await expect(office.getByText(`Payer account: ${newcomer.username}`)).toBeVisible();
+    await login(page, newcomer);
+
+    signedInLongAgo(admin);
+    await office.getByRole("button", { name: `Remove ${email}` }).click();
+    await dialog.getByRole("button", { name: "Remove" }).click();
+    await office.getByLabel("Password").fill(admin.password);
+    await expect(office.getByText("Removed", { exact: true })).toHaveCount(0);
+    await office.getByLabel("Password").press("Enter");
+    await expect(office.getByText(`${email} is removed.`)).toBeVisible();
+
+    await page.goto("/payer/dashboard");
+    await expect(page).toHaveURL(/\/login/);
+    await office.close();
+  });
 
   test("turns an uninvited person away at sign-up, with the role they picked still picked", async ({
     page,

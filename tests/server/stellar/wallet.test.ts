@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
 import type { Horizon } from "@stellar/stellar-sdk";
-import { Account, StrKey } from "@stellar/stellar-sdk";
+import { Account, Keypair, StrKey } from "@stellar/stellar-sdk";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Decimal } from "@/lib/money";
 import { __resetKeyringForTests, decryptSecret } from "@/server/crypto/envelope";
-import { createWalletService, SwapOutcomeUnknownError } from "@/server/stellar/wallet";
+import { createWalletService, TxOutcomeUnknownError } from "@/server/stellar/wallet";
 
 const PASSPHRASE = "Test SDF Network ; September 2015";
 
@@ -557,12 +557,12 @@ describe("WalletService.swap", () => {
   });
 
   it("does not guess what a landed swap moved", async () => {
-    expect((await trySwap({ tx: landed })).error).toBeInstanceOf(SwapOutcomeUnknownError);
+    expect((await trySwap({ tx: landed })).error).toBeInstanceOf(TxOutcomeUnknownError);
   });
 
   it("does not call a swap Horizon has not seen failed", async () => {
     const { error } = await trySwap({ submitError: new Error("timeout") });
-    expect(error).toBeInstanceOf(SwapOutcomeUnknownError);
+    expect(error).toBeInstanceOf(TxOutcomeUnknownError);
   });
 });
 
@@ -642,5 +642,248 @@ describe("WalletService.swapOutcome", () => {
   it("throws when Horizon cannot answer for the transaction", async () => {
     const svc = horizon({ latestClose: AFTER_LAST_CHANCE, txError: new Error("timeout") });
     await expect(svc.swapOutcome(HASH, SENT_BY)).rejects.toThrow("timeout");
+  });
+});
+
+describe("WalletService.transfer", () => {
+  const notFound = { name: "NotFoundError", response: { status: 404 } };
+  const DEST = Keypair.random().publicKey();
+  type Sent = {
+    fee: string;
+    memo: { type: string; value: unknown };
+    timeBounds: { maxTime: string };
+    operations: Record<string, unknown>[];
+    hash(): Buffer;
+  };
+
+  /** Sends against a Horizon that answers the submission, and for the hash afterwards, as given. */
+  async function send(
+    over: Partial<Parameters<ReturnType<typeof createWalletService>["transfer"]>[0]> = {},
+    horizon: { submitError?: unknown; tx?: unknown; txError?: unknown } = {
+      tx: { successful: true, fee_charged: "100" },
+    },
+  ) {
+    const { publicKey, encryptedSecret } = createWalletService(fakeServer(), PASSPHRASE).generate();
+    const order: string[] = [];
+    const submit = vi.fn(async (_tx: Sent, _opts?: unknown) => {
+      order.push("sent");
+      if (horizon.submitError) throw horizon.submitError;
+    });
+    const svc = createWalletService(
+      fakeServer({
+        loadAccount: vi.fn(async () => new Account(publicKey, "1")),
+        submitTransaction: submit,
+        transactions: () => ({
+          transaction: () => ({
+            call: async () => {
+              if (!horizon.tx) throw horizon.txError ?? notFound;
+              return horizon.tx;
+            },
+          }),
+        }),
+      }),
+      PASSPHRASE,
+    );
+    vi.useFakeTimers();
+    try {
+      const done = svc
+        .transfer({
+          encryptedSecret,
+          destination: DEST,
+          createAccount: false,
+          asset: "XLM",
+          amount: new Decimal("10"),
+          memo: null,
+          feeXlm: new Decimal("0.0001"),
+          beforeSend: async (hash) => void order.push(hash),
+          ...over,
+        })
+        .then(
+          (result) => ({ result, error: null }),
+          (error: unknown) => ({ result: null, error }),
+        );
+      await vi.advanceTimersByTimeAsync(60_000); // the wait for Horizon to see it
+      return { ...(await done), order, submit, tx: submit.mock.calls[0]?.[0] };
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+  const rejected = (transaction: string, operations?: string[]) =>
+    Object.assign(new Error("Request failed with status code 400"), {
+      response: { data: { extras: { result_codes: { transaction, operations } } } },
+    });
+
+  it("hands over the hash of the payment it then sends, and reports the fee it was charged", async () => {
+    const { result, order, tx } = await send();
+    const hash = tx!.hash().toString("hex");
+    expect(order).toEqual([hash, "sent"]);
+    expect(result).toMatchObject({ txHash: hash, ok: true, failure: null });
+    expect(result!.feeXlm.toFixed(7)).toBe("0.0000100"); // charged, not the 0.0001 it bid
+    expect(tx!.fee).toBe("1000");
+    expect(tx!.operations).toMatchObject([
+      { type: "payment", destination: DEST, amount: "10.0000000" },
+    ]);
+    expect(tx!.memo.type).toBe("none");
+    const validFor = Number(tx!.timeBounds.maxTime) * 1000 - Date.now();
+    expect(validFor).toBeLessThanOrEqual(30_000);
+  });
+
+  it("pays an issued asset from the issuer HeyPay takes it from", async () => {
+    const { tx } = await send({ asset: "USDC", amount: new Decimal("2.5") });
+    expect(tx!.operations).toMatchObject([
+      {
+        type: "payment",
+        amount: "2.5000000",
+        asset: { code: "USDC", issuer: "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5" },
+      },
+    ]);
+  });
+
+  it("opens an account with the amount", async () => {
+    const { tx } = await send({ createAccount: true });
+    expect(tx!.operations).toMatchObject([
+      { type: "createAccount", destination: DEST, startingBalance: "10.0000000" },
+    ]);
+  });
+
+  it("carries a text memo or a number memo, as asked", async () => {
+    const text = await send({ memo: { type: "text", value: "1234567" } });
+    expect(text.tx!.memo.type).toBe("text");
+    expect(String(text.tx!.memo.value)).toBe("1234567");
+    const id = await send({ memo: { type: "id", value: "18446744073709551615" } });
+    expect(id.tx!.memo).toMatchObject({ type: "id", value: "18446744073709551615" });
+  });
+
+  it("does not let the SDK look for a memo again, which would read like a lost answer", async () => {
+    const { submit } = await send();
+    expect(submit.mock.calls[0]![1]).toEqual({ skipMemoRequiredCheck: true });
+  });
+
+  it("reports a payment a ledger took and failed, with its fee", async () => {
+    const { result } = await send(
+      {},
+      {
+        submitError: rejected("tx_failed", ["op_no_trust"]),
+        tx: { successful: false, fee_charged: "100" },
+      },
+    );
+    expect(result).toMatchObject({ ok: false, failure: "op_no_trust" });
+    expect(result!.feeXlm.toFixed(7)).toBe("0.0000100");
+  });
+
+  it("throws the reason when no ledger took it", async () => {
+    const { error } = await send({}, { submitError: rejected("tx_bad_seq") });
+    expect(error).not.toBeInstanceOf(TxOutcomeUnknownError);
+    expect((error as Error).message).toMatch(/tx_bad_seq/);
+  });
+
+  it("looks a payment up when Horizon did not answer, and does not guess when it is not there", async () => {
+    const timeout = new Error("timeout");
+    const seen = await send(
+      {},
+      { submitError: timeout, tx: { successful: true, fee_charged: "100" } },
+    );
+    expect(seen.result).toMatchObject({ ok: true });
+    for (const txError of [undefined, new Error("Horizon is down")]) {
+      const { error, order } = await send({}, { submitError: timeout, txError });
+      expect(error).toBeInstanceOf(TxOutcomeUnknownError);
+      expect((error as TxOutcomeUnknownError).txHash).toBe(order[0]);
+    }
+  });
+
+  it("sends nothing when the hash could not be written down", async () => {
+    const { error, submit } = await send({
+      beforeSend: async () => {
+        throw new Error("no room");
+      },
+    });
+    expect((error as Error).message).toBe("no room");
+    expect(submit).not.toHaveBeenCalled();
+  });
+});
+
+describe("WalletService.transferOutcome", () => {
+  const HASH = "c".repeat(64);
+  const SENT_BY = new Date("2026-12-30T00:00:00Z");
+
+  function horizon(latestClose: string, tx?: unknown) {
+    const ledgers = {
+      order: () => ledgers,
+      limit: () => ledgers,
+      call: async () => ({ records: [{ closed_at: latestClose }] }),
+    };
+    const call = async () => {
+      if (!tx) throw { name: "NotFoundError", response: { status: 404 } };
+      return tx;
+    };
+    return createWalletService(
+      fakeServer({
+        ledgers: () => ledgers,
+        transactions: () => ({ transaction: () => ({ call }) }),
+      }),
+      PASSPHRASE,
+    );
+  }
+
+  it.each([true, false])(
+    "reports what a ledger did with it (successful: %s)",
+    async (successful) => {
+      const svc = horizon("2026-12-30T00:00:05Z", { successful, fee_charged: "100" });
+      const lookup = await svc.transferOutcome(HASH, SENT_BY);
+      expect(lookup).toMatchObject({ state: "landed", result: { txHash: HASH, ok: successful } });
+      if (lookup.state === "landed") expect(lookup.result.feeXlm.toFixed(7)).toBe("0.0000100");
+    },
+  );
+
+  it("is expired only once a ledger closed after its last chance", async () => {
+    // It can be taken for 30 seconds, and 60 more are allowed for clocks.
+    const at = (close: string) => horizon(close).transferOutcome(HASH, SENT_BY);
+    expect(await at("2026-12-30T00:01:29Z")).toEqual({ state: "pending" });
+    expect(await at("2026-12-30T00:01:31Z")).toEqual({ state: "expired" });
+  });
+});
+
+describe("WalletService.inspectAccount", () => {
+  const OURS = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+  const native = { asset_type: "native", balance: "20.0000000" };
+  const usdc = (issuer: string) => ({
+    asset_type: "credit_alphanum4",
+    asset_code: "USDC",
+    asset_issuer: issuer,
+    balance: "0.0000000",
+  });
+  const inspect = (loadAccount: () => Promise<unknown>) =>
+    createWalletService(fakeServer({ loadAccount: vi.fn(loadAccount) }), PASSPHRASE).inspectAccount(
+      "GABC",
+    );
+
+  it("tells what the account can be sent", async () => {
+    const trusting = await inspect(async () => ({ balances: [native, usdc(OURS)], data_attr: {} }));
+    expect(trusting).toMatchObject({ exists: true, memoRequired: false });
+    expect([trusting.accepts("XLM"), trusting.accepts("USDC")]).toEqual([true, true]);
+
+    const lookalike = usdc("GCKFBEIYV2U22IO2BJ4KVJOIP7XPWQGQFKKWXR6DOSJBV7STMAQSMTGG");
+    const other = await inspect(async () => ({ balances: [native, lookalike], data_attr: {} }));
+    expect([other.accepts("XLM"), other.accepts("USDC")]).toEqual([true, false]);
+  });
+
+  it("sees that its owner asks for a memo", async () => {
+    const asks = await inspect(async () => ({
+      balances: [native],
+      data_attr: { "config.memo_required": "MQ==" },
+    }));
+    expect(asks.memoRequired).toBe(true);
+  });
+
+  it("says an account that is not on the network does not exist, and throws when it cannot tell", async () => {
+    const missing = await inspect(async () => {
+      throw { name: "NotFoundError", response: { status: 404 } };
+    });
+    expect(missing).toMatchObject({ exists: false, memoRequired: false });
+    await expect(
+      inspect(async () => {
+        throw new Error("Horizon is down");
+      }),
+    ).rejects.toThrow("Horizon is down");
   });
 });

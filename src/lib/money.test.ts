@@ -5,6 +5,7 @@ import {
   formatPhp,
   displayPhp,
   displayXlm,
+  displayAssetShort,
   displayAssetTotal,
   phpToXlm,
   availableXlm,
@@ -57,6 +58,19 @@ describe("displayAssetTotal", () => {
   it("rounds a total to 2dp and groups thousands", () => {
     expect(displayAssetTotal(dec("294.2857146"), "XLM")).toBe("294.29 XLM");
     expect(displayAssetTotal(dec("12345.005"), "USDC")).toBe("12,345.01 USDC");
+  });
+});
+
+describe("displayAssetShort", () => {
+  it("keeps two decimals from a hundredth up", () => {
+    expect(displayAssetShort(dec("8.9418878"), "XLM")).toBe("8.94 XLM");
+    expect(displayAssetShort(dec("12345.678"), "XLM")).toBe("12,345.68 XLM");
+    expect(displayAssetShort(dec("0"), "USDC")).toBe("0.00 USDC");
+  });
+  it("never shows a small amount as zero", () => {
+    expect(displayAssetShort(dec("0.0047"), "USDC")).toBe("0.0047 USDC");
+    expect(displayAssetShort(dec("0.0012345"), "USDC")).toBe("0.00123 USDC");
+    expect(displayAssetShort(dec("0.0000001"), "XLM")).toBe("0.0000001 XLM");
   });
 });
 

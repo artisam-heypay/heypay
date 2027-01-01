@@ -11,8 +11,10 @@ import { afterSignInPath } from "@/server/auth/after-sign-in";
 import { audit } from "@/server/auth/audit";
 import { createSession, getSessionUser } from "@/server/auth/sessions";
 import { captureUserEvent } from "@/server/observability/analytics";
+import { syncAnalyticsPerson } from "@/server/observability/analytics-person";
 import { captureException } from "@/server/observability/error-tracking";
 import {
+  confirmationPath,
   exchangeGoogleCode,
   flowErrorPath,
   googleConfig,
@@ -89,8 +91,7 @@ async function finish(
   if (!profile.emailVerified) return seeOther(flowErrorPath(flow, "google_unverified"));
 
   const result = await resolveGoogleAccount(profile, flow.role);
-  // Someone confirming it's them is about to set a password. Picking another of
-  // their Google accounts must not quietly move them, and it, to that account.
+  // Picking another Google account must not switch the signed-in user during confirmation.
   const me = flow.returnTo ? await getSessionUser() : null;
   if (me && (result.kind !== "signed_in" || result.user.id !== me.id)) {
     return seeOther(flowErrorPath(flow, "google_other_account"));
@@ -113,5 +114,8 @@ async function finish(
     ip,
   });
   captureUserEvent(created ? "user_signed_up" : "user_logged_in", user, { method: "google" });
-  return seeOther(me ? `${flow.returnTo}#password` : await afterSignInPath(user.role));
+  syncAnalyticsPerson(user);
+  return seeOther(
+    me && flow.returnTo ? confirmationPath(flow.returnTo) : await afterSignInPath(user.role),
+  );
 }

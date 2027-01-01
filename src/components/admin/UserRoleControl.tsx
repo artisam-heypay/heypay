@@ -1,6 +1,5 @@
 "use client";
 import { useState, useTransition } from "react";
-import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 
@@ -58,7 +57,7 @@ export function UserRoleControl({
         type="button"
         onClick={() => setAsking(true)}
         aria-label={`${to.label}: ${username}`}
-        className="shrink-0 rounded-lg bg-primary/10 px-stack-md py-2 text-label-md uppercase text-primary hover:bg-primary/20"
+        className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-lg border border-primary-ink/40 bg-primary/5 px-stack-md py-2 text-label-md text-primary-ink hover:bg-primary/15"
       >
         {to.label}
       </button>
@@ -67,20 +66,15 @@ export function UserRoleControl({
           {error}
         </span>
       ) : null}
-      {asking
-        ? createPortal(
-            <ConfirmDialog
-              open
-              title={`${to.label}: ${username}`}
-              body={to.body}
-              confirmLabel={to.label}
-              pending={pending}
-              onCancel={() => setAsking(false)}
-              onConfirm={change}
-            />,
-            document.body,
-          )
-        : null}
+      <ConfirmDialog
+        open={asking}
+        title={`${to.label}: ${username}`}
+        body={to.body}
+        confirmLabel={to.label}
+        pending={pending}
+        onCancel={() => setAsking(false)}
+        onConfirm={change}
+      />
     </div>
   );
 }

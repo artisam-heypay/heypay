@@ -5,7 +5,6 @@ import {
   E2E_PORT as PORT,
   ENCRYPTION_MASTER_KEY,
   MAINNET_PORT,
-  PILOT_INVITED_EMAIL,
   PILOT_PORT,
 } from "./tests/e2e/env";
 
@@ -30,6 +29,10 @@ const serverEnv = (port: string) => ({
   HEYPAY_TREASURY_SECRET_ENC: encryptForApp(TREASURY.secret(), ENCRYPTION_MASTER_KEY),
   // Magic PHP amount the admin-retry-refund spec uses to force a settlement failure.
   MOCK_FAIL_PHP_AMOUNT: "66.66",
+  // Codes no shop owns are paid by the mock too (payer-any-qr.spec.ts).
+  QR_PAYOUT_RAIL: "mock",
+  // The sample store's address is on this machine (sample-store.spec.ts).
+  WEBHOOK_ALLOW_LOCAL: "true",
   STELLAR_NETWORK: "testnet",
   STELLAR_HORIZON_URL: "https://horizon-testnet.stellar.org",
   STELLAR_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015",
@@ -79,10 +82,9 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: [
     webServer("pnpm e2e:serve", PORT),
-    // The pilot's invite list and limits on test money, so a payment can be made.
+    // The invite-only pilot and its limits on test money, so a payment can be made.
     webServer("pnpm start", PILOT_PORT, {
       PILOT_INVITE_ONLY: "true",
-      PILOT_ALLOWED_EMAILS: PILOT_INVITED_EMAIL,
       PILOT_MAX_PAYMENT_PHP: "250",
       PILOT_MAX_USER_DAILY_PHP: "500",
       // Shows the email form. A refused sign-up is sent nothing, so the key is never used.
@@ -98,10 +100,10 @@ export default defineConfig({
       STELLAR_HORIZON_URL: "https://horizon.stellar.org",
       STELLAR_NETWORK_PASSPHRASE: "Public Global Stellar Network ; September 2015",
       PAYMENT_RAIL: "paymongo",
+      QR_PAYOUT_RAIL: "",
       PAYMONGO_SECRET_KEY: ["sk", "live", "e2e"].join("_"),
       PAYMONGO_SOURCE_ACCOUNT_NUMBER: "0000000001",
       PAYMONGO_SOURCE_ACCOUNT_NAME: "HeyPay E2E",
-      PILOT_ALLOWED_EMAILS: PILOT_INVITED_EMAIL,
       FAUCET_ENABLED: "true",
       FAUCET_SECRET_ENC: encryptForApp(TREASURY.secret(), ENCRYPTION_MASTER_KEY),
     }),

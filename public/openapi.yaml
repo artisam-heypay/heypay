@@ -1,0 +1,496 @@
+openapi: 3.1.0
+info:
+  title: HeyPay Merchant API
+  version: "1.0"
+  summary: Collect a peso payment for an order, and learn when it is paid.
+  description: |
+    A shop's server creates a checkout for each order. The customer pays it with HeyPay,
+    and the shop receives pesos. HeyPay then sends a signed webhook to the shop's server.
+
+    The quick start is at https://app.heypayfi.xyz/docs/api.
+  contact:
+    name: HeyPay
+    email: heypay@artisam.xyz
+servers:
+  - url: https://app.heypayfi.xyz
+    description: The live service. It runs on Stellar mainnet.
+security:
+  - apiKey: []
+tags:
+  - name: Checkouts
+    description: One order that you ask HeyPay to collect.
+  - name: Payments
+    description: What customers paid you.
+paths:
+  /v1/checkouts:
+    post:
+      operationId: createCheckout
+      tags: [Checkouts]
+      summary: Create a checkout
+      description: |
+        Creates a checkout for one order. Send your customer to `payUrl`, or show the QR code.
+        Call this from your server, never from a browser or an app, because the key must stay secret.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: |
+            A value of your own for this order. The same key with the same order and amount returns
+            the checkout that already exists, so a retry never makes a second one.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewCheckout" }
+      responses:
+        "201":
+          description: The checkout was created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Checkout" }
+        "200":
+          description: The Idempotency-Key was used before. This is the checkout it made.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Checkout" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: |
+            The Idempotency-Key was used for a different order or amount, the shop cannot take
+            payments now, or the shop has not linked a QR Ph code.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /v1/checkouts/{id}:
+    get:
+      operationId: getCheckout
+      tags: [Checkouts]
+      summary: Get a checkout
+      description: Returns the checkout as it stands now.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The checkout's `id`.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The checkout.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Checkout" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /v1/payments:
+    get:
+      operationId: listPayments
+      tags: [Payments]
+      summary: List payments
+      description: |
+        Returns your payments, newest first. A live key also sees payments made by scanning your
+        shop's own QR code. Those have no `checkoutId` and no `orderRef`.
+      parameters:
+        - name: status
+          in: query
+          description: Only payments with this status.
+          schema: { $ref: "#/components/schemas/PaymentStatus" }
+        - name: orderRef
+          in: query
+          description: Only payments for this order.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+        - name: limit
+          in: query
+          description: How many payments to return.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        - name: cursor
+          in: query
+          description: The `nextCursor` of the page before.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        "200":
+          description: One page of payments.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PaymentPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /v1/payments/{id}:
+    get:
+      operationId: getPayment
+      tags: [Payments]
+      summary: Get a payment
+      description: Returns the payment as it stands now.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The payment's `id`.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The payment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Payment" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+webhooks:
+  payment.paid:
+    post:
+      operationId: onPaymentPaid
+      summary: The customer paid and your pesos were sent
+      description: The escrow released the payment. `data.payment.escrow.release` is the public proof.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Signature"
+        - $ref: "#/components/parameters/EventId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PaymentPaidEvent" }
+      responses: { "2XX": { $ref: "#/components/responses/Received" } }
+  payment.refunded:
+    post:
+      operationId: onPaymentRefunded
+      summary: The payment went back to the customer
+      description: You were not paid for this order. Do not deliver it.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Signature"
+        - $ref: "#/components/parameters/EventId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PaymentRefundedEvent" }
+      responses: { "2XX": { $ref: "#/components/responses/Received" } }
+  payment.failed:
+    post:
+      operationId: onPaymentFailed
+      summary: A payment failed
+      description: |
+        One try to pay failed. The order may still be open for another try, so read
+        `data.checkoutStatus` before you cancel it.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Signature"
+        - $ref: "#/components/parameters/EventId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PaymentFailedEvent" }
+      responses: { "2XX": { $ref: "#/components/responses/Received" } }
+  webhook.test:
+    post:
+      operationId: onWebhookTest
+      summary: A test event you sent from Settings
+      description: No payment was made. It has no payment in `data`.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Signature"
+        - $ref: "#/components/parameters/EventId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TestEvent" }
+      responses: { "2XX": { $ref: "#/components/responses/Received" } }
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      description: |
+        A key from Settings, For developers. `hp_test_` keys make test checkouts, which cannot be
+        paid on the live service. `hp_live_` keys collect real money.
+  parameters:
+    Signature:
+      name: X-HeyPay-Signature
+      in: header
+      required: true
+      description: |
+        `t=<unix seconds>,v1=<hex>`. The hex is an HMAC-SHA256 of `<t>.<raw body>`, made with your
+        signing secret.
+      schema: { type: string, pattern: "^t=\\d+,v1=[0-9a-f]{64}$" }
+    EventId:
+      name: X-HeyPay-Event-Id
+      in: header
+      required: true
+      description: |
+        The same value as `id` in the body. The signature does not cover this header, so use the
+        `id` in the body to recognize an event you already handled.
+      schema: { type: string, pattern: "^evt_[0-9a-f]{24}$" }
+  responses:
+    BadRequest:
+      description: The request is not valid. `error.message` says why.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: The key is missing, wrong or revoked.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: The shop's account cannot use the API.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Nothing with this id belongs to this key's shop and mode.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooManyRequests:
+      description: The key made more than 120 requests in a minute. Wait a minute, then try again.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Received:
+      description: |
+        Any 2xx status within 10 seconds means that you have the event. Any other answer, a redirect
+        included, makes HeyPay try again. HeyPay does not read the body of your answer.
+  schemas:
+    NewCheckout:
+      type: object
+      required: [amountPhp, orderRef]
+      properties:
+        amountPhp:
+          description: |
+            The price in pesos, with at most 2 decimals. Send it as a string. During the pilot one
+            payment can be up to ₱250.00.
+          type: [string, number]
+          pattern: "^\\d+(\\.\\d{1,2})?$"
+          examples: ["20.00"]
+        orderRef:
+          description: Your own order number. The customer sees it before they pay.
+          type: string
+          minLength: 1
+          maxLength: 64
+          examples: ["1042"]
+        expiresInMinutes:
+          description: How long the customer has to start paying.
+          type: integer
+          minimum: 5
+          maximum: 1440
+          default: 60
+    Checkout:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - mode
+        - status
+        - orderRef
+        - amountPhp
+        - payUrl
+        - qrPayload
+        - qrDataUrl
+        - paymentId
+        - escrow
+        - expiresAt
+        - createdAt
+      properties:
+        id:
+          type: string
+          description: Save it with your order. You need it to check a webhook.
+          pattern: "^chk_[0-9a-f]{20}$"
+          examples: [chk_9f2c4e6a8b0d1f3e5a7c]
+        mode: { $ref: "#/components/schemas/Mode" }
+        status: { $ref: "#/components/schemas/CheckoutStatus" }
+        orderRef: { type: string, description: Your own order number., examples: ["1042"] }
+        amountPhp: { $ref: "#/components/schemas/Pesos" }
+        payUrl:
+          type: string
+          format: uri
+          description: The page where your customer pays.
+        qrPayload:
+          type: string
+          description: The text inside the QR code, if you draw the code yourself.
+        qrDataUrl:
+          type: string
+          description: The QR code as a PNG image, ready for the `src` of an `img` element.
+          pattern: "^data:image/png;base64,"
+        paymentId:
+          type: [string, "null"]
+          description: The payment that decided the status, or null while there is none.
+        escrow: { $ref: "#/components/schemas/Escrow" }
+        expiresAt:
+          type: string
+          format: date-time
+          description: Until when the customer can start paying.
+        createdAt: { $ref: "#/components/schemas/Time" }
+    CheckoutStatus:
+      type: string
+      description: |
+        `OPEN` waits for a payment. `PROCESSING` has a payment under way. `PAID` is paid, and your
+        pesos were sent. `REFUNDED` went back to the customer. `FAILED` cannot be paid any more.
+        `EXPIRED` was not paid in time.
+      enum: [OPEN, PROCESSING, PAID, REFUNDED, FAILED, EXPIRED]
+    PaymentStatus:
+      type: string
+      description: |
+        `PROCESSING` is under way. `PAID` means that your pesos were sent. `REFUNDED` went back to
+        the customer. `FAILED` did not go through.
+      enum: [PROCESSING, PAID, REFUNDED, FAILED]
+    Payment:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - reference
+        - status
+        - checkoutId
+        - orderRef
+        - amountPhp
+        - asset
+        - amountAsset
+        - escrow
+        - createdAt
+        - settledAt
+      properties:
+        id: { type: string, description: The payment's id in the API. }
+        reference:
+          type: string
+          description: The number that you and the customer see in HeyPay.
+          examples: [TXN-N6ZVNPZG]
+        status: { $ref: "#/components/schemas/PaymentStatus" }
+        checkoutId:
+          type: [string, "null"]
+          description: The checkout it paid, or null when the customer scanned your shop's own QR code.
+        orderRef: { type: [string, "null"], description: Your own order number. }
+        amountPhp: { $ref: "#/components/schemas/Pesos" }
+        asset: { type: string, description: The coin the customer paid with., examples: [XLM] }
+        amountAsset:
+          type: string
+          description: How much of that coin, with 7 decimals.
+          pattern: "^\\d+\\.\\d{7}$"
+          examples: ["5.7142858"]
+        escrow: { $ref: "#/components/schemas/Escrow" }
+        createdAt: { $ref: "#/components/schemas/Time" }
+        settledAt:
+          type: [string, "null"]
+          format: date-time
+          description: When your pesos were sent, or null.
+    PaymentPage:
+      type: object
+      additionalProperties: false
+      required: [data, nextCursor]
+      properties:
+        data:
+          type: array
+          description: The payments, newest first.
+          items: { $ref: "#/components/schemas/Payment" }
+        nextCursor:
+          type: [string, "null"]
+          description: Send it as `cursor` to get the next page. Null on the last page.
+    Escrow:
+      description: |
+        The payment's transactions on Stellar, which anyone can look up. Null while there is no
+        payment, or when it did not go through the escrow.
+      type: [object, "null"]
+      additionalProperties: false
+      required: [deposit, release, refund]
+      properties:
+        deposit: { $ref: "#/components/schemas/EscrowTransaction" }
+        release: { $ref: "#/components/schemas/EscrowTransaction" }
+        refund: { $ref: "#/components/schemas/EscrowTransaction" }
+    EscrowTransaction:
+      description: One Stellar transaction, or null when it has not happened.
+      type: [object, "null"]
+      additionalProperties: false
+      required: [txHash, url]
+      properties:
+        txHash: { type: string, description: The transaction's hash. }
+        url: { type: string, format: uri, description: Its page on Stellar Expert. }
+    Mode:
+      type: string
+      description: "`TEST` for an `hp_test_` key and `LIVE` for an `hp_live_` key."
+      enum: [TEST, LIVE]
+    Pesos:
+      type: string
+      description: Pesos, with 2 decimals.
+      pattern: "^\\d+\\.\\d{2}$"
+      examples: ["20.00"]
+    Time:
+      type: string
+      description: A time in UTC.
+      format: date-time
+      examples: ["2026-12-30T04:00:00.000Z"]
+    PaymentEvent:
+      type: object
+      required: [id, type, createdAt, mode, data]
+      properties:
+        id: { type: string, pattern: "^evt_[0-9a-f]{24}$", description: The same on every try. }
+        type: { type: string, description: What happened. }
+        createdAt: { $ref: "#/components/schemas/Time" }
+        mode: { $ref: "#/components/schemas/Mode" }
+        data:
+          type: object
+          additionalProperties: false
+          required: [payment, checkoutStatus]
+          properties:
+            payment: { $ref: "#/components/schemas/Payment" }
+            checkoutStatus:
+              description: |
+                Where the order stood when the event was written, or null when the customer scanned
+                your shop's own QR code.
+              anyOf:
+                - $ref: "#/components/schemas/CheckoutStatus"
+                - type: "null"
+    PaymentPaidEvent:
+      allOf:
+        - $ref: "#/components/schemas/PaymentEvent"
+        - properties: { type: { const: payment.paid } }
+    PaymentRefundedEvent:
+      allOf:
+        - $ref: "#/components/schemas/PaymentEvent"
+        - properties: { type: { const: payment.refunded } }
+    PaymentFailedEvent:
+      allOf:
+        - $ref: "#/components/schemas/PaymentEvent"
+        - properties: { type: { const: payment.failed } }
+    TestEvent:
+      type: object
+      required: [id, type, createdAt, mode, data]
+      properties:
+        id: { type: string, pattern: "^evt_[0-9a-f]{24}$", description: A new one for each test. }
+        type: { const: webhook.test }
+        createdAt: { $ref: "#/components/schemas/Time" }
+        mode: { const: TEST }
+        data:
+          type: object
+          required: [message]
+          properties: { message: { type: string, description: Says that this is a test. } }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              enum:
+                - BAD_REQUEST
+                - UNAUTHORIZED
+                - FORBIDDEN
+                - NOT_FOUND
+                - CONFLICT
+                - TOO_MANY_REQUESTS
+                - SERVER_ERROR
+            message: { type: string, description: A sentence you can show to your own staff. }
+            details: { description: "More about the problem, such as which field is wrong." }

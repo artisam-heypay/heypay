@@ -11,6 +11,7 @@ import {
 } from "@/server/queue/jobs/settle";
 import { audit } from "@/server/auth/audit";
 import { conflict, notFound } from "@/lib/errors";
+import { MANUAL_REVIEW_FAILURE_PREFIX } from "@/lib/payment-status";
 import { payeeName } from "@/lib/payee";
 import { encodeCursor, decodeCursor, type Page } from "./pagination";
 
@@ -24,6 +25,7 @@ export type AdminPaymentRow = {
   asset: PaymentAsset;
   /** Crypto debited from the payer, denominated in `asset`. */
   amountAsset: Decimal;
+  payoutRef: string | null;
   failureReason: string | null;
   createdAt: Date;
 };
@@ -53,6 +55,7 @@ function toRow(p: {
   amountPhp: unknown;
   asset: PaymentAsset;
   amountAsset: unknown;
+  payoutRef: string | null;
   failureReason: string | null;
   createdAt: Date;
   payer: { username: string };
@@ -68,6 +71,7 @@ function toRow(p: {
     amountPhp: dec(String(p.amountPhp)),
     asset: p.asset,
     amountAsset: dec(String(p.amountAsset)),
+    payoutRef: p.payoutRef,
     failureReason: p.failureReason,
     createdAt: p.createdAt,
   };
@@ -77,16 +81,25 @@ export async function listAdminPayments(input: {
   cursor?: string;
   limit: number;
   status?: PaymentStatus;
+  heldOnly?: boolean;
   q?: string;
 }): Promise<Page<AdminPaymentRow>> {
   const filters: Record<string, unknown>[] = [];
-  if (input.status) filters.push({ status: input.status });
+  if (input.heldOnly) {
+    filters.push({
+      failureReason: { startsWith: MANUAL_REVIEW_FAILURE_PREFIX },
+      status: { notIn: ["SETTLED", "FAILED", "REFUNDED", "CANCELLED"] },
+    });
+  } else if (input.status) {
+    filters.push({ status: input.status });
+  }
   if (input.q)
     filters.push({
       OR: [
         { reference: { contains: input.q, mode: "insensitive" } },
         { payer: { username: { contains: input.q, mode: "insensitive" } } },
         { merchant: { businessName: { contains: input.q, mode: "insensitive" } } },
+        { payeeName: { contains: input.q, mode: "insensitive" } },
       ],
     });
   const cur = input.cursor ? decodeCursor(input.cursor) : null;

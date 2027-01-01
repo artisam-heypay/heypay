@@ -113,9 +113,26 @@ describe("createQuote for a payer who pays from their own wallet", () => {
 
     await expect(quote(user.id, merchant.id)).rejects.toMatchObject({
       status: 409,
-      details: { reason: "own_wallet_short", available: "1.0000000", required: "8.3333334" },
+      message: expect.stringContaining("Add XLM to it, then try again."),
+      details: {
+        reason: "own_wallet_short",
+        available: "1.0000000",
+        required: "8.3333334",
+        // The HeyPay wallet could pay it, so the payer is offered a switch.
+        heypayAsset: "XLM",
+      },
     });
     expect(await db.payment.count()).toBe(0);
+  });
+
+  it("offers no HeyPay wallet when it is short as well", async () => {
+    ownAccountHolds({ XLM: "1" });
+    const { user, merchant } = await makeOwnWalletPayer({ heyPayXlm: "0.0000000" });
+
+    const refused = await quote(user.id, merchant.id).catch((err: unknown) => err);
+
+    expect(refused).toMatchObject({ details: { reason: "own_wallet_short" } });
+    expect((refused as { details: object }).details).not.toHaveProperty("heypayAsset");
   });
 
   it("leaves out the XLM the network keeps locked in the account", async () => {
@@ -173,6 +190,23 @@ describe("createQuote for a payer who pays from their own wallet", () => {
       status: 409,
       message: expect.stringContaining("Add USDC to it"),
       details: { reason: "own_wallet_cannot_hold" },
+    });
+  });
+
+  it("offers the HeyPay wallet's USDC when their own wallet cannot hold USDC", async () => {
+    canReceive.mockImplementation(async (pk: string) => pk !== OWN);
+    const { user } = await makePayer({
+      cachedXlm: "10.0000000",
+      assets: { USDC: { cached: "50.0000000" } },
+    });
+    await db.user.update({
+      where: { id: user.id },
+      data: { externalPublicKey: OWN, walletMode: "EXTERNAL" },
+    });
+    const { merchant } = await makeMerchant();
+
+    await expect(quote(user.id, merchant.id, "USDC")).rejects.toMatchObject({
+      details: { reason: "own_wallet_cannot_hold", asset: "USDC", heypayAsset: "USDC" },
     });
   });
 

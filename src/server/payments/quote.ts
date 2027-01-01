@@ -7,10 +7,15 @@ import { walletService } from "@/server/stellar/wallet";
 import { escrowAppliesTo, escrowFeeEstimateXlm } from "@/server/stellar/escrow-config";
 import { withRetry } from "@/lib/retry";
 import { AppError, badRequest, conflict, notFound } from "@/lib/errors";
-import type { AssetMismatchCause } from "@/lib/payment-refusal";
+import {
+  isOwnWalletRefusal,
+  type AssetMismatchCause,
+  type PaymentRefusal,
+} from "@/lib/payment-refusal";
 import { assertAssetEnabled, enabledAssets, isIssuedAsset, type PaymentAsset } from "@/lib/assets";
 import { getAssetBalance } from "@/server/wallet/balances";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
+import type { Payee } from "./code-payee";
 import { assertOwnWalletFunds, ownWalletRouteRefused } from "./own-wallet";
 import { assertWithinPayoutLimit } from "./payout-limit";
 import { assertWithinPilotLimits } from "./pilot-limits";
@@ -25,12 +30,11 @@ export const STELLAR_BASE_FEE_XLM: Decimal = dec("0.0000100");
 
 export type CreateQuoteInput = {
   payerId: string;
-  merchantId: string;
   amountPhp: Decimal;
   asset?: PaymentAsset;
   /** The merchant's checkout this pays, already checked to be payable. */
   checkoutId?: string;
-};
+} & Payee;
 export type CreateQuoteResult = {
   paymentId: string;
   reference: string;
@@ -115,7 +119,7 @@ export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteR
   assertAssetEnabled(asset); // gated behind PAYMENT_ASSETS
   await assertWithinPilotLimits(db, input);
 
-  await assertMerchantPayable(input.merchantId);
+  if (input.merchantId !== null) await assertMerchantPayable(input.merchantId);
 
   assertWithinPayoutLimit(input.amountPhp);
 
@@ -139,18 +143,24 @@ export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteR
     payerPublicKey: own ?? wallet.stellarPublicKey,
   });
   if (!preflight.ok) {
-    throw (
-      (own && ownWalletRouteRefused(asset, preflight.reason)) ??
-      routeRefused(asset, preflight.reason)
-    );
+    const ownRefused = own && ownWalletRouteRefused(asset, preflight.reason);
+    if (ownRefused) {
+      throw await offerHeypayWallet(ownRefused, wallet, input.amountPhp, asset, amountAsset);
+    }
+    throw routeRefused(asset, preflight.reason);
   }
   // The settle job delivers the payer's own asset and nothing else. A converting
   // route means the treasury cannot hold that asset, so there is no way to settle.
   if (preflight.route.mode !== "direct") throw routeRefused(asset, "destination_no_trustline");
 
   const networkFeeXlm = STELLAR_BASE_FEE_XLM;
-  if (own) await assertOwnWalletFunds(own, asset, amountAsset, networkFeeXlm);
-  else await assertFundsAvailable(wallet, asset, amountAsset, networkFeeXlm);
+  if (own) {
+    await assertOwnWalletFunds(own, asset, amountAsset, networkFeeXlm).catch(async (err) => {
+      throw await offerHeypayWallet(err, wallet, input.amountPhp, asset, amountAsset);
+    });
+  } else {
+    await assertFundsAvailable(wallet, asset, amountAsset, networkFeeXlm);
+  }
 
   const payment = await db.$transaction(async (tx) => {
     await tx.exchangeRateSnapshot.create({
@@ -161,6 +171,11 @@ export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteR
         reference: newPaymentReference(),
         payerId: input.payerId,
         merchantId: input.merchantId,
+        ...(input.merchantId === null && {
+          qrphRaw: input.qrphRaw,
+          payeeName: input.payeeName,
+          payeeCity: input.payeeCity,
+        }),
         checkoutId: input.checkoutId,
         asset,
         amountPhp: input.amountPhp.toFixed(2),
@@ -199,6 +214,64 @@ export async function createQuote(input: CreateQuoteInput): Promise<CreateQuoteR
     settlementAsset: asset,
     quoteExpiresAt: quote.expiresAt,
   };
+}
+
+/**
+ * A refusal of the payer's own wallet, with the asset their HeyPay wallet could
+ * pay in when there is one, so the payer can switch to it. Any other error is
+ * returned as it is.
+ */
+async function offerHeypayWallet(
+  err: unknown,
+  wallet: { id: string; stellarPublicKey: string },
+  amountPhp: Decimal,
+  asset: PaymentAsset,
+  amountAsset: Decimal,
+): Promise<unknown> {
+  if (!(err instanceof AppError) || !isOwnWalletRefusal(err.details as PaymentRefusal)) return err;
+  const heypayAsset = await heypayPayableAsset(wallet, amountPhp, asset, amountAsset);
+  if (!heypayAsset) return err;
+  return new AppError(err.code, err.message, err.status, {
+    ...(err.details as object),
+    heypayAsset,
+  });
+}
+
+/**
+ * An enabled asset the payer's HeyPay wallet could pay `amountPhp` in, or
+ * undefined when it can pay in none. `firstAsset` is tried first, at the amount
+ * already quoted for it. A check that fails counts as not payable, so this never
+ * hides why the payer's own wallet was refused.
+ */
+async function heypayPayableAsset(
+  wallet: { id: string; stellarPublicKey: string },
+  amountPhp: Decimal,
+  firstAsset: PaymentAsset,
+  firstAmountAsset: Decimal,
+): Promise<PaymentAsset | undefined> {
+  const assets = [firstAsset, ...enabledAssets().filter((a) => a !== firstAsset)];
+  for (const asset of assets) {
+    try {
+      const amountAsset =
+        asset === firstAsset
+          ? firstAmountAsset
+          : phpToAsset(
+              amountPhp,
+              (await rail.getQuote({ sell: asset, buy: "PHP", phpAmount: amountPhp })).rate,
+            );
+      const preflight = await resolveSettlementRoute({
+        asset,
+        amount: amountAsset,
+        payerPublicKey: wallet.stellarPublicKey,
+      });
+      if (!preflight.ok || preflight.route.mode !== "direct") continue;
+      await assertFundsAvailable(wallet, asset, amountAsset, STELLAR_BASE_FEE_XLM);
+      return asset;
+    } catch {
+      // Too little of it, no rate for it, or a balance that cannot be read.
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -266,13 +339,16 @@ async function assertFundsAvailable(
   const spendable = (xlm: { available: Decimal }) => Decimal.max(xlm.available.minus(lockedXlm), 0);
 
   if (!isIssuedAsset(asset)) {
-    const available = spendable(await getAssetBalance(db, walletId, asset));
+    const xlm = await getAssetBalance(db, walletId, asset);
+    const available = spendable(xlm);
     const required = amountAsset.plus(xlmFees);
     if (available.lessThan(required)) {
       // A payment starts in XLM, so this is where a payer who keeps their money
       // in USDC is turned away. Offer them the asset they do hold.
       const held = await heldIssuedAsset(walletId);
-      throw paymentRefused("insufficient_balance", asset, { available, required }, undefined, held);
+      const missingXlm = required.plus(lockedXlm).minus(xlm.available);
+      const amounts = { available, required, lockedXlm, missingXlm };
+      throw paymentRefused("insufficient_balance", asset, amounts, undefined, held);
     }
     return;
   }
@@ -299,6 +375,7 @@ async function assertFundsAvailable(
     throw paymentRefused("insufficient_fee", asset, {
       availableXlm: spendableXlm,
       requiredXlm: xlmFees,
+      lockedXlm,
     });
   }
 }

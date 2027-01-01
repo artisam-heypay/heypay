@@ -70,7 +70,7 @@ describe("POST /api/uploads/presign", () => {
     const res = await POST(
       makeReq({
         action: "presign",
-        prefix: "logo",
+        prefix: "qrph",
         contentType: "image/jpeg",
         sizeBytes: 6 * 1024 * 1024,
       }),

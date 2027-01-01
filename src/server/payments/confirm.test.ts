@@ -256,7 +256,9 @@ describe("confirmPayment", () => {
       confirmPayment({ paymentId: payment.id, payerId: user.id, idemKey: randomUUID() }),
     ).rejects.toMatchObject({
       status: 409,
-      message: "Not enough XLM for the network fee — add about 0.21 XLM.",
+      message:
+        "Not enough XLM for the network fee — add about 0.21 XLM. " +
+        "1.5 XLM stays in your wallet as the network's minimum balance.",
       details: {
         reason: "insufficient_fee",
         asset: "USDC",
@@ -343,7 +345,10 @@ describe("confirmPayment", () => {
     const { user, payment } = await makeQuoted({ cachedXlm: "9" }); // needs 8.3333434
     await expect(
       confirmPayment({ paymentId: payment.id, payerId: user.id, idemKey: randomUUID() }),
-    ).rejects.toMatchObject({ status: 409, details: { reason: "insufficient_balance" } });
+    ).rejects.toMatchObject({
+      status: 409,
+      details: { reason: "insufficient_balance", addXlm: "0.84" },
+    });
   });
 
   it("never answers for another payment that used the same key", async () => {

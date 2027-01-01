@@ -1,8 +1,9 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { z } from "zod";
-import { FloatingInput } from "@/components/ui/FloatingInput";
+import { FloatingInput, Icon } from "@/components/ui";
+import { LogoutButton } from "@/components/auth/LogoutButton";
 import { SUPPORTED_BANKS } from "@/server/merchant/banks";
 import { createMerchantSchema, settlementSchema } from "@/lib/schemas/merchant";
 import { presignAndUpload } from "@/lib/client/upload";
@@ -95,13 +96,20 @@ async function linkQrph(field: "qrph" | "qrphText", body: { raw: string; imageKe
 export function OnboardingWizard({
   initial,
   testMode,
+  requiresApproval = false,
+  initialStep = 1,
 }: {
   initial: MerchantDto | null;
   /** Off mainnet, where payouts move no real pesos and any account number will do. */
   testMode: boolean;
+  /** True on mainnet where new shops wait for admin review before taking payments. */
+  requiresApproval?: boolean;
+  initialStep?: number;
 }) {
   const router = useRouter();
-  const [step, setStep] = useState(1);
+  const [step, setStep] = useState(initialStep);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const didMountRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -118,6 +126,14 @@ export function OnboardingWizard({
   const [qrName, setQrName] = useState(initial?.qrphMerchantName ?? "");
   const [qrCity, setQrCity] = useState(initial?.qrphMerchantCity ?? "");
   const [rawInput, setRawInput] = useState("");
+
+  useEffect(() => {
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    headingRef.current?.focus();
+  }, [step]);
 
   async function run(fn: () => Promise<void>) {
     setBusy(true);
@@ -152,6 +168,18 @@ export function OnboardingWizard({
 
   const submitStep2 = () =>
     run(async () => {
+      // A returning owner with a saved payout account can continue without re-entering
+      // the full number unless they changed bank, account name, email, or typed a new number.
+      const unchangedSaved =
+        Boolean(last4) &&
+        !accountNumber.trim() &&
+        bankCode === (initial?.settlementBankCode ?? "") &&
+        accountName === (initial?.accountName ?? "") &&
+        payoutEmail === (initial?.payoutEmail ?? "");
+      if (unchangedSaved) {
+        setStep(3);
+        return;
+      }
       const settlement = { bankCode, accountName, accountNumber, payoutEmail };
       validate(settlementSchema, settlement);
       await callApi("/api/merchant/settlement", "POST", settlement);
@@ -216,9 +244,7 @@ export function OnboardingWizard({
   return (
     <div className="grid gap-margin-desktop lg:grid-cols-[1fr_320px]">
       <div className="tonal-card rounded-xl p-stack-lg lg:p-margin-desktop">
-        <p className="mb-stack-sm text-label-md uppercase text-on-surface-variant">
-          Step {step} of 4
-        </p>
+        <p className="mb-stack-sm text-label-md text-on-surface-variant">Step {step} of 4</p>
         <ProgressBar step={step} />
 
         {error && (
@@ -233,7 +259,11 @@ export function OnboardingWizard({
         <div className="mt-stack-lg flex flex-col gap-stack-lg">
           {step === 1 && (
             <>
-              <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">
+              <h1
+                ref={headingRef}
+                tabIndex={-1}
+                className="font-display text-headline-lg-mobile focus:outline-none lg:text-headline-lg"
+              >
                 Business identity
               </h1>
               <FloatingInput
@@ -263,15 +293,19 @@ export function OnboardingWizard({
 
           {step === 2 && (
             <>
-              <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">
+              <h1
+                ref={headingRef}
+                tabIndex={-1}
+                className="font-display text-headline-lg-mobile focus:outline-none lg:text-headline-lg"
+              >
                 Settlement account
               </h1>
               <p className="text-body-sm text-on-surface-variant">
-                PHP from each payment lands here.
+                Where we send your pesos from each payment.
               </p>
               {testMode && (
                 <div className="rounded-lg border border-primary/30 bg-primary-container/20 p-stack-md">
-                  <p className="mb-stack-sm text-label-md uppercase text-primary">
+                  <p className="mb-stack-sm text-label-md text-primary-ink">
                     Test settlement account
                   </p>
                   <p className="text-body-sm text-on-surface-variant">
@@ -290,7 +324,7 @@ export function OnboardingWizard({
                 </div>
               )}
               <fieldset aria-describedby={fieldErrors.bankCode ? "bankCode-error" : undefined}>
-                <legend className="mb-stack-sm text-label-md uppercase text-on-surface-variant">
+                <legend className="mb-stack-sm text-label-md text-on-surface-variant">
                   Bank or e-wallet
                 </legend>
                 <div className="grid grid-cols-2 gap-stack-md">
@@ -307,9 +341,10 @@ export function OnboardingWizard({
                         checked={bankCode === b.code}
                         onChange={() => setBankCode(b.code)}
                       />
-                      <span className="material-symbols-outlined shrink-0 text-primary" aria-hidden>
-                        {b.kind === "wallet" ? "account_balance_wallet" : "account_balance"}
-                      </span>
+                      <Icon
+                        name={b.kind === "wallet" ? "account_balance_wallet" : "account_balance"}
+                        className="shrink-0 text-primary-ink"
+                      />
                       {/* The icon sits above the name on a phone, so a long name wraps
                           between words inside the tile instead of running past its edge. */}
                       <span className="flex min-w-0 flex-col break-words">
@@ -352,17 +387,21 @@ export function OnboardingWizard({
                 autoComplete="email"
                 error={fieldErrors.payoutEmail}
               />
-              {testMode && (
-                <p className="text-body-sm text-on-surface-variant">
-                  Xendit emails a receipt here each time a payment is paid out to you.
-                </p>
-              )}
+              <p className="text-body-sm text-on-surface-variant">
+                {testMode
+                  ? "Xendit emails a receipt here each time a payment is paid out to you."
+                  : "HeyPay emails you here each time a customer pays you."}
+              </p>
             </>
           )}
 
           {step === 3 && (
             <>
-              <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">
+              <h1
+                ref={headingRef}
+                tabIndex={-1}
+                className="font-display text-headline-lg-mobile focus:outline-none lg:text-headline-lg"
+              >
                 Link your QRPH
               </h1>
               <p className="text-body-sm text-on-surface-variant">
@@ -371,22 +410,26 @@ export function OnboardingWizard({
               <label
                 className={`relative flex h-48 cursor-pointer flex-col items-center justify-center gap-stack-sm overflow-hidden rounded-xl border-2 border-dashed bg-surface-container-low ${
                   fieldErrors.qrph ? "border-error" : "border-outline-variant"
-                }`}
+                } ${busy ? "cursor-wait opacity-60" : ""}`}
               >
-                <span className="material-symbols-outlined text-4xl text-primary">
-                  qr_code_scanner
-                </span>
+                <Icon name="qr_code_scanner" className="text-4xl text-primary-ink" />
                 <span className="text-body-md">
-                  {qrphRaw ? "QRPH linked — replace?" : "Upload QRPH image"}
+                  {busy
+                    ? "Reading QRPH…"
+                    : qrphRaw
+                      ? "QRPH linked — replace?"
+                      : "Upload QRPH image"}
                 </span>
                 <input
                   type="file"
                   accept="image/*"
+                  disabled={busy}
                   className="sr-only"
                   aria-describedby={fieldErrors.qrph ? "qrph-error" : undefined}
                   onChange={(e) => {
                     const f = e.target.files?.[0];
-                    if (f) onQrFile(f);
+                    e.target.value = "";
+                    if (f) void onQrFile(f);
                   }}
                 />
                 {busy && (
@@ -402,11 +445,12 @@ export function OnboardingWizard({
                 id="qrphRawPaste"
                 label="Or paste raw QRPH text"
                 value={rawInput}
+                disabled={busy}
                 onChange={(e) => setRawInput(e.target.value)}
                 error={fieldErrors.qrphText}
               />
               {qrphRaw && (
-                <p className="rounded-lg bg-primary/10 px-stack-md py-stack-sm text-body-sm text-primary">
+                <p className="rounded-lg bg-primary/10 px-stack-md py-stack-sm text-body-sm font-medium text-primary-ink">
                   Detected: {qrName || "merchant"} {qrCity ? `· ${qrCity}` : ""}
                 </p>
               )}
@@ -415,13 +459,22 @@ export function OnboardingWizard({
 
           {step === 4 && (
             <>
-              <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">
-                Review &amp; go live
+              <h1
+                ref={headingRef}
+                tabIndex={-1}
+                className="font-display text-headline-lg-mobile focus:outline-none lg:text-headline-lg"
+              >
+                {requiresApproval ? "Review & send for approval" : "Review & go live"}
               </h1>
+              {requiresApproval && (
+                <p className="text-body-sm text-on-surface-variant">
+                  We check every new shop before customers can pay it.
+                </p>
+              )}
               <dl className="flex flex-col gap-stack-md">
                 <Row label="Business" value={businessName} />
                 <Row label="Settlement" value={`${bankCode} •••• ${last4}`} />
-                <Row label="Receipts to" value={payoutEmail} />
+                <Row label="Shop email" value={payoutEmail} />
                 <Row label="QRPH" value={qrName || "Linked"} />
               </dl>
             </>
@@ -431,6 +484,7 @@ export function OnboardingWizard({
         <div className="mt-margin-desktop flex items-center justify-between">
           {step > 1 ? (
             <button
+              type="button"
               onClick={() => setStep(step - 1)}
               disabled={busy}
               className="min-h-11 rounded-full border-2 border-outline-variant px-stack-lg py-stack-sm text-body-md text-on-surface"
@@ -442,24 +496,40 @@ export function OnboardingWizard({
           )}
           {step < 4 ? (
             <button
+              type="button"
               disabled={busy}
               onClick={step === 1 ? submitStep1 : step === 2 ? submitStep2 : submitStep3}
-              className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-secondary px-stack-lg py-stack-sm text-body-md font-semibold text-on-secondary transition-transform hover:-translate-y-0.5 disabled:opacity-60"
+              className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-ink px-stack-lg py-stack-sm font-display text-body-md font-semibold text-on-ink transition-transform hover:-translate-y-0.5 disabled:opacity-60"
             >
               {busy ? "Saving…" : "Continue"}
-              <span className="material-symbols-outlined">arrow_forward</span>
+              <Icon name="arrow_forward" />
             </button>
           ) : (
             <button
+              type="button"
               disabled={busy}
               onClick={goLive}
-              className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-primary px-stack-lg py-stack-sm text-body-md font-semibold text-on-primary shadow-lg shadow-primary/20 disabled:opacity-60"
+              className="inline-flex min-h-11 items-center gap-stack-sm rounded-full bg-primary px-stack-lg py-stack-sm font-display text-body-md font-semibold text-on-primary disabled:opacity-60"
             >
-              {busy ? "Going live…" : "Go live"}
-              <span className="material-symbols-outlined icon-filled">verified</span>
+              {busy
+                ? requiresApproval
+                  ? "Sending…"
+                  : "Going live…"
+                : requiresApproval
+                  ? "Send for approval"
+                  : "Go live"}
+              <Icon name="verified" filled />
             </button>
           )}
         </div>
+        {step === 1 && !hasMerchant && (
+          <div className="mt-stack-lg border-t border-outline-variant pt-stack-md lg:hidden">
+            <LogoutButton className="flex min-h-11 w-full items-center justify-center gap-stack-sm rounded-lg text-body-md text-error hover:bg-error/5">
+              <Icon name="logout" />
+              Log out
+            </LogoutButton>
+          </div>
+        )}
       </div>
 
       <div className="hidden lg:block">
@@ -473,7 +543,7 @@ function Row({ label, value }: { label: string; value: string }) {
   // A long value moves under its label instead of running into it.
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-stack-md gap-y-1 rounded-lg bg-surface-container-low px-stack-md py-stack-sm">
-      <dt className="shrink-0 text-label-md uppercase text-on-surface-variant">{label}</dt>
+      <dt className="shrink-0 text-label-md text-on-surface-variant">{label}</dt>
       <dd className="min-w-0 font-mono text-mono-data text-on-surface [overflow-wrap:anywhere]">
         {value}
       </dd>

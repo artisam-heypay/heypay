@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { resetDb } from "../../../tests/helpers/db";
 import { db } from "@/server/db";
-import { withIdempotencyKey } from "./idempotency";
+import { conflict } from "@/lib/errors";
+import { oneAtATime, withIdempotencyKey } from "./idempotency";
 import { AppError } from "@/lib/errors";
 
 describe("withIdempotencyKey", () => {
@@ -72,5 +73,31 @@ describe("withIdempotencyKey", () => {
     await expect(withIdempotencyKey(undefined, "test.scope", async () => 1)).rejects.toMatchObject({
       status: 400,
     });
+  });
+});
+
+describe("oneAtATime", () => {
+  const run = <T>(key: string, fn: () => Promise<T>) =>
+    oneAtATime(key, "one", () => conflict("busy"), fn);
+
+  it("turns a second caller away while the first is at it, and lets it in afterwards", async () => {
+    const key = randomUUID();
+    let release!: () => void;
+    const first = run(key, () => new Promise<void>((resolve) => (release = resolve)));
+    await vi.waitFor(() => expect(release).toBeDefined());
+    await expect(run(key, async () => 2)).rejects.toThrow("busy");
+    release();
+    await first;
+    await expect(run(key, async () => 2)).resolves.toBe(2);
+  });
+
+  it("lets go after an error, and of a claim whose holder never came back", async () => {
+    const key = randomUUID();
+    await expect(run(key, () => Promise.reject(new Error("no")))).rejects.toThrow("no");
+    await expect(run(key, async () => 1)).resolves.toBe(1);
+    await db.idempotencyKey.create({
+      data: { key: `one:${key}`, scope: "one", expiresAt: new Date(Date.now() - 1) },
+    });
+    await expect(run(key, async () => 3)).resolves.toBe(3);
   });
 });

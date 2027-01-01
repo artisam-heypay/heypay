@@ -61,26 +61,38 @@ export type SwapResult = {
   failure: string | null;
 };
 
-/** What Horizon knows of a swap that was sent, when it is asked again later. */
-export type SwapLookup =
-  /** A ledger took it. `result` is what `swap` would have returned. */
-  | { state: "landed"; result: SwapResult }
+/** What a ledger did with a transfer. It moves all of its amount or, failed, none of it. */
+export type TransferResult = Pick<SwapResult, "txHash" | "ok" | "feeXlm" | "failure">;
+
+/** What Horizon knows of a transaction that was sent, when it is asked again later. */
+export type TxLookup<Result> =
+  /** A ledger took it. `result` is what sending it would have returned. */
+  | { state: "landed"; result: Result }
   /** No ledger took it and none can any more: nothing moved, no fee was charged. */
   | { state: "expired" }
   /** No ledger has it yet, and one still might. */
   | { state: "pending" };
 
+/** What an account on the network can be sent. */
+export type AccountInspection = {
+  exists: boolean;
+  /** Its owner asks that every payment to it carries a memo (SEP-29). */
+  memoRequired: boolean;
+  /** Whether it can receive the asset: XLM always, an issued one with its trustline. */
+  accepts(asset: PaymentAsset): boolean;
+};
+
 /**
- * A swap was sent and Horizon could not say whether a ledger took it. Whatever
- * it would have spent must stay on hold until someone looks the hash up.
+ * A transaction was sent and Horizon could not say whether a ledger took it.
+ * Whatever it would have spent must stay on hold until someone looks the hash up.
  */
-export class SwapOutcomeUnknownError extends Error {
+export class TxOutcomeUnknownError extends Error {
   constructor(
     public readonly txHash: string,
     cause: unknown,
   ) {
-    super(`swap ${txHash} was submitted but its outcome could not be read`, { cause });
-    this.name = "SwapOutcomeUnknownError";
+    super(`transaction ${txHash} was submitted but its outcome could not be read`, { cause });
+    this.name = "TxOutcomeUnknownError";
   }
 }
 
@@ -126,7 +138,7 @@ export interface WalletService {
    * one path payment to itself. Throws when the transaction never reached a
    * ledger, so nothing moved and no fee was charged; a transaction the network
    * took and failed comes back with `ok: false`. Throws
-   * {@link SwapOutcomeUnknownError} when it was sent and what became of it, or how
+   * {@link TxOutcomeUnknownError} when it was sent and what became of it, or how
    * much it moved, cannot be read yet.
    */
   swap(
@@ -147,7 +159,30 @@ export interface WalletService {
    * moment the swap could be taken. Throws when Horizon cannot be read, or
    * cannot say what a swap that went through moved.
    */
-  swapOutcome(txHash: string, sentBy: Date): Promise<SwapLookup>;
+  swapOutcome(txHash: string, sentBy: Date): Promise<TxLookup<SwapResult>>;
+  /**
+   * Sends exactly `amount` of `asset` to `destination`, or with `createAccount`
+   * opens that account with it (XLM only). Ends the ways {@link swap} does. The
+   * caller has checked whether the destination wants a memo.
+   */
+  transfer(input: {
+    encryptedSecret: string;
+    destination: string;
+    createAccount: boolean;
+    asset: PaymentAsset;
+    amount: Decimal;
+    memo: { type: "text" | "id"; value: string } | null;
+    /** The fee the transaction bids, and so the most it can be charged. */
+    feeXlm: Decimal;
+    /** Called with the signed transaction's hash; it is sent once this resolves. */
+    beforeSend: (txHash: string) => Promise<void>;
+  }): Promise<TransferResult>;
+  /** Asks again about a transfer that was sent no later than `sentBy`, as {@link swapOutcome} does. */
+  transferOutcome(txHash: string, sentBy: Date): Promise<TxLookup<TransferResult>>;
+  /** The network fee a transaction took, or null while no ledger has it. */
+  feeCharged(txHash: string): Promise<Decimal | null>;
+  /** Reads what `publicKey` can be sent. */
+  inspectAccount(publicKey: string): Promise<AccountInspection>;
   /**
    * The XLM the network keeps locked in the account: its minimum balance plus
    * what its open offers are selling. Zero for an account that does not exist.
@@ -229,12 +264,16 @@ const INCOMING_TYPES = new Set([
 ]);
 
 const TX_TIMEOUT_SECONDS = 180;
-// A swap is quoted seconds before it is sent, so it is not left valid for long.
-// Shorter than the confirm window below: a swap not found by then never will be.
-const SWAP_TIMEOUT_SECONDS = 30;
-// Allowed between this server's clock and the network's before a swap that is
-// in no ledger is called expired.
-const SWAP_CLOCK_SLACK_SECONDS = 60;
+// A swap is quoted, and a transfer checked, seconds before it is sent, so neither
+// is left valid for long. Shorter than the confirm window below: one not found by
+// then never will be.
+const HELD_TX_TIMEOUT_SECONDS = 30;
+// Allowed between this server's clock and the network's before such a transaction
+// that is in no ledger is called expired.
+const HELD_TX_CLOCK_SLACK_SECONDS = 60;
+/** SEP-29: the account data entry that asks for a memo, and its value ("1" in base64). */
+const MEMO_REQUIRED_ENTRY = "config.memo_required";
+const MEMO_REQUIRED_VALUE = "MQ==";
 /** One base reserve: an account keeps two, plus one for each subentry. */
 const BASE_RESERVE_XLM = dec("0.5");
 const STROOPS_PER_XLM = 10_000_000;
@@ -372,6 +411,64 @@ export function createWalletService(
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Signs a transaction whose spending the caller puts on hold in `beforeSend`,
+   * sends it, and says what a ledger did with it. Throws when it reached none,
+   * and {@link TxOutcomeUnknownError} when that cannot be told.
+   */
+  async function submitHeld(input: {
+    keypair: Keypair;
+    op: xdr.Operation;
+    memo?: Memo;
+    feeXlm: Decimal;
+    beforeSend: (txHash: string) => Promise<void>;
+    /** Leaves out the SDK's own look at whether the destination wants a memo. */
+    skipMemoRequiredCheck?: boolean;
+  }): Promise<TransferResult> {
+    const { keypair, op, memo = Memo.none(), feeXlm, skipMemoRequiredCheck = false } = input;
+    const account = await srv().loadAccount(keypair.publicKey());
+    const tx = new TransactionBuilder(account, {
+      fee: feeXlm.times(STROOPS_PER_XLM).toFixed(0),
+      networkPassphrase: net(),
+    })
+      .addOperation(op)
+      .addMemo(memo)
+      .setTimeout(HELD_TX_TIMEOUT_SECONDS)
+      .build();
+    tx.sign(keypair);
+    const txHash = tx.hash().toString("hex");
+    await input.beforeSend(txHash);
+
+    let failure: string | null = null;
+    let ok = true;
+    try {
+      await srv().submitTransaction(tx, { skipMemoRequiredCheck });
+    } catch (e) {
+      const codes = resultCodes(e);
+      if (codes?.transaction === "tx_failed") {
+        // In a ledger, and the operation failed there: the fee is gone.
+        const ops = Array.isArray(codes.operations) ? (codes.operations as string[]) : [];
+        failure = ops.find((c) => c !== "op_success") ?? null;
+        ok = false;
+      } else if (codes) {
+        rethrowStellarError(e); // refused before any ledger: nothing was charged
+      } else {
+        // No answer from Horizon. The transaction may still have gone through,
+        // so ask for it by hash before calling it lost.
+        const landed = await findTx(txHash).catch((lookupErr) => {
+          throw new TxOutcomeUnknownError(txHash, lookupErr);
+        });
+        // Horizon may be behind the network, so not seen is not yet expired.
+        if (!landed) throw new TxOutcomeUnknownError(txHash, e);
+        ok = landed.successful;
+      }
+    }
+
+    // Past this point the transaction is in a ledger.
+    const charged = (await findTx(txHash, 1).catch(() => null))?.feeCharged ?? feeXlm;
+    return { txHash, ok, feeXlm: charged, failure };
   }
 
   const service: WalletService = {
@@ -514,89 +611,88 @@ export function createWalletService(
               destAmount: formatAsset(leg.destAmount),
               path,
             });
-      const account = await srv().loadAccount(self);
-      const tx = new TransactionBuilder(account, {
-        fee: feeXlm.times(STROOPS_PER_XLM).toFixed(0),
-        networkPassphrase: net(),
-      })
-        .addOperation(op)
-        .setTimeout(SWAP_TIMEOUT_SECONDS)
-        .build();
-      tx.sign(keypair);
-      const txHash = tx.hash().toString("hex");
-      await beforeSend(txHash);
-
-      let failure: string | null = null;
-      let ok = true;
-      try {
-        await srv().submitTransaction(tx);
-      } catch (e) {
-        const codes = resultCodes(e);
-        if (codes?.transaction === "tx_failed") {
-          // In a ledger, and the conversion failed there: the fee is gone.
-          const ops = Array.isArray(codes.operations) ? (codes.operations as string[]) : [];
-          failure = ops.find((c) => c !== "op_success") ?? null;
-          ok = false;
-        } else if (codes) {
-          rethrowStellarError(e); // refused before any ledger: nothing was charged
-        } else {
-          // No answer from Horizon. The transaction may still have gone through,
-          // so ask for it by hash before calling it lost.
-          const landed = await findTx(txHash).catch((lookupErr) => {
-            throw new SwapOutcomeUnknownError(txHash, lookupErr);
-          });
-          // Horizon may be behind the network, so not seen is not yet expired.
-          if (!landed) throw new SwapOutcomeUnknownError(txHash, e);
-          ok = landed.successful;
-        }
-      }
-
-      // Past this point the transaction is in a ledger.
-      const charged = (await findTx(txHash, 1).catch(() => null))?.feeCharged ?? feeXlm;
-      if (!ok) {
-        return { txHash, ok, sent: dec(0), received: dec(0), feeXlm: charged, failure };
-      }
+      const landed = await submitHeld({ keypair, op, feeXlm, beforeSend });
+      if (!landed.ok) return { ...landed, sent: dec(0), received: dec(0) };
       // What moved is the chain's to say: a strict send can deliver more than
       // its minimum and a strict receive can spend less than its maximum. If it
       // cannot be read now, it is read later rather than guessed.
+      const { txHash } = landed;
       const moved = await readPathPayment(txHash);
-      if (!moved)
-        throw new SwapOutcomeUnknownError(txHash, new Error("its amounts are unreadable"));
-      return { txHash, ok, ...moved, feeXlm: charged, failure: null };
+      if (!moved) throw new TxOutcomeUnknownError(txHash, new Error("its amounts are unreadable"));
+      return { ...landed, ...moved };
     },
 
     async swapOutcome(txHash, sentBy) {
+      const lookup = await service.transferOutcome(txHash, sentBy);
+      if (lookup.state !== "landed") return lookup;
+      if (!lookup.result.ok) {
+        return { state: "landed", result: { ...lookup.result, sent: dec(0), received: dec(0) } };
+      }
+      // Asked for later, there are no bounds to fall back on: wait for Horizon.
+      const moved = await readPathPayment(txHash);
+      if (!moved) throw new Error(`swap ${txHash} went through but what it moved cannot be read`);
+      return { state: "landed", result: { ...lookup.result, ...moved } };
+    },
+
+    async transfer({
+      encryptedSecret,
+      destination,
+      createAccount,
+      asset,
+      amount,
+      memo,
+      feeXlm,
+      beforeSend,
+    }) {
+      const value = formatAsset(amount);
+      return submitHeld({
+        keypair: Keypair.fromSecret(decryptSecret(encryptedSecret)),
+        op: createAccount
+          ? Operation.createAccount({ destination, startingBalance: value })
+          : Operation.payment({ destination, asset: resolveStellarAsset(asset), amount: value }),
+        memo: memo ? (memo.type === "id" ? Memo.id(memo.value) : Memo.text(memo.value)) : undefined,
+        feeXlm,
+        beforeSend,
+        // The SDK's check throws an error that reads like a lost answer.
+        skipMemoRequiredCheck: true,
+      });
+    },
+
+    async transferOutcome(txHash, sentBy) {
       // The latest ledger is read before the transaction is looked for. Horizon
       // takes ledgers in order, so if it already held one that closed after the
-      // swap's time limit, a swap it then does not have is in no ledger.
+      // transaction's time limit, a transaction it then does not have is in no ledger.
       const latest = await srv().ledgers().order("desc").limit(1).call();
       const latestClose = Date.parse(latest.records[0]?.closed_at ?? "");
       const landed = await findTx(txHash, 1);
       if (!landed) {
         const lastChance =
-          sentBy.getTime() + (SWAP_TIMEOUT_SECONDS + SWAP_CLOCK_SLACK_SECONDS) * 1000;
+          sentBy.getTime() + (HELD_TX_TIMEOUT_SECONDS + HELD_TX_CLOCK_SLACK_SECONDS) * 1000;
         return { state: latestClose > lastChance ? "expired" : "pending" };
       }
-      if (!landed.successful) {
-        return {
-          state: "landed",
-          result: {
-            txHash,
-            ok: false,
-            sent: dec(0),
-            received: dec(0),
-            feeXlm: landed.feeCharged,
-            failure: null,
-          },
-        };
-      }
-      // Asked for later, there are no bounds to fall back on: wait for Horizon.
-      const moved = await readPathPayment(txHash);
-      if (!moved) throw new Error(`swap ${txHash} went through but what it moved cannot be read`);
       return {
         state: "landed",
-        result: { txHash, ok: true, ...moved, feeXlm: landed.feeCharged, failure: null },
+        result: { txHash, ok: landed.successful, feeXlm: landed.feeCharged, failure: null },
       };
+    },
+
+    async feeCharged(txHash) {
+      return (await findTx(txHash, 1))?.feeCharged ?? null;
+    },
+
+    async inspectAccount(publicKey) {
+      try {
+        const account = await srv().loadAccount(publicKey);
+        const balances = account.balances as HorizonBalance[];
+        return {
+          exists: true,
+          memoRequired: account.data_attr?.[MEMO_REQUIRED_ENTRY] === MEMO_REQUIRED_VALUE,
+          accepts: (asset) => findBalance(balances, asset) !== undefined,
+        };
+      } catch (e) {
+        if (!isNotFound(e)) throw e;
+        return { exists: false, memoRequired: false, accepts: () => false };
+      }
     },
 
     async lockedXlm(publicKey) {

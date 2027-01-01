@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { dec, displayAsset } from "@/lib/money";
 import { Icon } from "@/components/ui";
 
@@ -18,6 +19,7 @@ export function PendingDepositWatcher({
   initialBalance: string;
   asset?: string;
 }) {
+  const router = useRouter();
   const [delta, setDelta] = useState<string | null>(null);
   const baseRef = useRef(dec(initialBalance));
 
@@ -44,6 +46,7 @@ export function PendingDepositWatcher({
         const diff = dec(current).minus(baseRef.current);
         if (diff.greaterThan(0)) {
           setDelta(displayAsset(diff, asset));
+          router.refresh();
           stopped = true;
           clearInterval(id);
         }
@@ -63,8 +66,8 @@ export function PendingDepositWatcher({
       aria-live="polite"
       className="flex items-center justify-between gap-stack-md rounded-xl bg-primary/10 p-stack-md"
     >
-      <span className="flex items-center gap-stack-sm text-body-md text-primary">
-        <Icon name="check_circle" filled />
+      <span className="flex items-center gap-stack-sm text-body-md font-medium text-primary-ink">
+        <Icon name="check_circle" filled className="text-primary-ink" />
         Deposit detected: +{delta}
       </span>
       <Link

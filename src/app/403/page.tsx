@@ -28,7 +28,7 @@ export default async function ForbiddenPage() {
       }
       extra={
         user ? (
-          <LogoutButton className="inline-flex min-h-11 items-center rounded-full px-stack-md font-display font-bold text-primary hover:bg-primary/5">
+          <LogoutButton className="inline-flex min-h-11 items-center rounded-full px-stack-md font-display font-bold text-primary-ink hover:bg-primary/5">
             Log in with another account
           </LogoutButton>
         ) : null

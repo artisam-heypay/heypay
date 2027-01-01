@@ -11,7 +11,7 @@ describe("statusLabel", () => {
   it("gives every status a payer can see a plain label", () => {
     expect(statusLabel("SETTLED")).toBe("Settled");
     expect(statusLabel("PAYOUT_SUBMITTED")).toBe("Paying Out");
-    expect(statusLabel("REFUND_PENDING")).toBe("Refund Pending");
+    expect(statusLabel("REFUND_PENDING")).toBe("Refunding");
     expect(statusLabel("REFUNDED")).toBe("Refunded");
     expect(statusLabel("FAILED")).toBe("Failed");
   });
@@ -22,14 +22,14 @@ describe("statusLabel", () => {
 });
 
 describe("statusTone", () => {
-  it("colours money that arrived or came back as settled", () => {
+  it("colours a settled payment as settled, and a refunded one as neutral", () => {
     expect(statusTone("SETTLED")).toBe("settled");
-    expect(statusTone("REFUNDED")).toBe("settled");
+    expect(statusTone("REFUNDED")).toBe("neutral");
   });
 
-  it("colours a failure, and a refund still owed, as failed", () => {
+  it("colours a failure as failed, and a refund in flight as pending", () => {
     expect(statusTone("FAILED")).toBe("failed");
-    expect(statusTone("REFUND_PENDING")).toBe("failed");
+    expect(statusTone("REFUND_PENDING")).toBe("pending");
   });
 
   it("keeps a payment nobody confirmed neutral, and one in flight pending", () => {

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requireRole } from "@/server/auth/sessions";
 import { Role } from "@/generated/prisma/client";
@@ -5,6 +6,7 @@ import { db } from "@/server/db";
 import { dec } from "@/lib/money";
 import { enabledAssets } from "@/lib/assets";
 import { getWalletSummary } from "@/server/payer/data";
+import { accountOfCode } from "@/server/payments/code-payee";
 import { pilotLimitsNote } from "@/server/payments/pilot-limits";
 import { getAssetRate } from "@/server/payments/rate";
 import { rail } from "@/server/rails";
@@ -15,7 +17,9 @@ import { walletService } from "@/server/stellar/wallet";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
 import { payeeCity, payeeName } from "@/lib/payee";
 import { ConfirmPayment } from "@/components/payer/ConfirmPayment";
+import { PayeeHeading } from "@/components/payer/PayeeHeading";
 import { PaymentDecided } from "@/components/payer/PaymentDecided";
+import { UnverifiedPayeeNotice } from "@/components/payer/UnverifiedPayeeNotice";
 
 /**
  * What the payer's own account holds, read from the chain: HeyPay keeps no
@@ -26,6 +30,8 @@ async function ownWalletBalances(account: string) {
   const onChain = await walletService.getBalances(account, assets);
   return onChain.map((b) => ({ asset: b.asset, available: b.balance, canReceive: b.trustline }));
 }
+
+export const metadata: Metadata = { title: "Confirm payment" };
 
 export default async function ConfirmPaymentPage({
   params,
@@ -38,7 +44,9 @@ export default async function ConfirmPaymentPage({
   const payment = await db.payment.findUnique({
     where: { id: paymentId },
     include: {
-      merchant: { select: { businessName: true, location: true, qrphMerchantCity: true } },
+      merchant: {
+        select: { businessName: true, location: true, qrphMerchantCity: true, logoKey: true },
+      },
     },
   });
   // A page has no API wrapper to turn an AppError into a status, so a thrown one
@@ -77,7 +85,6 @@ export default async function ConfirmPaymentPage({
       canReceive: b.canReceive,
     }));
 
-  const city = payeeCity(payment);
   const pilotNote = pilotLimitsNote();
 
   return (
@@ -86,17 +93,23 @@ export default async function ConfirmPaymentPage({
         <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">
           Confirm Payment
         </h1>
-        <p className="mt-stack-sm font-display text-headline-md">{name}</p>
-        {city && <p className="text-body-sm text-on-surface-variant">{city}</p>}
+        <PayeeHeading
+          name={name}
+          city={payeeCity(payment)}
+          account={payment.qrphRaw && !payment.merchant ? accountOfCode(payment.qrphRaw) : null}
+          logoKey={payment.merchant?.logoKey ?? null}
+        />
         {pilotNote && (
           <p className="mt-stack-sm text-body-sm text-on-surface-variant">{pilotNote}</p>
         )}
       </div>
+      {!payment.merchant && <UnverifiedPayeeNotice />}
 
       <ConfirmPayment
         paymentId={payment.id}
         merchantId={payment.merchantId}
         checkoutId={payment.checkoutId}
+        qrRaw={payment.qrphRaw}
         asset={payment.asset}
         assetOptions={assetOptions}
         amountPhp={payment.amountPhp.toFixed(2)}

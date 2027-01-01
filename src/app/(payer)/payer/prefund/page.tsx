@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import QRCode from "qrcode";
 import { requireRole } from "@/server/auth/sessions";
 import { Role } from "@/generated/prisma/client";
@@ -12,8 +13,17 @@ import { ownWalletName } from "@/server/wallet/lantern-frame";
 import { PrefundView, type PrefundAsset } from "@/components/payer/PrefundView";
 import { OwnWalletNotice } from "@/components/payer/OwnWalletNotice";
 
-export default async function PayerPrefundPage() {
-  const user = await requireRole(Role.PAYER);
+export const metadata: Metadata = { title: "Add money" };
+
+export default async function PayerPrefundPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ asset?: string }>;
+}) {
+  const [{ asset: requestedAsset }, user] = await Promise.all([
+    searchParams,
+    requireRole(Role.PAYER),
+  ]);
   const wallet = await getWalletSummary(user.id);
   const balances = wallet?.balances ?? [];
 
@@ -57,13 +67,20 @@ export default async function PayerPrefundPage() {
 
   return (
     <div className="mx-auto flex max-w-lg flex-col gap-stack-lg">
-      <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">Prefund Account</h1>
+      <h1 className="font-display text-headline-lg-mobile lg:text-headline-lg">Add money</h1>
       {paysFromOwn && (
         <OwnWalletNotice>
           You pay with {walletName} now. This adds money to your HeyPay wallet.
         </OwnWalletNotice>
       )}
-      {wallet && <PrefundView publicKey={wallet.publicKey} qrSvg={qrSvg} assets={assets} />}
+      {wallet && (
+        <PrefundView
+          publicKey={wallet.publicKey}
+          qrSvg={qrSvg}
+          assets={assets}
+          initialAsset={requestedAsset}
+        />
+      )}
     </div>
   );
 }

@@ -22,16 +22,18 @@ export function WalletSourceRow({
   const insufficient = availableAsset.lessThan(requiredAsset);
   const walletName = useOwnWalletName();
   return (
-    <div className="rounded-lg bg-surface-container-highest p-stack-md">
-      <div className="flex items-center justify-between gap-stack-md">
+    <div className="rounded-lg bg-tint p-stack-md">
+      <div className="flex flex-wrap items-center justify-between gap-x-stack-md gap-y-stack-sm">
         <div className="flex min-w-0 items-center gap-stack-sm">
-          <Icon name="account_balance_wallet" className="text-primary" />
+          <Icon name="account_balance_wallet" className="text-primary-ink" />
           <div className="min-w-0">
             <p className="text-body-md">{own ? `Your wallet (${walletName})` : "HeyPay Wallet"}</p>
-            <p className="truncate font-mono text-mono-data text-on-surface-variant">{publicKey}</p>
+            <p className="font-mono text-mono-data text-on-surface-variant" title={publicKey}>
+              {publicKey.slice(0, 4)}…{publicKey.slice(-4)}
+            </p>
           </div>
         </div>
-        <MoneyAmount xlm={availableAsset} asset={asset} php={approxPhp} size="row" />
+        <MoneyAmount xlm={availableAsset} asset={asset} php={approxPhp} size="row" short />
       </div>
       {insufficient && own && (
         <p className="mt-stack-sm text-body-sm text-error">
@@ -41,7 +43,7 @@ export function WalletSourceRow({
       {insufficient && !own && (
         <p className="mt-stack-sm text-body-sm text-error">
           Not enough {asset} —{" "}
-          <Link href="/payer/prefund" className="underline">
+          <Link href="/payer/prefund" className="rounded font-bold underline">
             add more
           </Link>
           {asset === "XLM" ? "." : " or pay with XLM."}

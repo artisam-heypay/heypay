@@ -13,9 +13,11 @@ import { cookies } from "next/headers";
 import { z } from "zod";
 import { db } from "@/server/db";
 import { badRequest, conflict, tooManyRequests } from "@/lib/errors";
+import { emailSchema } from "@/lib/schemas/email";
 import type { User } from "@/generated/prisma/client";
 import { sendEmail, type Email } from "@/server/email/send";
 import { captureUserEvent } from "@/server/observability/analytics";
+import { syncAnalyticsPerson } from "@/server/observability/analytics-person";
 import { requestWalletActivation } from "@/server/wallet/activation";
 import { expireFirstPartyCookie, firstPartyCookieFlags } from "@/server/wallet/lantern-frame";
 import { createVerifiedAccount, type SignupRole } from "./accounts";
@@ -42,7 +44,7 @@ const USERNAME_TAKEN_SINCE =
   "That username has just been taken. Start again and choose another one.";
 
 export const signupSchema = z.object({
-  email: z.string().trim().toLowerCase().email("Enter a valid email address").max(254),
+  email: emailSchema,
   // No "@", so a username can never be mistaken for an email at sign-in.
   username: z
     .string()
@@ -141,7 +143,7 @@ export async function startSignup(input: SignupInput, meta: RequestMeta): Promis
   const signupLimit = Number(process.env.SIGNUP_RATE_LIMIT ?? "5");
   const ipKey = `signup:ip:${meta.ip}`;
   await rateLimit(ipKey, { limit: signupLimit, windowSec: 3600 });
-  assertPilotAdmits({ email: input.email });
+  await assertPilotAdmits({ email: input.email });
 
   const taken = await db.user.findUnique({ where: { email: input.email }, select: { id: true } });
   if (taken) throw conflict(EMAIL_TAKEN);
@@ -200,7 +202,7 @@ export async function startSignup(input: SignupInput, meta: RequestMeta): Promis
 export async function resendSignupCode(meta: RequestMeta): Promise<void> {
   const pending = await currentPending();
   if (!pending) throw badRequest(SIGNUP_EXPIRED);
-  assertPilotAdmits({ email: pending.email });
+  await assertPilotAdmits({ email: pending.email });
 
   const waitMs = pending.lastSentAt.getTime() + RESEND_COOLDOWN_MS - Date.now();
   if (waitMs > 0) {
@@ -234,7 +236,7 @@ export async function verifySignup(code: string, meta: RequestMeta): Promise<Use
   const pending = await currentPending();
   if (!pending) throw badRequest(SIGNUP_EXPIRED);
   // Asked again: the list may have changed while the code was on its way.
-  assertPilotAdmits({ email: pending.email });
+  await assertPilotAdmits({ email: pending.email });
   if (pending.expiresAt.getTime() < Date.now()) {
     throw badRequest("That code has expired. Ask for a new one.");
   }
@@ -293,5 +295,6 @@ export async function verifySignup(code: string, meta: RequestMeta): Promise<Use
     ip: meta.ip,
   });
   captureUserEvent("user_signed_up", user, { method: "email" });
+  syncAnalyticsPerson(user);
   return user;
 }

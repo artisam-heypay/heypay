@@ -57,7 +57,7 @@ export function TurnOnAsset({
     return (
       <p
         aria-live="polite"
-        className="flex flex-wrap items-center gap-stack-sm text-body-md text-primary"
+        className="flex flex-wrap items-center gap-stack-sm text-body-md text-primary-ink"
       >
         <Icon name="check_circle" filled />
         {asset} is on

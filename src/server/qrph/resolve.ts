@@ -31,3 +31,30 @@ export async function resolveMerchant(decoded: QrphDecoded): Promise<Merchant | 
   if (byId.length > 1) throw conflict(AMBIGUOUS, { match: "qrphMerchantId" });
   return byId[0] ?? null;
 }
+
+/** A bank's main office is written with "XXX" at the end or without it. */
+function bicForms(bic: string): string[] {
+  const main = bic.replace(/^(.{8})XXX$/, "$1");
+  return main.length === 8 ? [main, `${main}XXX`] : [bic];
+}
+
+/**
+ * Whether any shop linked this code, also one that is suspended or still in review.
+ * Such a shop takes no payments, and its code must not be paid as if it had no shop,
+ * also not when it writes the same account another way.
+ */
+export async function linkedToShop(decoded: QrphDecoded): Promise<boolean> {
+  const { bic, account, merchantId } = decoded;
+  const ids = bic && account ? bicForms(bic).map((form) => `${form}:${account}`) : [];
+  if (merchantId) ids.push(merchantId);
+  const shop = await db.merchant.findFirst({
+    where: {
+      OR: [
+        { qrphRaw: decoded.raw },
+        ...ids.map((id) => ({ qrphMerchantId: { equals: id, mode: "insensitive" as const } })),
+      ],
+    },
+    select: { id: true },
+  });
+  return shop !== null;
+}

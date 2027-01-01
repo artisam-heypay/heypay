@@ -8,6 +8,7 @@ import { PILOT_NOT_INVITED } from "@/lib/auth-notices";
 import { forbidden, tooManyRequests, unauthorized } from "@/lib/errors";
 import { redis } from "@/server/redis";
 import { captureUserEvent } from "@/server/observability/analytics";
+import { syncAnalyticsPerson } from "@/server/observability/analytics-person";
 import { findUserByLogin, normalizeEmail } from "./accounts";
 import { audit } from "./audit";
 import { DUMMY_PASSWORD_HASH, verifyPassword } from "./password";
@@ -87,5 +88,6 @@ export async function signInWithPassword(
   await createSession(user.id, meta);
   await audit({ actorId: user.id, action: "auth.login", target: user.id, ip });
   captureUserEvent("user_logged_in", user);
+  syncAnalyticsPerson(user);
   return user;
 }

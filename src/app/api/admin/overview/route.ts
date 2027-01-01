@@ -14,6 +14,15 @@ export const GET = route(async () => {
       displayXlm: displayXlm(o.volume.totalXlm),
       displayPhp: displayPhp(o.volume.totalPhpSettled),
     },
+    stuckPayouts: o.stuckPayouts.map((s) => ({
+      id: s.id,
+      reference: s.reference,
+      merchantName: s.merchantName,
+      amountPhp: s.amountPhp.toFixed(2),
+      payoutRef: s.payoutRef,
+      pendingSince: s.pendingSince.toISOString(),
+      createdAt: s.createdAt.toISOString(),
+    })),
     recentFailures: o.recentFailures.map((f) => ({
       id: f.id,
       reference: f.reference,

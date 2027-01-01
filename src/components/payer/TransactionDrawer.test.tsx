@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { TransactionDrawer } from "./TransactionDrawer";
 
 const STELLAR_TX = "a".repeat(64);
@@ -62,6 +62,13 @@ afterEach(() => {
 });
 
 describe("TransactionDrawer", () => {
+  it("times the timeline in Philippine time, whatever the device's zone", async () => {
+    mockPayment("QUOTED");
+    await openDrawer();
+    // 07:15 UTC is 3:15 PM in Manila.
+    expect(within(screen.getByRole("list")).getByText("Oct 6, 3:15 PM")).toBeInTheDocument();
+  });
+
   it("shows the payout reference once there is one, and no empty row before", async () => {
     mockPayment("STELLAR_CONFIRMED", STELLAR_TX);
     await openDrawer();

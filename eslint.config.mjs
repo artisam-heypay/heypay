@@ -41,6 +41,23 @@ export default tseslint.config(
     },
   },
   {
+    // A promise nobody awaits is an error in server code. TypeScript does not
+    // report `if (!isAllowed(user))` or `requireAdmin();` when those are async, and
+    // each would let everyone through (server/auth/pilot.ts, server/admin/gate.ts).
+    files: [
+      "src/server/**/*.ts",
+      "src/app/**/*.{ts,tsx}",
+      "src/worker/**/*.ts",
+      "src/proxy.ts",
+      "prisma/**/*.ts",
+    ],
+    languageOptions: { parserOptions: { projectService: true } },
+    rules: {
+      "@typescript-eslint/no-floating-promises": "error",
+      "@typescript-eslint/no-misused-promises": "error",
+    },
+  },
+  {
     // Node.js scripts run outside Next — give them the Node runtime globals.
     files: ["scripts/**/*.{js,mjs,cjs}", "*.{js,mjs,cjs}"],
     languageOptions: {
@@ -55,6 +72,27 @@ export default tseslint.config(
         clearInterval: "readonly",
         __dirname: "readonly",
         __filename: "readonly",
+      },
+    },
+  },
+  {
+    // The sample store: a plain Node server, with browser scripts under public/.
+    files: ["examples/**/*.{js,mjs}"],
+    languageOptions: {
+      globals: {
+        AbortSignal: "readonly",
+        Buffer: "readonly",
+        URL: "readonly",
+        URLSearchParams: "readonly",
+        clearTimeout: "readonly",
+        console: "readonly",
+        document: "readonly",
+        DOMParser: "readonly",
+        fetch: "readonly",
+        location: "readonly",
+        process: "readonly",
+        setTimeout: "readonly",
+        window: "readonly",
       },
     },
   },

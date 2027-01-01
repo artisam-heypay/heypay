@@ -13,6 +13,7 @@ const initial = {
     { name: "payouts" as const, status: "ok" as const, detail: "mock rail" },
     { name: "redis" as const, status: "ok" as const, detail: "PONG", latencyMs: 1 },
     { name: "queue" as const, status: "degraded" as const, detail: "failed 2", queueDepth: 7 },
+    { name: "worker" as const, status: "down" as const, detail: "No heartbeat" },
   ],
 };
 
@@ -37,5 +38,11 @@ describe("HealthTiles", () => {
     expect(screen.getByText("redis")).toBeInTheDocument();
     expect(screen.getByText("queue")).toBeInTheDocument();
     expect(screen.getByText(/Queue depth: 7/)).toBeInTheDocument();
+  });
+
+  it("says what a stopped worker means for payments", () => {
+    render(<HealthTiles initial={initial} />);
+    expect(screen.getByText("worker")).toBeInTheDocument();
+    expect(screen.getByText("Payments can't finish until it is back.")).toBeInTheDocument();
   });
 });

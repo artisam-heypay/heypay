@@ -76,6 +76,58 @@ export async function getAssetRate(asset: PaymentAsset): Promise<Decimal | null>
   return probed.rate;
 }
 
+const HOUR_MS = 60 * 60_000;
+/** How far from exactly 24 hours ago a rate may be and still stand for "a day ago". */
+const DAY_AGO_SLACK_MS = 2 * HOUR_MS;
+/** The worker keeps one rate an hour, so tomorrow always has a rate to compare with. */
+const RECORD_EVERY_MS = 55 * 60_000;
+
+/**
+ * What 1 unit of `asset` was worth in PHP a day ago: the recorded rate nearest to
+ * 24 hours back. Null when none was recorded around then, so a change is only ever
+ * shown between two real rates.
+ */
+export async function getAssetRateDayAgo(
+  asset: PaymentAsset,
+  now: Date = new Date(),
+): Promise<Decimal | null> {
+  const dayAgo = new Date(now.getTime() - 24 * HOUR_MS);
+  const pair = `${asset}PHP`;
+  const select = { rate: true, fetchedAt: true };
+  const [before, after] = await Promise.all([
+    db.exchangeRateSnapshot.findFirst({
+      where: {
+        pair,
+        fetchedAt: { lte: dayAgo, gte: new Date(dayAgo.getTime() - DAY_AGO_SLACK_MS) },
+      },
+      orderBy: { fetchedAt: "desc" },
+      select,
+    }),
+    db.exchangeRateSnapshot.findFirst({
+      where: {
+        pair,
+        fetchedAt: { gt: dayAgo, lte: new Date(dayAgo.getTime() + DAY_AGO_SLACK_MS) },
+      },
+      orderBy: { fetchedAt: "asc" },
+      select,
+    }),
+  ]);
+  const distance = (row: { fetchedAt: Date }) =>
+    Math.abs(row.fetchedAt.getTime() - dayAgo.getTime());
+  const nearest = before && after ? (distance(before) <= distance(after) ? before : after) : null;
+  const row = nearest ?? before ?? after;
+  return row ? dec(row.rate.toString()) : null;
+}
+
+/** Records a rate for each asset that has none from the last hour. */
+export async function recordAssetRates(assets: PaymentAsset[]): Promise<void> {
+  for (const asset of assets) {
+    const latest = await latestSnapshot(asset);
+    if (latest && Date.now() - latest.fetchedAt.getTime() < RECORD_EVERY_MS) continue;
+    await getAssetRate(asset);
+  }
+}
+
 /** Back-compat helper for the XLM leg. */
 export function getXlmPhpRate(): Promise<Decimal | null> {
   return getAssetRate("XLM");

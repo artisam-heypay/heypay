@@ -4,17 +4,24 @@
 export function GoogleButton({
   role,
   confirm,
+  returnTo,
 }: {
   role?: "PAYER" | "MERCHANT";
   /** Already signed in, and showing it's them again. */
   confirm?: boolean;
+  /** Fixed page to return to after confirming; omit for the settings password section. */
+  returnTo?: "/payer/send";
 }) {
-  const query = confirm ? "?confirm=1" : role ? `?role=${role}` : "";
+  const query = confirm
+    ? `?confirm=1${returnTo ? `&returnTo=${encodeURIComponent(returnTo)}` : ""}`
+    : role
+      ? `?role=${role}`
+      : "";
   const href = `/api/auth/google/start${query}`;
   return (
     <a
       href={href}
-      className="inline-flex min-h-11 items-center justify-center gap-stack-sm rounded-full border-2 border-primary px-stack-lg py-3 font-display font-bold text-primary hover:bg-primary/5"
+      className="inline-flex min-h-11 items-center justify-center gap-stack-sm rounded-full border-2 border-primary px-stack-lg py-3 font-display font-bold text-primary-ink hover:bg-primary/5"
     >
       <svg aria-hidden="true" viewBox="0 0 18 18" className="h-5 w-5">
         <path
@@ -41,7 +48,7 @@ export function GoogleButton({
 
 export function OrDivider({ label }: { label: string }) {
   return (
-    <div className="flex items-center gap-stack-sm text-label-md uppercase text-on-surface-variant">
+    <div className="flex items-center gap-stack-sm text-label-md text-on-surface-variant">
       <span className="h-px flex-1 bg-outline-variant" />
       {label}
       <span className="h-px flex-1 bg-outline-variant" />

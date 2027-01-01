@@ -2,11 +2,19 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { LogoutButton } from "@/components/auth/LogoutButton";
+import { BrandLockup, Icon } from "@/components/ui";
+import type { IconName } from "@/lib/icons";
 
-export type AdminNavKey = "overview" | "users" | "merchants" | "payments" | "health";
+export type AdminNavKey = "overview" | "invites" | "users" | "merchants" | "payments" | "health";
 
-export const ADMIN_NAV: Array<{ key: AdminNavKey; label: string; href: string; icon: string }> = [
+export const ADMIN_NAV: Array<{
+  key: AdminNavKey;
+  label: string;
+  href: string;
+  icon: IconName;
+}> = [
   { key: "overview", label: "Overview", href: "/admin", icon: "dashboard" },
+  { key: "invites", label: "Invites", href: "/admin/invites", icon: "mail" },
   { key: "users", label: "Users", href: "/admin/users", icon: "group" },
   { key: "merchants", label: "Merchants", href: "/admin/merchants", icon: "storefront" },
   { key: "payments", label: "Payments", href: "/admin/payments", icon: "payments" },
@@ -28,14 +36,11 @@ export function AdminSideNav({ active }: { active?: AdminNavKey }) {
   return (
     <nav
       aria-label="Admin"
-      className="fixed inset-y-0 left-0 hidden w-64 flex-col bg-surface-container-low p-stack-md lg:flex"
+      className="fixed inset-y-0 left-0 hidden w-64 flex-col border-r border-outline-variant bg-surface-container-lowest p-stack-md lg:flex"
     >
       <div className="flex items-center gap-stack-sm px-stack-sm py-stack-md">
-        <span className="material-symbols-outlined icon-filled text-primary">
-          account_balance_wallet
-        </span>
-        <span className="font-display text-headline-md font-bold text-primary">HeyPay</span>
-        <span className="ml-stack-sm rounded-lg bg-surface-container-high px-2 py-0.5 text-label-md uppercase text-on-surface-variant">
+        <BrandLockup />
+        <span className="ml-stack-sm rounded-lg bg-surface-container-high px-2 py-0.5 text-label-md text-on-surface-variant">
           Admin
         </span>
       </div>
@@ -50,20 +55,18 @@ export function AdminSideNav({ active }: { active?: AdminNavKey }) {
                 className={`flex items-center gap-stack-md rounded-lg px-stack-md py-3 text-body-md transition-colors ${
                   isActive
                     ? "bg-primary-container font-semibold text-on-primary-container"
-                    : "text-on-surface-variant hover:bg-surface-container-high"
+                    : "text-on-surface-variant hover:bg-surface-container-low"
                 }`}
               >
-                <span className={`material-symbols-outlined ${isActive ? "icon-filled" : ""}`}>
-                  {item.icon}
-                </span>
+                <Icon name={item.icon} filled={isActive} />
                 {item.label}
               </Link>
             </li>
           );
         })}
       </ul>
-      <LogoutButton className="mt-stack-md flex items-center gap-stack-md rounded-lg px-stack-md py-3 text-body-md text-error hover:bg-surface-container-high">
-        <span className="material-symbols-outlined">logout</span>
+      <LogoutButton className="mt-stack-md flex items-center gap-stack-md rounded-lg px-stack-md py-3 text-body-md text-error hover:bg-surface-container-low">
+        <Icon name="logout" />
         Log out
       </LogoutButton>
     </nav>

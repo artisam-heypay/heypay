@@ -16,7 +16,7 @@ const resolveSchema = z.discriminatedUnion("outcome", [
       .refine((v) => Number(v) > 0, "Enter an amount above zero")
       .optional(),
   }),
-  z.object({ outcome: z.literal("not_paid") }),
+  z.object({ outcome: z.literal("not_paid"), checkedAtRail: z.boolean().optional() }),
 ]);
 
 export const POST = route(async (req, ctx) => {

@@ -25,10 +25,8 @@ export function RangeFilter({ current }: { current: EarningsRange }) {
             aria-current={active ? "page" : undefined}
             aria-label={o.long}
             title={o.long}
-            className={`min-h-9 min-w-12 rounded-full px-stack-md py-1.5 text-center text-body-sm font-semibold transition-colors ${
-              active
-                ? "bg-surface-container-lowest text-on-surface shadow-sm"
-                : "text-on-surface-variant hover:text-on-surface"
+            className={`inline-flex min-h-11 min-w-12 items-center justify-center rounded-full px-stack-md py-1.5 text-center text-body-sm font-semibold transition-colors ${
+              active ? "bg-ink text-on-ink" : "text-on-surface-variant hover:text-on-surface"
             }`}
           >
             {o.label}

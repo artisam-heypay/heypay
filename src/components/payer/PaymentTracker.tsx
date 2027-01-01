@@ -1,10 +1,18 @@
 "use client";
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { PAYMENT_STEPS, stepState } from "@/lib/payment-steps";
 import { bankRefusedPayout } from "@/lib/payment-status";
 import type { PaymentStatus } from "@/generated/prisma/client";
-import { Icon } from "@/components/ui";
+import { Icon, Notice } from "@/components/ui";
 import { EscrowRefundPanel, type EscrowRefund } from "./EscrowRefundPanel";
 import { ProcessingOverlay } from "./ProcessingOverlay";
 
@@ -26,6 +34,11 @@ type Tracking = TrackedPayment & {
   bankRefused?: boolean;
   /** False until the payment is confirmed; nothing to poll before that. */
   following: boolean;
+  /**
+   * True when the confirm reply was lost in transit and we are polling to find out
+   * whether the server took the payment before letting the payer try again.
+   */
+  reconnecting?: boolean;
   minimized: boolean;
   /**
    * Set once the escrow's deadline has passed with the payment still open: what
@@ -34,15 +47,21 @@ type Tracking = TrackedPayment & {
   escrow?: { asset: string; state: EscrowRefund } | null;
 };
 
+type FollowOptions = {
+  reconnecting?: boolean;
+  /** Called if polling proves the server never took the payment (still QUOTED). */
+  onStillQuoted?: () => void;
+};
+
 type PaymentTracker = {
   /** Shows the overlay for a payment that is being confirmed. */
   show(payment: TrackedPayment): void;
-  /** The payment was confirmed: follow its status until it is final. */
-  follow(status: PaymentStatus): void;
+  /** The payment was confirmed (or may have been): follow its status until it is final. */
+  follow(status: PaymentStatus, paymentId?: string, opts?: FollowOptions): void;
   /** The payment could not be confirmed. */
-  fail(reason: string): void;
+  fail(reason: string, paymentId?: string): void;
   /** Takes the overlay away: the page under it has the payer's next step. */
-  hide(): void;
+  hide(paymentId?: string): void;
 };
 
 const PaymentTrackerContext = createContext<PaymentTracker | null>(null);
@@ -55,6 +74,12 @@ export function usePaymentTracker(): PaymentTracker {
 
 const STORAGE_KEY = "heypay:tracked-payment";
 const POLL_MS = 2000;
+const MISSED_POLLS_BEFORE_NOTICE = 3;
+/**
+ * How long a payment has to stay unconfirmed before a confirm whose answer was lost
+ * counts as never taken: the request may still be on its way, or being worked on.
+ */
+const STILL_QUOTED_MS = 15_000;
 const TERMINAL = new Set<PaymentStatus>(["SETTLED", "FAILED", "REFUNDED", "CANCELLED"]);
 // The overlay's result screens. REFUND_PENDING is not final, but it already
 // tells the payer the payment failed.
@@ -119,6 +144,8 @@ export function PaymentTrackerProvider({
   const pathname = usePathname();
   const [tracking, setTracking] = useState<Tracking | null>(null);
   const [restored, setRestored] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const onStillQuotedRef = useRef<{ paymentId: string; fn: () => void } | null>(null);
 
   // Pick a payment back up after a full page load. Done in an effect, so the
   // first client render matches the server's.
@@ -135,12 +162,18 @@ export function PaymentTrackerProvider({
   const paymentId = tracking?.following ? tracking.paymentId : null;
   const status = tracking?.status;
   const minimized = tracking?.minimized ?? false;
+  const reconnecting = tracking?.reconnecting ?? false;
   const done = status !== undefined && TERMINAL.has(status);
 
   useEffect(() => {
-    if (!paymentId || done) return;
+    if (!paymentId || done) {
+      setOffline(false);
+      return;
+    }
     let busy = false;
     let stopped = false;
+    let missed = 0;
+    let quotedSince: number | null = null;
     const tick = async () => {
       if (busy) return;
       busy = true;
@@ -152,15 +185,34 @@ export function PaymentTrackerProvider({
           setTracking((t) => (t?.paymentId === paymentId ? null : t));
           return;
         }
-        if (!res.ok) return;
+        if (!res.ok) {
+          missed += 1;
+          if (missed >= MISSED_POLLS_BEFORE_NOTICE) setOffline(true);
+          return;
+        }
+        missed = 0;
+        setOffline(false);
         const { payment } = (await res.json()) as {
           payment: { status: PaymentStatus; failureReason?: string | null };
         };
+        if (payment.status === "QUOTED") {
+          quotedSince ??= Date.now();
+          if (Date.now() - quotedSince < STILL_QUOTED_MS) return;
+          // The dropped confirm never reached the server: back to Confirm.
+          setTracking((t) => (t?.paymentId === paymentId ? null : t));
+          if (onStillQuotedRef.current?.paymentId === paymentId) {
+            const fn = onStillQuotedRef.current.fn;
+            onStillQuotedRef.current = null;
+            fn();
+          }
+          return;
+        }
         setTracking((t) =>
           t?.paymentId === paymentId
             ? {
                 ...t,
                 status: payment.status,
+                reconnecting: false,
                 bankRefused: bankRefusedPayout(payment.failureReason),
                 // A result is worth the full screen again.
                 minimized: RESULT.has(payment.status) ? false : t.minimized,
@@ -168,7 +220,8 @@ export function PaymentTrackerProvider({
             : t,
         );
       } catch {
-        // transient: keep polling
+        missed += 1;
+        if (!stopped && missed >= MISSED_POLLS_BEFORE_NOTICE) setOffline(true);
       } finally {
         busy = false;
       }
@@ -242,18 +295,48 @@ export function PaymentTrackerProvider({
 
   const tracker = useMemo<PaymentTracker>(
     () => ({
-      show: (payment) =>
+      show: (payment) => {
+        onStillQuotedRef.current = null;
+        setOffline(false);
         setTracking({
           ...payment,
           status: "AUTHORIZED",
           failureReason: null,
           following: false,
+          reconnecting: false,
           minimized: false,
+        });
+      },
+      follow: (next, pid, opts) => {
+        if (opts?.onStillQuoted && pid) {
+          onStillQuotedRef.current = { paymentId: pid, fn: opts.onStillQuoted };
+        }
+        setTracking((t) => {
+          if (!t || (pid && t.paymentId !== pid)) return t;
+          return {
+            ...t,
+            status: next,
+            following: true,
+            reconnecting: Boolean(opts?.reconnecting),
+          };
+        });
+      },
+      fail: (reason, pid) =>
+        setTracking((t) => {
+          if (!t || (pid && t.paymentId !== pid)) return t;
+          return {
+            ...t,
+            status: "FAILED",
+            failureReason: reason,
+            reconnecting: false,
+            minimized: false,
+          };
         }),
-      follow: (next) => setTracking((t) => (t ? { ...t, status: next, following: true } : t)),
-      fail: (reason) =>
-        setTracking((t) => (t ? { ...t, status: "FAILED", failureReason: reason } : t)),
-      hide: () => setTracking(null),
+      hide: (pid) =>
+        setTracking((t) => {
+          if (!t || (pid && t.paymentId !== pid)) return null;
+          return null;
+        }),
     }),
     [],
   );
@@ -272,6 +355,14 @@ export function PaymentTrackerProvider({
   const escrow = escrowWatch ? (tracking?.escrow ?? null) : null;
   // Refundable while the payout is still open: the payment looks stopped, not failed.
   const expired = Boolean(escrow?.state.available) && awaitingPayout;
+
+  const connectionNotice = reconnecting ? (
+    <Notice tone="error">
+      We lost the connection. We&apos;re checking your payment, so don&apos;t pay again yet.
+    </Notice>
+  ) : offline ? (
+    <Notice tone="error">No connection. Your payment keeps going.</Notice>
+  ) : null;
 
   return (
     <PaymentTrackerContext.Provider value={tracker}>
@@ -306,7 +397,9 @@ export function PaymentTrackerProvider({
                     setTracking((t) => (t ? { ...t, escrow: null, status: "REFUND_PENDING" } : t))
                   }
                 />
-              ) : null
+              ) : (
+                connectionNotice
+              )
             }
           />
         ))}

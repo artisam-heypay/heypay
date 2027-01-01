@@ -24,6 +24,7 @@ test("a store makes a checkout with its API key and a payer pays it from the lin
   await merchantCtx.dispose();
   await login(page, merchant);
   await page.goto("/merchant/settings");
+  await page.getByText("For developers (API keys and webhooks)").click();
   await page.getByRole("button", { name: "Create test key" }).click();
   const key = await page.getByText(/^hp_test_[0-9a-f]{48}$/).innerText();
   await page.screenshot({ path: test.info().outputPath("keys.png"), fullPage: true });

@@ -38,7 +38,6 @@ export const patchMerchantSchema = z
   .object({
     businessName: businessName.optional(),
     location: location.optional(),
-    logoKey: z.string().trim().min(1).max(256).optional(),
   })
   .refine((v) => Object.values(v).some((field) => field !== undefined), {
     message: "No fields to update",
@@ -55,7 +54,7 @@ export const settlementSchema = z.object({
     .string()
     .trim()
     .regex(/^[0-9]{6,20}$/, "Enter the account or mobile number: 6 to 20 digits"),
-  // Receives Xendit's payout receipt for every settled payment.
+  // Gets one email for every settled payment.
   payoutEmail: z
     .string()
     .trim()

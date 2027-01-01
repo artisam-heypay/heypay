@@ -365,6 +365,7 @@ wrong role → `403`. Use route groups `(auth)`, `(payer)`, `(merchant)`, `(admi
 | Route              | Purpose                                                              |
 | ------------------ | -------------------------------------------------------------------- |
 | `/admin`           | System overview: counts, volume (XLM/PHP), recent failures.          |
+| `/admin/invites`   | Who may use the invite-only pilot: add, remove, renew, delete.       |
 | `/admin/users`     | List/search users, deactivate.                                       |
 | `/admin/merchants` | Review/activate/suspend merchants.                                   |
 | `/admin/payments`  | All payments with full state timeline; manual retry/refund triggers. |
@@ -430,8 +431,10 @@ envelope: `{ "error": { "code": string, "message": string, "details"?: any } }`.
 
 ### Admin
 
-`GET /api/admin/overview`, `GET /api/admin/users`, `PATCH /api/admin/users/[id]`
-(activate/deactivate), `GET /api/admin/merchants`, `PATCH /api/admin/merchants/[id]`
+`GET /api/admin/overview`, `GET /api/admin/invites`, `POST /api/admin/invites`,
+`POST /api/admin/invites/[id]/remove`, `DELETE /api/admin/invites/[id]` (a change to
+the invites needs a sign-in from the last 10 minutes, or answers `SIGN_IN_AGAIN`),
+`GET /api/admin/users`, `PATCH /api/admin/users/[id]` (activate/deactivate), `GET /api/admin/merchants`, `PATCH /api/admin/merchants/[id]`
 (status), `GET /api/admin/payments`, `POST /api/admin/payments/[id]/retry`,
 `POST /api/admin/payments/[id]/refund`, `GET /api/admin/health`. All require
 `role=ADMIN`.

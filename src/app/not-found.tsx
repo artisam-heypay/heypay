@@ -3,7 +3,7 @@ import { getSessionUser } from "@/server/auth/sessions";
 import { dashboardPath } from "@/lib/auth-redirect";
 import { ErrorScreen } from "@/components/ui/ErrorScreen";
 
-export const metadata: Metadata = { title: "Page not found · HeyPay" };
+export const metadata: Metadata = { title: "Page not found" };
 
 // Unknown URLs, and pages that call notFound() (a payment that isn't the payer's).
 export default async function NotFound() {
@@ -16,7 +16,7 @@ export default async function NotFound() {
       home={
         user
           ? { href: dashboardPath(user.role), label: "Back to my dashboard" }
-          : { href: "/login", label: "Log in" }
+          : { href: "/login", label: "Sign in" }
       }
     >
       The link may be old or mistyped, or the page may belong to another account.

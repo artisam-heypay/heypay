@@ -14,7 +14,7 @@ const LABELS: Record<PaymentStatus, string> = {
   PAYOUT_SUBMITTED: "Paying Out",
   SETTLED: "Settled",
   FAILED: "Failed",
-  REFUND_PENDING: "Refund Pending",
+  REFUND_PENDING: "Refunding",
   REFUNDED: "Refunded",
   CANCELLED: "Cancelled",
 };
@@ -42,6 +42,18 @@ export function bankRefusedPayout(failureReason: string | null | undefined): boo
  */
 export const MANUAL_REVIEW_FAILURE_PREFIX = "manual_review:";
 
+/** Why "not paid" is refused until an admin says they looked at the payout provider. */
+export const PAYOUT_NOT_CHECKED_REASON = "payout_not_checked";
+
+/**
+ * PayMongo allows up to 20 minutes for an InstaPay transfer before advising
+ * operators to contact support with the transfer id. Past this mark, HeyPay
+ * raises a single alert and surfaces the payment in the admin overview while
+ * keeping status checks running (never resending or refunding while pending).
+ */
+export const PAYOUT_PENDING_ALERT_MS = 20 * 60_000;
+export const PAYOUT_PENDING_TOO_LONG_ACTION = "payment.payout_pending_too_long";
+
 export function isManualReviewFailureReason(reason: string | null | undefined): boolean {
   return typeof reason === "string" && reason.startsWith(MANUAL_REVIEW_FAILURE_PREFIX);
 }
@@ -51,8 +63,8 @@ export function statusLabel(s: PaymentStatus | string): string {
 }
 
 export function statusTone(s: PaymentStatus | string): StatusTone {
-  if (s === "SETTLED" || s === "REFUNDED") return "settled";
-  if (s === "FAILED" || s === "REFUND_PENDING") return "failed";
-  if (s === "CREATED" || s === "QUOTED" || s === "CANCELLED") return "neutral";
+  if (s === "SETTLED") return "settled";
+  if (s === "FAILED") return "failed";
+  if (s === "CREATED" || s === "QUOTED" || s === "CANCELLED" || s === "REFUNDED") return "neutral";
   return "pending";
 }

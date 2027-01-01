@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 380">
+  <defs>
+    <filter id="lift" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="5" stdDeviation="4" flood-color="#35102e" flood-opacity=".3" />
+    </filter>
+    <pattern id="grip" width="13" height="13" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <circle cx="4" cy="4" r="1.9" fill="#b3cdf0" />
+    </pattern>
+    <path id="sole" d="M4 -146C46 -150 70 -116 70 -70C70 -26 50 4 48 48C47 82 50 100 46 122C38 156 -30 158 -41 122C-50 92 -43 60 -51 18C-58 -16 -72 -46 -69 -82C-64 -126 -38 -144 4 -146Z" />
+    <clipPath id="top"><use href="#sole" /></clipPath>
+    <g id="slipper" stroke-linejoin="round" stroke-linecap="round">
+      <use href="#sole" transform="translate(0 15)" fill="#12357f" stroke="#12204d" stroke-width="7" />
+      <use href="#sole" transform="translate(0 8)" fill="#2f6bdc" />
+      <use href="#sole" fill="#f3f8ff" stroke="#12204d" stroke-width="6" />
+      <use href="#sole" transform="scale(.89 .93)" fill="url(#grip)" />
+      <path d="M-28 92C-28 66 -20 50 2 50C24 50 32 68 32 92C32 124 20 136 0 136C-20 136 -28 122 -28 92Z" fill="#d5e4fa" />
+      <path d="M-44 -84C-42 -114 -20 -126 4 -126C30 -126 46 -104 46 -76" fill="none" stroke="#d5e4fa" stroke-width="13" />
+      <g clip-path="url(#top)"><path d="M-46 24C-40 -22 -24 -56 0 -78C24 -58 44 -26 50 16" fill="none" stroke="#a9c1e6" stroke-width="22" transform="translate(3 9)" /></g>
+      <use href="#sole" fill="none" stroke="#12204d" stroke-width="6" />
+      <path d="M-62 20C-56 -34 -34 -76 -7 -98C-3 -101 5 -101 9 -98C36 -78 58 -38 64 8C66 22 42 26 38 12C32 -20 20 -46 1 -66C-17 -46 -30 -16 -36 22C-40 36 -64 34 -62 20Z" fill="#2f6bdc" stroke="#12204d" stroke-width="6" />
+      <path d="M-51 18C-45 -30 -27 -66 -2 -88M49 6C44 -26 34 -52 19 -72" fill="none" stroke="#a5c8ff" stroke-width="6" />
+      <circle cx="1" cy="-88" r="12" fill="#1a489f" stroke="#12204d" stroke-width="5" />
+      <circle cx="-2" cy="-91" r="3.6" fill="#a5c8ff" />
+    </g>
+  </defs>
+  <g fill="#fff" stroke="#fff" stroke-width="34" stroke-linejoin="round" filter="url(#lift)">
+    <g transform="translate(134 186) rotate(-13)"><use href="#sole" transform="scale(-1 1)" /><use href="#sole" transform="translate(0 15) scale(-1 1)" /></g>
+    <g transform="translate(276 196) rotate(17)"><use href="#sole" /><use href="#sole" transform="translate(0 15)" /></g>
+  </g>
+  <g transform="translate(134 186) rotate(-13)"><use href="#slipper" transform="scale(-1 1)" /></g>
+  <g transform="translate(276 196) rotate(17)"><use href="#slipper" /></g>
+</svg>

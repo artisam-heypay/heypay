@@ -132,13 +132,44 @@ describe("toStroops", () => {
   });
 });
 
+/** For the tests that do not look at the hash handed over before sending. */
+const notNoted = async () => {};
+
 describe("EscrowService.deposit", () => {
+  it("hands over the hash of the transaction it is about to send, before sending it", async () => {
+    const server = fakeServer();
+    const noted: string[] = [];
+    await service(server).deposit({
+      jobId,
+      encryptedSecret: payerSecretEnc,
+      amount: new Decimal(1),
+      beforeSend: async (hash) => {
+        expect(server.sendTransaction).not.toHaveBeenCalled();
+        noted.push(hash);
+      },
+    });
+    expect(noted).toEqual([sentCall(server).tx.hash().toString("hex")]);
+  });
+
+  it("sends nothing when the hash could not be written down", async () => {
+    const server = fakeServer();
+    const deposit = service(server).deposit({
+      jobId,
+      encryptedSecret: payerSecretEnc,
+      amount: new Decimal(1),
+      beforeSend: () => Promise.reject(new Error("connection lost")),
+    });
+    await expect(deposit).rejects.toThrow("connection lost");
+    expect(server.sendTransaction).not.toHaveBeenCalled();
+  });
+
   it("invokes deposit from the payer and returns the tx hash", async () => {
     const server = fakeServer();
     const { txHash } = await service(server).deposit({
       jobId,
       encryptedSecret: payerSecretEnc,
       amount: new Decimal("12.5"),
+      beforeSend: notNoted,
     });
 
     expect(txHash).toBe(TX_HASH);
@@ -162,6 +193,7 @@ describe("EscrowService.deposit", () => {
       jobId,
       encryptedSecret: payerSecretEnc,
       amount: new Decimal(1),
+      beforeSend: notNoted,
     });
     expect(server.getTransaction).toHaveBeenCalledTimes(2);
     expect(server.getTransaction).toHaveBeenCalledWith(TX_HASH);
@@ -172,7 +204,12 @@ describe("EscrowService.deposit", () => {
       simulateTransaction: vi.fn().mockResolvedValue(simContractError(3)),
     });
     const err = await service(server)
-      .deposit({ jobId, encryptedSecret: payerSecretEnc, amount: new Decimal(1) })
+      .deposit({
+        jobId,
+        encryptedSecret: payerSecretEnc,
+        amount: new Decimal(1),
+        beforeSend: notNoted,
+      })
       .catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(EscrowContractError);
@@ -185,7 +222,12 @@ describe("a Stellar RPC too busy to answer", () => {
   // The SDK throws the RPC's JSON-RPC error as it came: a plain object, not an Error.
   const BUSY = { code: -32004, message: "preflight queue full; retry later" };
   const pay = (server: ReturnType<typeof fakeServer>) =>
-    service(server).deposit({ jobId, encryptedSecret: payerSecretEnc, amount: new Decimal(1) });
+    service(server).deposit({
+      jobId,
+      encryptedSecret: payerSecretEnc,
+      amount: new Decimal(1),
+      beforeSend: notNoted,
+    });
 
   it("is asked again, and the payment goes on, sent once", async () => {
     const server = fakeServer({
@@ -358,7 +400,12 @@ describe("EscrowService.release / refund", () => {
   ])("gives the hash of a transaction it lost sight of while %s", async (_when, overrides) => {
     const server = fakeServer(overrides);
     const err = await service(server)
-      .deposit({ jobId, encryptedSecret: payerSecretEnc, amount: new Decimal(1) })
+      .deposit({
+        jobId,
+        encryptedSecret: payerSecretEnc,
+        amount: new Decimal(1),
+        beforeSend: notNoted,
+      })
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(EscrowTxFailedError);
     expect(err).toMatchObject({

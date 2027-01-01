@@ -59,7 +59,7 @@ describe("presignUpload", () => {
 
   it("rejects an unsupported content type", async () => {
     await expect(
-      presignUpload({ prefix: "logo", contentType: "image/gif", maxBytes: 1000 }),
+      presignUpload({ prefix: "qrph", contentType: "image/gif", maxBytes: 1000 }),
     ).rejects.toThrow(/content type/i);
   });
 });

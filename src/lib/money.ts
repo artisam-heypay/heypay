@@ -57,6 +57,23 @@ export function displayAssetTotal(value: Decimal, asset: string): string {
   return `${groupThousands(formatPhp(value))} ${asset}`;
 }
 
+/**
+ * An amount for a list or a card, where seven decimals would wrap: "8.94". From a
+ * hundredth up it has two decimals; below that, the first digits that say
+ * something, so a small amount never reads as zero.
+ */
+export function glanceAmount(value: Decimal): string {
+  const v = dec(value);
+  if (v.isZero() || v.abs().gte("0.01")) return groupThousands(formatPhp(v));
+  const short = v.toSignificantDigits(3, Decimal.ROUND_HALF_UP);
+  return short.toFixed();
+}
+
+/** Display helper for a list: "8.94 XLM". The payment's own detail shows every digit. */
+export function displayAssetShort(value: Decimal, asset: string): string {
+  return `${glanceAmount(value)} ${asset}`;
+}
+
 /** Quote math: phpAmount / rate -> asset units needed (7dp, ROUND_UP so payer always covers). */
 export function phpToAsset(phpAmount: Decimal, rate: Decimal): Decimal {
   const php = dec(phpAmount);

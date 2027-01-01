@@ -29,9 +29,14 @@ export function CheckoutPay({
     setBusy(true);
     setPending(asset ?? null);
     setRefused(null);
+    const settle = () => {
+      setBusy(false);
+      setPending(null);
+    };
     const refuse = (failure: RefusedRequest) => {
       setRefused({ asset: asset ?? "XLM", failure });
       setOptions(null);
+      settle();
     };
     try {
       const res = await fetch("/api/payments/quote", {
@@ -44,14 +49,14 @@ export function CheckoutPay({
         refuse(readRefusal(data, "Could not start payment. Try again."));
       } else if (data?.choose) {
         setOptions(data.choose as PayChoice[]);
+        settle();
       } else {
+        // Still busy until the confirm screen takes over: a second tap would start
+        // a second payment.
         router.push(`/payer/pay/${(data as { paymentId: string }).paymentId}/confirm`);
       }
     } catch {
       refuse({ message: "Network error. Try again.", refusal: null });
-    } finally {
-      setBusy(false);
-      setPending(null);
     }
   }
 
@@ -77,10 +82,11 @@ export function CheckoutPay({
           currentAsset={refused.asset}
           busy={busy}
           onPayWith={(asset) => void start(asset)}
+          onUseHeypayWallet={() => void start()}
         />
       )}
-      <Button type="button" disabled={busy} onClick={() => void start()} className="py-3">
-        {busy ? "Locking exchange rate…" : refused ? "Try again" : "Continue to pay"}
+      <Button type="button" loading={busy} onClick={() => void start()}>
+        {busy ? "Getting the price…" : refused ? "Try again" : "Continue to pay"}
       </Button>
     </div>
   );

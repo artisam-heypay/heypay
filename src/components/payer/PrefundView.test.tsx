@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+
 import { PrefundView } from "./PrefundView";
 
 const ISSUER = "GAHPYWLK6YRN7CVYZOO4H3VDRZ7PVF5UJGLZCSPAEIKJE2XSWF5LAGER";
@@ -41,7 +44,7 @@ describe("PrefundView", () => {
     for (const code of ["XLM", "USDC", "USDT"]) {
       expect(screen.getByRole("radio", { name: new RegExp(code) })).toBeInTheDocument();
     }
-    expect(screen.getByRole("radio", { name: /XLM/ })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: /XLM/ })).toBeChecked();
     expect(screen.getByText("XLM Balance")).toBeInTheDocument();
   });
 

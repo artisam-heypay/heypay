@@ -18,6 +18,7 @@ describe("Button", () => {
 
   it("renders a trailing icon", () => {
     render(<Button trailingIcon="arrow_forward">Next</Button>);
-    expect(screen.getByText("arrow_forward")).toBeInTheDocument();
+    const icon = screen.getByRole("button", { name: "Next" }).querySelector("use");
+    expect(icon?.getAttribute("href")).toMatch(/#arrow_forward$/);
   });
 });

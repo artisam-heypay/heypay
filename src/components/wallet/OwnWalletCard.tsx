@@ -97,7 +97,7 @@ export function OwnWalletCard({
 
       {address ? (
         <>
-          <p className="flex flex-wrap items-center gap-stack-sm text-body-md text-primary">
+          <p className="flex flex-wrap items-center gap-stack-sm text-body-md text-primary-ink">
             <Icon name="check_circle" filled />
             Connected
             <span className="font-mono text-on-surface" title={address}>

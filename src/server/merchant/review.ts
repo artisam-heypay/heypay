@@ -6,6 +6,7 @@
 import "server-only";
 import { MerchantStatus, Prisma } from "@/generated/prisma/client";
 import { conflict, forbidden } from "@/lib/errors";
+import { anyQrEnabled } from "@/server/rails/qr";
 import { isMainnet } from "@/server/stellar/horizon";
 
 /** Unset, it is on for Stellar mainnet and off elsewhere. "false" or "0" turns it off. */
@@ -31,8 +32,14 @@ export function assertNotSuspended(merchant: { status: MerchantStatus }): void {
   }
 }
 
-/** Refuses a payment to a merchant who was suspended, or sent to review, since it was quoted. */
+/**
+ * Refuses a payment that could be paid when it was quoted and cannot be now: its merchant
+ * was suspended or sent to review, or it pays a code without a shop and that was turned off.
+ */
 export function assertTakesPayments(merchant: { status: MerchantStatus } | null): void {
+  if (!merchant && !anyQrEnabled()) {
+    throw conflict("This QR code can't be paid right now. Nothing was sent.");
+  }
   if (merchant && merchant.status !== MerchantStatus.ACTIVE) {
     throw conflict("This merchant cannot take payments right now. Nothing was sent.");
   }

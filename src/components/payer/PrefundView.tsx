@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { dec } from "@/lib/money";
+import { dec, displayAssetShort } from "@/lib/money";
 import { MoneyAmount } from "@/components/ui";
 import { AssetPicker } from "./AssetPicker";
 import { DepositCard } from "./DepositCard";
@@ -30,12 +30,18 @@ export function PrefundView({
   publicKey,
   qrSvg,
   assets,
+  initialAsset,
 }: {
   publicKey: string;
   qrSvg: string;
   assets: PrefundAsset[];
+  /** Asset pre-selected via query param (e.g. from "Add USDC"). */
+  initialAsset?: string;
 }) {
-  const [selected, setSelected] = useState(assets[0]?.asset ?? "XLM");
+  const initialMatch = initialAsset
+    ? assets.find((a) => a.asset.toUpperCase() === initialAsset.toUpperCase())?.asset
+    : undefined;
+  const [selected, setSelected] = useState(initialMatch ?? assets[0]?.asset ?? "XLM");
   const [trustlines, setTrustlines] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(assets.map((a) => [a.asset, a.canReceive])),
   );
@@ -49,10 +55,10 @@ export function PrefundView({
   return (
     <>
       <AssetPicker
-        label="Prefund with"
+        label="Add money with"
         options={assets.map((a) => ({
           asset: a.asset,
-          balance: `${a.balance} ${a.asset}`,
+          balance: displayAssetShort(dec(a.balance), a.asset),
           canReceive: trustlines[a.asset] ?? a.canReceive,
         }))}
         value={selected}
@@ -60,12 +66,13 @@ export function PrefundView({
       />
 
       <div>
-        <p className="text-label-md uppercase text-on-surface-variant">{current.asset} Balance</p>
+        <p className="text-label-md text-on-surface-variant">{current.asset} Balance</p>
         <MoneyAmount
           xlm={dec(current.balance)}
           asset={current.asset}
           php={current.approxPhp === null ? null : dec(current.approxPhp)}
           size="display"
+          short
         />
       </div>
 

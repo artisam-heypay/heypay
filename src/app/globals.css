@@ -1,42 +1,57 @@
 @import "tailwindcss";
 
+/* A phone or tablet with height to spare, while no keyboard covers it: a step can
+   grow to fill the screen. Mark the step data-keyboard while one is open. */
+@custom-variant tall {
+  @media (width < 64rem) and (min-height: 42rem) {
+    &:not([data-keyboard], [data-keyboard] *) {
+      @slot;
+    }
+  }
+}
+
 @theme {
   /* ---- Brand ---- */
+  /* The landing page's palette: cyan at full strength and one deep ink. Words on
+     cyan are ink (6.6:1); white on it is only 2.3:1. */
   --color-primary: #00bcd4;
-  --color-on-primary: #ffffff;
+  --color-on-primary: #05272d;
   --color-primary-container: #b2ebf2;
-  --color-on-primary-container: #002024;
-  --color-secondary: #ff9800;
-  --color-on-secondary: #ffffff;
-  --color-secondary-container: #ffe0b2;
-  --color-on-secondary-container: #e65100;
-  --color-accent: #ff9800; /* alias of secondary */
+  --color-on-primary-container: #05272d;
+  /* Dark teal for primary-coloured text and marks: 6:1 against the page. */
+  --color-primary-ink: #006874;
   --color-tertiary: #0097a7;
   --color-on-tertiary: #ffffff;
+  --color-ink: #05272d;
+  --color-ink-raised: #0b3f48;
+  --color-on-ink: #ffffff;
+  --color-on-ink-variant: #a9cdd3;
+  --color-tint: #e2f6f9;
 
   /* ---- Surfaces ---- */
-  --color-background: #fcf9f8;
-  --color-on-background: #1d1b1a;
-  --color-surface: #fcf9f8;
-  --color-on-surface: #1d1b1a;
-  --color-surface-variant: #eee8e5;
-  --color-on-surface-variant: #4e4643;
+  --color-background: #f3f9fa;
+  --color-on-background: #05272d;
+  --color-surface: #f3f9fa;
+  --color-on-surface: #05272d;
+  --color-surface-variant: #deebed;
+  --color-on-surface-variant: #3d5a60;
   --color-surface-container-lowest: #ffffff;
-  --color-surface-container-low: #f6f3f2;
-  --color-surface-container: #f0edea;
-  --color-surface-container-high: #ebe7e4;
-  --color-surface-container-highest: #e5e1de;
-  --color-outline: #807673;
-  --color-outline-variant: #d2c5c1;
+  --color-surface-container-low: #eff7f8;
+  --color-surface-container: #e5f0f2;
+  --color-surface-container-high: #dbe9ec;
+  --color-surface-container-highest: #cfe0e4;
+  --color-outline: #637d82;
+  --color-outline-variant: #d3e6e9;
 
   /* ---- Status ---- */
   --color-error: #ba1a1a;
   --color-on-error: #ffffff;
-
-  /* ---- Primary as ink ---- */
-  /* Dark teal for primary-coloured text and marks: 6:1 against the page,
-     where primary itself is only 2.3:1. */
-  --color-primary-ink: #006874;
+  /* Money that went up or arrived, and money that went down. Always beside a sign
+     or an arrow, never colour alone. */
+  --color-gain: #08743c;
+  --color-gain-container: #dcf5e6;
+  --color-loss: #b3161f;
+  --color-loss-container: #fde7e7;
 
   /* ---- Keyboard focus ---- */
   --color-focus: #006874;
@@ -68,10 +83,9 @@
   --text-body-md--line-height: 24px;
   --text-body-sm: 14px;
   --text-body-sm--line-height: 20px;
-  --text-label-md: 12px;
-  --text-label-md--line-height: 16px;
-  --text-label-md--letter-spacing: 0.05em;
-  --text-label-md--font-weight: 600;
+  --text-label-md: 13px;
+  --text-label-md--line-height: 18px;
+  --text-label-md--font-weight: 500;
   --text-mono-data: 14px;
   --text-mono-data--line-height: 20px;
   --text-mono-data--letter-spacing: -0.01em;
@@ -95,17 +109,26 @@
 
 /* Base surface + icon defaults */
 @layer base {
+  html {
+    scroll-padding-top: 5rem;
+    scroll-padding-bottom: 7rem;
+  }
   body {
     background: var(--color-background);
     color: var(--color-on-background);
     font-family: var(--font-body);
   }
-  .material-symbols-outlined {
-    font-variation-settings:
-      "FILL" 0,
-      "wght" 400,
-      "GRAD" 0,
-      "opsz" 24;
+  .icon {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    flex-shrink: 0;
+    font-size: 24px;
+    user-select: none;
+  }
+  ::selection {
+    background: var(--color-primary-container);
+    color: var(--color-ink);
   }
   /* Every control shows where keyboard focus is; a mouse click shows nothing. */
   :focus-visible,
@@ -114,13 +137,21 @@
     outline: 3px solid var(--color-focus);
     outline-offset: 2px;
   }
-  .icon-filled {
-    font-variation-settings:
-      "FILL" 1,
-      "wght" 400,
-      "GRAD" 0,
-      "opsz" 24;
-  }
+}
+
+/* Scrolling over an open dialog, or over the shade around it, stays there instead
+   of moving the page behind. */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+/* Edge draws its own eye in a password field; ours has a "Show" button. */
+input::-ms-reveal {
+  display: none;
 }
 
 /* Reusable surface utilities */
@@ -132,7 +163,7 @@
   }
   .tonal-card {
     background: var(--color-surface-container-lowest);
-    box-shadow: 0 8px 24px rgba(0, 188, 212, 0.08);
+    border: 1px solid var(--color-outline-variant);
   }
 }
 
@@ -149,6 +180,16 @@
   }
   .animate-status-pulse {
     animation: status-pulse 1.6s ease-in-out infinite;
+  }
+
+  @keyframes mark-in {
+    from {
+      opacity: 0;
+      transform: scale(0.88) rotate(-10deg);
+    }
+  }
+  .animate-mark-in {
+    animation: mark-in 700ms cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   @keyframes scan {

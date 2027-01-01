@@ -30,6 +30,21 @@ vi.mock("@/server/payer/swap", () => ({
   resolveUnconfirmedSwaps: () => resolveUnconfirmedSwaps(),
 }));
 
+const resolveUnreadFees = vi.hoisted(() => vi.fn(async () => ({ checked: 0, resolved: 0 })));
+vi.mock("@/server/wallet/unread-fees", () => ({ resolveUnreadFees }));
+
+const resolveUnconfirmedTransfers = vi.hoisted(() =>
+  vi.fn(async () => ({ checked: 0, resolved: 0 })),
+);
+vi.mock("@/server/payer/send", () => ({ resolveUnconfirmedTransfers }));
+
+const { captureException } = vi.hoisted(() => ({ captureException: vi.fn() }));
+vi.mock("@/server/observability/error-tracking", () => ({
+  captureException: (...args: unknown[]) => captureException(...args),
+}));
+
+import { PAYOUT_PENDING_TOO_LONG_ACTION } from "@/lib/payment-status";
+import { getOverview } from "@/server/admin/overview";
 import { processReconcileJob } from "./reconcile";
 
 async function makeInFlightPayment(opts: {
@@ -40,6 +55,7 @@ async function makeInFlightPayment(opts: {
     | "STELLAR_CONFIRMED"
     | "REFUND_PENDING";
   payoutRef?: string;
+  payoutRequestedAt?: Date;
   ageMs?: number; // how far in the past updatedAt sits (default: fresh)
   escrowJobId?: string;
   asset?: "USDC";
@@ -60,6 +76,7 @@ async function makeInFlightPayment(opts: {
       networkFeeXlm: "0.0000100",
       status: opts.status,
       payoutRef: opts.payoutRef ?? null,
+      ...(opts.payoutRequestedAt ? { payoutRequestedAt: opts.payoutRequestedAt } : {}),
       escrowJobId: opts.escrowJobId ?? null,
       externalPublicKey: opts.externalPublicKey ?? null,
       ...(opts.ageMs ? { updatedAt: new Date(Date.now() - opts.ageMs) } : {}),
@@ -67,7 +84,7 @@ async function makeInFlightPayment(opts: {
   });
 }
 
-describe("processReconcileJob — swap leg", () => {
+describe("processReconcileJob — unresolved swaps and sends", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     await resetDb();
@@ -79,12 +96,55 @@ describe("processReconcileJob — swap leg", () => {
     expect(res).toMatchObject({ swapsChecked: 2, swapsResolved: 1 });
   });
 
-  it("still checks wallets when the swap leg throws", async () => {
+  it("takes unread fees off before it compares the wallets, and goes on when that throws", async () => {
+    const { wallet } = await makePayer({ cachedXlm: "10.0000000" });
+    getBalances.mockResolvedValue(horizonXlm("9.9"));
+    resolveUnreadFees.mockImplementationOnce(async () => {
+      await db.custodialWallet.update({
+        where: { id: wallet.id },
+        data: { cachedXlmBalance: "9.9" },
+      });
+      return { checked: 1, resolved: 1 };
+    });
+    expect(await processReconcileJob()).toMatchObject({
+      feesChecked: 1,
+      feesResolved: 1,
+      checked: 1,
+      drift: 0,
+    });
+    resolveUnreadFees.mockRejectedValueOnce(new Error("unavailable"));
+    expect(await processReconcileJob()).toMatchObject({ feesChecked: 0, checked: 1 });
+  });
+
+  it("still checks sends and wallets when the swap leg throws", async () => {
+    resolveUnconfirmedTransfers.mockResolvedValueOnce({ checked: 3, resolved: 2 });
     resolveUnconfirmedSwaps.mockRejectedValue(new Error("no such table"));
     await makePayer({ cachedXlm: "10.0000000" });
     getBalances.mockResolvedValue(horizonXlm("10"));
     const res = await processReconcileJob();
-    expect(res).toMatchObject({ checked: 1, drift: 0, swapsChecked: 0, swapsResolved: 0 });
+    expect(res).toMatchObject({
+      checked: 1,
+      drift: 0,
+      swapsChecked: 0,
+      swapsResolved: 0,
+      transfersChecked: 3,
+      transfersResolved: 2,
+    });
+  });
+
+  it("still reports swaps and checks wallets when sends throw", async () => {
+    resolveUnconfirmedSwaps.mockResolvedValue({ checked: 2, resolved: 1 });
+    resolveUnconfirmedTransfers.mockRejectedValueOnce(new Error("unavailable"));
+    await makePayer({ cachedXlm: "10.0000000" });
+    getBalances.mockResolvedValue(horizonXlm("10"));
+    expect(await processReconcileJob()).toMatchObject({
+      checked: 1,
+      drift: 0,
+      swapsChecked: 2,
+      swapsResolved: 1,
+      transfersChecked: 0,
+      transfersResolved: 0,
+    });
   });
 });
 
@@ -328,5 +388,61 @@ describe("processReconcileJob — payout leg (missed-webhook fallback)", () => {
     expect(res.paymentDrift).toBe(0);
     expect(getPayoutStatus).toHaveBeenCalledWith("disb-pending");
     expect(enqueueSettle).not.toHaveBeenCalled();
+    expect(await db.auditLog.count({ where: { action: PAYOUT_PENDING_TOO_LONG_ACTION } })).toBe(0);
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("raises exactly one alert when a payout stays pending past 20 minutes, surfaces it in admin overview, and keeps polling", async () => {
+    getPayoutStatus.mockResolvedValue({ state: "PENDING" });
+    const requestedAt = new Date(Date.now() - 25 * 60_000);
+    const payment = await makeInFlightPayment({
+      status: "PAYOUT_SUBMITTED",
+      payoutRef: "tr_stuck_25m",
+      payoutRequestedAt: requestedAt,
+      ageMs: 25 * 60_000,
+    });
+
+    const first = await processReconcileJob();
+    expect(first.paymentsChecked).toBe(1);
+    expect(first.paymentDrift).toBe(0);
+    expect(enqueueSettle).not.toHaveBeenCalled();
+
+    const logsAfterFirst = await db.auditLog.findMany({
+      where: { action: PAYOUT_PENDING_TOO_LONG_ACTION, target: payment.id },
+    });
+    expect(logsAfterFirst).toHaveLength(1);
+    expect(logsAfterFirst[0]!.metadata).toMatchObject({
+      reference: payment.reference,
+      payoutRef: "tr_stuck_25m",
+    });
+    expect(
+      (logsAfterFirst[0]!.metadata as { pendingMinutes: number }).pendingMinutes,
+    ).toBeGreaterThanOrEqual(25);
+    expect(captureException).toHaveBeenCalledTimes(1);
+
+    // Admin overview surfaces the stuck payout with its transfer ID and wait start.
+    const overview = await getOverview();
+    expect(overview.stuckPayouts).toHaveLength(1);
+    expect(overview.stuckPayouts[0]).toMatchObject({
+      id: payment.id,
+      reference: payment.reference,
+      payoutRef: "tr_stuck_25m",
+    });
+
+    // A second reconcile run while still pending must NOT raise a duplicate alert.
+    await processReconcileJob();
+    expect(
+      await db.auditLog.count({
+        where: { action: PAYOUT_PENDING_TOO_LONG_ACTION, target: payment.id },
+      }),
+    ).toBe(1);
+    expect(captureException).toHaveBeenCalledTimes(1);
+    expect(enqueueSettle).not.toHaveBeenCalled();
+
+    // Once the provider finally settles, reconcile still picks it up and re-drives settle.
+    getPayoutStatus.mockResolvedValue({ state: "PAID" });
+    const settled = await processReconcileJob();
+    expect(settled.paymentDrift).toBe(1);
+    expect(enqueueSettle).toHaveBeenCalledWith(payment.id);
   });
 });

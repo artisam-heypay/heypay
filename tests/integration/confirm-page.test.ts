@@ -15,7 +15,9 @@ vi.mock("@/components/payer/ConfirmPayment", async () => {
   const { createElement } = await import("react");
   return { ConfirmPayment: () => createElement("button") };
 });
+vi.mock("@/components/payer/CheckoutPay", () => ({ CheckoutPay: () => null }));
 
+import CheckoutPage from "@/app/(payer)/payer/checkout/[id]/page";
 import ConfirmPaymentPage from "@/app/(payer)/payer/pay/[paymentId]/confirm/page";
 import { getPayerPayments, getRecentPayments } from "@/server/payer/data";
 import { GET as STREAM } from "@/app/api/payments/[id]/stream/route";
@@ -91,6 +93,53 @@ describe("where the shop is, for the payer", () => {
       (await getPayerPayments(user.id, { limit: 5 })).items,
     ];
     expect(lists.map((list) => list.map((p) => p.merchantCity))).toEqual([[shown], [shown]]);
+  });
+});
+
+describe("the shop's logo, for the payer", () => {
+  beforeEach(resetDb);
+
+  it.each([
+    ["is shown when the shop has one", "logo-1", true],
+    ["leaves no gap when the shop has none", null, false],
+  ])("%s", async (_, logoKey, shown) => {
+    const payer = await makePayer({ cachedXlm: "100.0000000" });
+    const { merchant } = await seedMerchantUser({ logoKey });
+    user.id = payer.user.id;
+    const { id } = await db.payment.create({
+      data: {
+        reference: "TXN-LOGO",
+        payerId: user.id,
+        merchantId: merchant.id,
+        amountPhp: "20.00",
+        quotedRate: "10.00000000",
+        amountAsset: "2.0000000",
+        quoteExpiresAt: new Date(Date.now() + 60_000),
+        status: "QUOTED",
+      },
+    });
+    const checkout = await db.checkout.create({
+      data: {
+        id: "chk_logo",
+        mode: "LIVE",
+        merchantId: merchant.id,
+        orderRef: "ORDER-1",
+        amountPhp: "20.00",
+        qrPayload: "QR",
+        expiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+
+    const pages = [
+      await ConfirmPaymentPage({ params: Promise.resolve({ paymentId: id }) }),
+      await CheckoutPage({ params: Promise.resolve({ id: checkout.id }) }),
+    ];
+    for (const page of pages) {
+      const html = renderToStaticMarkup(page);
+      expect(html).toContain(merchant.businessName);
+      expect(html.includes("/api/merchant/logo/logo-1")).toBe(shown);
+      expect(html.includes("<img")).toBe(shown);
+    }
   });
 });
 

@@ -28,7 +28,6 @@ export const PATCH = route(async (req) => {
     data: {
       ...(patch.businessName !== undefined ? { businessName: patch.businessName } : {}),
       ...(patch.location !== undefined ? { location: patch.location } : {}),
-      ...(patch.logoKey !== undefined ? { logoKey: patch.logoKey } : {}),
     },
   });
   await audit({ actorId: user.id, action: "merchant.update", target: merchant.id });
@@ -36,7 +35,7 @@ export const PATCH = route(async (req) => {
     merchant_id: merchant.id,
     changed_business_name: patch.businessName !== undefined,
     changed_location: patch.location !== undefined,
-    changed_logo: patch.logoKey !== undefined,
+    changed_logo: false,
   });
   return json({ merchant: serializeMerchant(merchant), setup: merchantSetupState(merchant) });
 });

@@ -6,6 +6,7 @@ import { assertSameOrigin } from "@/server/auth/csrf";
 import { rateLimit } from "@/server/auth/rate-limit";
 import { phpAmountSchema } from "@/lib/schemas/amount";
 import { payableCheckout } from "@/server/merchant/checkouts";
+import { payeeOfCode } from "@/server/payments/code-payee";
 import { createQuote, payableAssets } from "@/server/payments/quote";
 import { captureUserEvent } from "@/server/observability/analytics";
 
@@ -19,7 +20,19 @@ const options = {
 const bodySchema = z.union([
   // A store's checkout already says who is paid and how much.
   z.object({ checkoutId: z.string().min(1), ...options }),
-  z.object({ merchantId: z.string().min(1), amountPhp: phpAmountSchema, ...options }),
+  z.object({
+    merchantId: z.string().min(1),
+    qrRaw: z.never().optional(),
+    amountPhp: phpAmountSchema,
+    ...options,
+  }),
+  // A scanned code no HeyPay shop owns. Who it pays is read from the code, here.
+  z.object({
+    qrRaw: z.string().min(1),
+    merchantId: z.never().optional(),
+    amountPhp: phpAmountSchema,
+    ...options,
+  }),
 ]);
 
 const ZERO_XLM = "0.0000000";
@@ -30,12 +43,19 @@ export const POST = route(async (req) => {
   await rateLimit(`quote:user:${user.id}`, { limit: 30, windowSec: 60 });
   const body = await parseBody(req, bodySchema);
   const checkoutId = "checkoutId" in body ? body.checkoutId : undefined;
-  const { merchantId, amountPhp } =
-    "checkoutId" in body ? await payableCheckout(body.checkoutId) : body;
+  const paid = "checkoutId" in body ? await payableCheckout(body.checkoutId) : body;
+  const { amountPhp } = paid;
+  let merchantId = paid.merchantId ?? null;
   let asset = body.asset;
 
   let q: Awaited<ReturnType<typeof createQuote>>;
   try {
+    // Before any price is looked up: a code that cannot be paid gets none.
+    const payee =
+      paid.merchantId !== undefined
+        ? { merchantId: paid.merchantId }
+        : await payeeOfCode(paid.qrRaw, amountPhp);
+    merchantId = payee.merchantId;
     if (!asset && body.chooseAsset) {
       const payable = await payableAssets(user.id, amountPhp);
       if (payable.length > 1) {
@@ -52,16 +72,17 @@ export const POST = route(async (req) => {
     }
     q = await createQuote({
       payerId: user.id,
-      merchantId,
       amountPhp,
       asset,
       checkoutId,
+      ...payee,
     });
   } catch (err) {
     // Refused quotes (low balance, pilot limit, disabled asset, rate unavailable) are the
     // first place a payer drops out, so they are tracked with the reason.
     captureUserEvent("payment_quote_failed", user, {
       merchant_id: merchantId,
+      unregistered_qr: merchantId === null,
       asset: asset ?? "XLM",
       amount_php: amountPhp.toNumber(),
       error: (err as Error).message.slice(0, 200),
@@ -71,6 +92,7 @@ export const POST = route(async (req) => {
   captureUserEvent("payment_quoted", user, {
     payment_id: q.paymentId,
     merchant_id: merchantId,
+    unregistered_qr: merchantId === null,
     asset: q.asset,
     settlement_asset: q.settlementAsset ?? null,
     amount_php: q.amountPhp.toNumber(),

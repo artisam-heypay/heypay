@@ -10,7 +10,7 @@ const CONTENT_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 const BodySchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("presign"),
-    prefix: z.enum(["qrph", "logo"]),
+    prefix: z.literal("qrph"),
     contentType: z.enum(CONTENT_TYPES),
     sizeBytes: z.number().int().positive().max(MAX_BYTES),
   }),

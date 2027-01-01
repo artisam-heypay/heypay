@@ -1,18 +1,22 @@
-import QRCode from "qrcode";
+import type { Metadata } from "next";
+import Link from "next/link";
 import { requireRole } from "@/server/auth/sessions";
 import { Role } from "@/generated/prisma/client";
+import { Icon } from "@/components/ui";
 import { getRecentPayments } from "@/server/payer/data";
 import { getHoldings, getOwnWalletHoldings, holdingsSnapshot } from "@/server/payer/holdings";
 import { getFaucetStatus } from "@/server/payer/faucet";
+import { sendsAvailable } from "@/server/payer/send";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
 import { isMainnet } from "@/server/stellar/horizon";
 import { HeroBalanceCard } from "@/components/payer/HeroBalanceCard";
 import { ScanQrphCard } from "@/components/payer/ScanQrphCard";
 import { RecentPaymentsList } from "@/components/payer/RecentPaymentsList";
-import { PrefundPanel } from "@/components/payer/PrefundPanel";
 import { NetworkStatus } from "@/components/payer/NetworkStatus";
 import { FaucetCard } from "@/components/payer/FaucetCard";
 import { WalletsPanel } from "@/components/payer/WalletsPanel";
+
+export const metadata: Metadata = { title: "Dashboard" };
 
 export default async function PayerDashboardPage() {
   const user = await requireRole(Role.PAYER);
@@ -31,13 +35,13 @@ export default async function PayerDashboardPage() {
   ]);
 
   const snapshot = holdingsSnapshot(holdings);
-  // The faucet and the deposit address fund the HeyPay wallet, so they are only
-  // offered while payments come from it.
+  const ownSnapshot = ownHoldings ? holdingsSnapshot(ownHoldings) : null;
+  const canSend = sendsAvailable();
+  // The faucet funds the HeyPay wallet, so it is only offered while payments come from it.
   const fundsHeyPay = Boolean(holdings) && !paysWithOwn;
-  const qrSvg =
-    holdings && fundsHeyPay
-      ? await QRCode.toString(holdings.publicKey, { type: "svg", margin: 1 })
-      : "";
+  const activeTotalPhp = paysWithOwn
+    ? Number(ownSnapshot?.totalPhp ?? 0)
+    : Number(snapshot.totalPhp);
 
   return (
     <div className="flex flex-col gap-stack-lg">
@@ -62,7 +66,7 @@ export default async function PayerDashboardPage() {
                 connected
                   ? {
                       address: connected,
-                      holdings: ownHoldings ? holdingsSnapshot(ownHoldings) : null,
+                      holdings: ownSnapshot,
                     }
                   : null
               }
@@ -74,10 +78,38 @@ export default async function PayerDashboardPage() {
         </div>
         <ScanQrphCard />
 
-        <div className={fundsHeyPay ? "min-w-0 lg:col-span-2" : "min-w-0 lg:col-span-3"}>
-          <RecentPaymentsList payments={recent} />
+        {canSend && (
+          <section
+            aria-label="Send from HeyPay wallet"
+            className="tonal-card flex flex-wrap items-center justify-between gap-stack-md rounded-xl px-stack-lg py-stack-md lg:col-span-3"
+          >
+            <div className="flex min-w-0 items-center gap-stack-md">
+              <span
+                aria-hidden
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-tint text-primary-ink"
+              >
+                <Icon name="send" />
+              </span>
+              <div className="min-w-0">
+                <h2 className="font-display text-body-lg font-bold">Send crypto out</h2>
+                <p className="text-body-sm text-on-surface-variant">
+                  Move XLM or USDC from your HeyPay wallet to any Stellar address.
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/payer/send"
+              className="inline-flex min-h-11 items-center gap-stack-sm rounded-full border-2 border-primary px-stack-lg py-2 font-display font-bold text-primary-ink hover:bg-primary/5"
+            >
+              Send
+              <Icon name="arrow_forward" />
+            </Link>
+          </section>
+        )}
+
+        <div className="min-w-0 lg:col-span-3">
+          <RecentPaymentsList payments={recent} hasBalance={activeTotalPhp > 0} />
         </div>
-        {holdings && fundsHeyPay && <PrefundPanel publicKey={holdings.publicKey} qrSvg={qrSvg} />}
       </div>
     </div>
   );

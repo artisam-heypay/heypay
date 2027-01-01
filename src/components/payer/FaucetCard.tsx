@@ -49,7 +49,7 @@ export function FaucetCard({
       {txUrl === null ? (
         <>
           <div className="flex items-start gap-stack-sm">
-            <Icon name="water_drop" className="text-primary" />
+            <Icon name="water_drop" className="text-primary-ink" />
             <div>
               <h2 className="font-display text-body-lg font-bold">Get {amount} to try HeyPay</h2>
               <p className="text-body-sm text-on-surface-variant">
@@ -73,7 +73,10 @@ export function FaucetCard({
           </Button>
         </>
       ) : (
-        <p aria-live="polite" className="flex items-center gap-stack-sm text-body-md text-primary">
+        <p
+          aria-live="polite"
+          className="flex items-center gap-stack-sm text-body-md text-primary-ink"
+        >
           <Icon name="check_circle" filled />
           {amount} is on its way to your wallet.
           {txUrl && (

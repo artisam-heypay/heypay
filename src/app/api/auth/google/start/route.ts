@@ -28,7 +28,8 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const roleParam = req.nextUrl.searchParams.get("role");
   const role = roleParam === "PAYER" || roleParam === "MERCHANT" ? roleParam : null;
   const me = req.nextUrl.searchParams.has("confirm") ? await getSessionUser() : null;
-  const flow = newOAuthFlow(role, me && passwordPage(me.role));
+  const send = me?.role === "PAYER" && req.nextUrl.searchParams.get("returnTo") === "/payer/send";
+  const flow = newOAuthFlow(role, send ? "/payer/send" : me && passwordPage(me.role));
 
   const config = googleConfig();
   if (!config) return seeOther(flowErrorPath(flow, "google_unavailable"));

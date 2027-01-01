@@ -14,7 +14,7 @@ vi.mock("@/server/rails", () => ({
   },
 }));
 
-import { getAssetRate } from "./rate";
+import { getAssetRate, getAssetRateDayAgo, recordAssetRates } from "./rate";
 
 /** Write a snapshot aged `ageMs` into the past. */
 async function seedSnapshot(pair: string, rate: string, ageMs = 0) {
@@ -86,5 +86,44 @@ describe("getAssetRate", () => {
 
     expect(await getAssetRate("USDC")).toBeNull();
     expect(getQuote).not.toHaveBeenCalled();
+  });
+});
+
+const HOUR = 60 * 60_000;
+
+describe("getAssetRateDayAgo", () => {
+  beforeEach(resetDb);
+
+  it("takes the recorded rate nearest to 24 hours ago", async () => {
+    await seedSnapshot("XLMPHP", "13.00000000", 25.5 * HOUR);
+    await seedSnapshot("XLMPHP", "14.00000000", 23.8 * HOUR);
+    await seedSnapshot("XLMPHP", "15.00000000", 0);
+    expect((await getAssetRateDayAgo("XLM"))?.toFixed(2)).toBe("14.00");
+  });
+
+  it("is null when no rate was recorded around then, or only another coin's", async () => {
+    await seedSnapshot("XLMPHP", "12.00000000", 30 * HOUR);
+    await seedSnapshot("XLMPHP", "15.00000000", 5 * HOUR);
+    await seedSnapshot("USDCPHP", "58.00000000", 24 * HOUR);
+    expect(await getAssetRateDayAgo("XLM")).toBeNull();
+  });
+});
+
+describe("recordAssetRates", () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    supportsAsset.mockReturnValue(true);
+    await resetDb();
+  });
+
+  it("asks the rail only for a coin with no rate from the last hour", async () => {
+    getQuote.mockResolvedValue({ rate: dec("14"), source: "CMC" });
+    await seedSnapshot("XLMPHP", "13.00000000", 2 * HOUR);
+    await seedSnapshot("USDCPHP", "58.00000000", 10 * 60_000);
+
+    await recordAssetRates(["XLM", "USDC"]);
+    expect(getQuote).toHaveBeenCalledOnce();
+    expect(getQuote).toHaveBeenCalledWith(expect.objectContaining({ sell: "XLM" }));
+    expect(await db.exchangeRateSnapshot.count({ where: { pair: "XLMPHP" } })).toBe(2);
   });
 });

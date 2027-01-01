@@ -2,17 +2,20 @@
 import "server-only";
 import { PaymentStatus } from "@/generated/prisma/client";
 import { db } from "@/server/db";
-import { rail } from "@/server/rails";
+import { payoutRailFor } from "@/server/rails/qr";
 import { PaymongoResponseMismatchError } from "@/server/rails/paymongo";
 import { walletService } from "@/server/stellar/wallet";
 import { enqueueSettle } from "@/server/queue/queues";
 import { audit } from "@/server/auth/audit";
 import { captureException } from "@/server/observability/error-tracking";
 import { dec } from "@/lib/money";
+import { PAYOUT_PENDING_ALERT_MS, PAYOUT_PENDING_TOO_LONG_ACTION } from "@/lib/payment-status";
 import { enabledAssets } from "@/lib/assets";
 import { isAssetConfigured } from "@/server/stellar/assets";
 import { getAssetBalances } from "@/server/wallet/balances";
+import { resolveUnconfirmedTransfers } from "@/server/payer/send";
 import { resolveUnconfirmedSwaps } from "@/server/payer/swap";
+import { resolveUnreadFees } from "@/server/wallet/unread-fees";
 import {
   escalatePayoutManualReview,
   isManualReviewFailureReason,
@@ -45,13 +48,19 @@ export type ReconcileResult = {
   drift: number; // wallets whose cached balance differed from Horizon
   paymentsChecked: number; // stale in-flight payments inspected (PHP payout leg)
   paymentDrift: number; // payments the rail had moved past, or that were stuck
+  transfersChecked: number;
+  transfersResolved: number;
   swapsChecked: number; // swaps whose outcome was unknown when they were sent
   swapsResolved: number; // of those, the ones recorded or freed in this run
+  feesChecked: number; // network fees that could not be read when they were charged
+  feesResolved: number; // of those, the ones taken off a wallet in this run
 };
 
 export async function processReconcileJob(): Promise<ReconcileResult> {
-  // First, so a swap settled here is not then reported as wallet drift.
-  const swap = await reconcileSwaps();
+  // Settle what is still open on the wallets before comparing them with Horizon.
+  const swap = await settleOpen("reconcile.swaps", resolveUnconfirmedSwaps);
+  const transfer = await settleOpen("reconcile.transfers", resolveUnconfirmedTransfers);
+  const fee = await settleOpen("reconcile.fees", resolveUnreadFees);
   const wallet = await reconcileWallets();
   const payment = await reconcilePayments();
   return {
@@ -59,19 +68,24 @@ export async function processReconcileJob(): Promise<ReconcileResult> {
     drift: wallet.drift,
     paymentsChecked: payment.checked,
     paymentDrift: payment.drift,
+    transfersChecked: transfer.checked,
+    transfersResolved: transfer.resolved,
     swapsChecked: swap.checked,
     swapsResolved: swap.resolved,
+    feesChecked: fee.checked,
+    feesResolved: fee.resolved,
   };
 }
 
-// Swap leg: a swap Horizon could not confirm when it was sent keeps its amount
-// on hold. Ask again, and record it or free the hold. A failure here must not
-// stop the wallet and payout legs.
-async function reconcileSwaps(): Promise<{ checked: number; resolved: number }> {
+// A failed lookup must not stop the other legs.
+async function settleOpen(
+  source: string,
+  resolve: () => Promise<{ checked: number; resolved: number }>,
+) {
   try {
-    return await resolveUnconfirmedSwaps();
+    return await resolve();
   } catch (err) {
-    captureException(err, { source: "reconcile.swaps" });
+    captureException(err, { source });
     return { checked: 0, resolved: 0 };
   }
 }
@@ -227,7 +241,12 @@ async function reconcilePayments(): Promise<{ checked: number; drift: number }> 
       try {
         if (await isPaymentUnderManualReview(p.id)) return;
         const finding = await inspectPayment(p);
-        if (!finding) return;
+        if (!finding) {
+          if (p.status === PaymentStatus.PAYOUT_SUBMITTED && p.payoutRef) {
+            await alertIfPayoutPendingTooLong(p);
+          }
+          return;
+        }
         drift++;
         await audit({
           action: "reconcile.payment_drift",
@@ -263,13 +282,65 @@ async function reconcilePayments(): Promise<{ checked: number; drift: number }> 
 
 type Finding = { railKind: "payout" | "none"; railState: string } | null;
 
+async function alertIfPayoutPendingTooLong(p: {
+  id: string;
+  reference: string;
+  payoutRef: string | null;
+  payoutRequestedAt: Date | null;
+  updatedAt: Date;
+  amountPhp: { toFixed: (dp?: number) => string };
+  asset: string;
+}): Promise<void> {
+  if (!p.payoutRef) return;
+  const pendingSince = p.payoutRequestedAt ?? p.updatedAt;
+  const pendingMs = Date.now() - pendingSince.getTime();
+  if (pendingMs < PAYOUT_PENDING_ALERT_MS) return;
+
+  const existing = await db.auditLog.findFirst({
+    where: { action: PAYOUT_PENDING_TOO_LONG_ACTION, target: p.id },
+    select: { id: true },
+  });
+  if (existing) return;
+
+  const pendingMinutes = Math.floor(pendingMs / 60_000);
+  await audit({
+    action: PAYOUT_PENDING_TOO_LONG_ACTION,
+    target: p.id,
+    metadata: {
+      reference: p.reference,
+      payoutRef: p.payoutRef,
+      pendingMinutes,
+      payoutRequestedAt: pendingSince.toISOString(),
+      amountPhp: p.amountPhp.toFixed(2),
+      asset: p.asset,
+    },
+  });
+  console.error("[reconcile] payout pending past 20-minute threshold", {
+    paymentId: p.id,
+    reference: p.reference,
+    payoutRef: p.payoutRef,
+    pendingMinutes,
+  });
+  captureException(
+    new Error(`Payout ${p.payoutRef} for ${p.reference} pending for ${pendingMinutes} minutes`),
+    {
+      source: "reconcile",
+      alert: PAYOUT_PENDING_TOO_LONG_ACTION,
+      paymentId: p.id,
+      reference: p.reference,
+      payoutRef: p.payoutRef,
+      pendingMinutes,
+    },
+  );
+}
+
 async function inspectPayment(p: {
   status: PaymentStatus;
   payoutRef: string | null;
   merchantId: string | null;
 }): Promise<Finding> {
   if (p.status === PaymentStatus.PAYOUT_SUBMITTED && p.payoutRef) {
-    const s = await rail.getPayoutStatus(p.payoutRef);
+    const s = await payoutRailFor(p).getPayoutStatus(p.payoutRef);
     // Xendit is terminal but we're still PAYOUT_SUBMITTED → local is behind.
     return s.state === "PENDING" ? null : { railKind: "payout", railState: s.state };
   }

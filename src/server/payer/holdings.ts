@@ -15,7 +15,7 @@ import { db } from "@/server/db";
 import { isAssetConfigured } from "@/server/stellar/assets";
 import { escrowAppliesTo, escrowFeeEstimateXlm } from "@/server/stellar/escrow-config";
 import { walletService } from "@/server/stellar/wallet";
-import { getAssetRate } from "@/server/payments/rate";
+import { getAssetRate, getAssetRateDayAgo } from "@/server/payments/rate";
 import { STELLAR_BASE_FEE_XLM } from "@/server/payments/quote";
 import { getAssetBalances } from "@/server/wallet/balances";
 
@@ -29,6 +29,8 @@ export type Holding = {
   rate: Decimal | null;
   /** `balance` × `rate`; null when there is no rate. */
   valuePhp: Decimal | null;
+  /** What the price move of the last 24 hours did to `valuePhp`; null when unknown. */
+  dayChangePhp: Decimal | null;
   /** Issued assets the wallet has not trusted yet cannot receive deposits. */
   canReceive: boolean;
 };
@@ -38,9 +40,40 @@ export type Holdings = {
   tokens: Holding[];
   /** Sum of every priced token's value. */
   totalPhp: Decimal;
+  /** The same for `totalPhp`; null unless it is known for every token held. */
+  dayChangePhp: Decimal | null;
   /** True when some held token has no rate, so `totalPhp` is not the whole story. */
   hasUnpricedBalance: boolean;
 };
+
+/** What `balance` of `asset` is worth now, and how the last day's price move changed that. */
+async function priced(
+  asset: PaymentAsset,
+  balance: Decimal,
+): Promise<Pick<Holding, "rate" | "valuePhp" | "dayChangePhp">> {
+  const [rate, dayAgo] = await Promise.all([getAssetRate(asset), getAssetRateDayAgo(asset)]);
+  return {
+    rate,
+    valuePhp: rate ? balance.times(rate) : null,
+    dayChangePhp: rate && dayAgo ? balance.times(rate.minus(dayAgo)) : null,
+  };
+}
+
+function totals(
+  tokens: Holding[],
+): Pick<Holdings, "totalPhp" | "dayChangePhp" | "hasUnpricedBalance"> {
+  const sum = (values: (Decimal | null)[]) =>
+    values.reduce<Decimal>((acc, v) => (v ? acc.plus(v) : acc), dec("0"));
+  const counted = tokens.filter((t) => t.valuePhp?.greaterThan(0));
+  return {
+    totalPhp: sum(tokens.map((t) => t.valuePhp)),
+    dayChangePhp:
+      counted.length > 0 && counted.every((t) => t.dayChangePhp)
+        ? sum(counted.map((t) => t.dayChangePhp))
+        : null,
+    hasUnpricedBalance: tokens.some((t) => t.valuePhp === null && t.balance.greaterThan(0)),
+  };
+}
 
 export async function getHoldings(payerId: string): Promise<Holdings | null> {
   const wallet = await db.custodialWallet.findUnique({ where: { userId: payerId } });
@@ -50,24 +83,17 @@ export async function getHoldings(payerId: string): Promise<Holdings | null> {
   const balances = await getAssetBalances(db, wallet.id, assets);
 
   const tokens: Holding[] = await Promise.all(
-    balances.map(async (b) => {
-      const rate = await getAssetRate(b.asset);
-      return {
-        asset: b.asset,
-        balance: b.cached,
-        reserved: b.reserved,
-        available: b.available,
-        rate,
-        valuePhp: rate ? b.cached.times(rate) : null,
-        canReceive: b.canReceive,
-      };
-    }),
+    balances.map(async (b) => ({
+      asset: b.asset,
+      balance: b.cached,
+      reserved: b.reserved,
+      available: b.available,
+      ...(await priced(b.asset, b.cached)),
+      canReceive: b.canReceive,
+    })),
   );
 
-  const totalPhp = tokens.reduce((sum, t) => (t.valuePhp ? sum.plus(t.valuePhp) : sum), dec("0"));
-  const hasUnpricedBalance = tokens.some((t) => t.valuePhp === null && t.balance.greaterThan(0));
-
-  return { publicKey: wallet.stellarPublicKey, tokens, totalPhp, hasUnpricedBalance };
+  return { publicKey: wallet.stellarPublicKey, tokens, ...totals(tokens) };
 }
 
 /**
@@ -90,7 +116,6 @@ export async function getOwnWalletHoldings(account: string): Promise<Holdings> {
 
   const tokens: Holding[] = await Promise.all(
     onChain.map(async (b) => {
-      const rate = await getAssetRate(b.asset);
       const available = isIssuedAsset(b.asset)
         ? b.balance
         : Decimal.max(b.balance.minus(locked).minus(xlmFees), 0);
@@ -99,28 +124,27 @@ export async function getOwnWalletHoldings(account: string): Promise<Holdings> {
         balance: b.balance,
         reserved: b.balance.minus(available),
         available,
-        rate,
-        valuePhp: rate ? b.balance.times(rate) : null,
+        ...(await priced(b.asset, b.balance)),
         canReceive: b.trustline,
       };
     }),
   );
 
-  const totalPhp = tokens.reduce((sum, t) => (t.valuePhp ? sum.plus(t.valuePhp) : sum), dec("0"));
-  const hasUnpricedBalance = tokens.some((t) => t.valuePhp === null && t.balance.greaterThan(0));
-  return { publicKey: account, tokens, totalPhp, hasUnpricedBalance };
+  return { publicKey: account, tokens, ...totals(tokens) };
 }
 
 /** Holdings as a page shows them: strings instead of Decimals. */
 export function holdingsSnapshot(holdings: Holdings | null): HoldingsSnapshot {
   return {
     totalPhp: holdings?.totalPhp.toFixed(2) ?? "0.00",
+    dayChangePhp: holdings?.dayChangePhp?.toFixed(2) ?? null,
     hasUnpricedBalance: holdings?.hasUnpricedBalance ?? false,
     tokens: (holdings?.tokens ?? []).map((t) => ({
       asset: t.asset,
       balance: t.balance.toFixed(7),
       available: t.available.toFixed(7),
       valuePhp: t.valuePhp?.toFixed(2) ?? null,
+      dayChangePhp: t.dayChangePhp?.toFixed(2) ?? null,
       rate: t.rate?.toFixed(8) ?? null,
       canReceive: t.canReceive,
     })),

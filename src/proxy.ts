@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { lookupSession, SESSION_COOKIE } from "@/server/auth/sessions";
-import { evaluateAccess } from "@/lib/route-roles";
+import { evaluateAccess, requiredRoleForPath } from "@/lib/route-roles";
 import { isPayLink, PAY_LINK_COOKIE, PAY_LINK_TTL_SEC } from "@/lib/auth-redirect";
 import { applySecurityHeaders } from "@/lib/security-headers";
 import { isLanternEnabled, LANTERN_FRAME_COOKIE } from "@/lib/lantern";
@@ -9,7 +9,7 @@ export async function proxy(req: NextRequest): Promise<NextResponse> {
   const { pathname } = req.nextUrl;
 
   const token = req.cookies.get(SESSION_COOKIE)?.value;
-  const user = await lookupSession(token);
+  const user = requiredRoleForPath(pathname) === "public" ? null : await lookupSession(token);
   const decision = evaluateAccess(pathname, user?.role ?? null);
 
   let res: NextResponse;

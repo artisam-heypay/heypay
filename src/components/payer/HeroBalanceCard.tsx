@@ -1,15 +1,12 @@
 import Link from "next/link";
-import { Icon, TonalCard } from "@/components/ui";
+import { Icon } from "@/components/ui";
 import { HoldingsLive, type HoldingsSnapshot } from "./HoldingsLive";
 
-// On a phone the actions share one row as icon-over-label tiles; from `sm` up
-// they are pills. Paying is the Scan card and the scan button, not an action here.
 const action =
-  "inline-flex min-h-11 min-w-0 flex-col-reverse items-center justify-center gap-1 rounded-2xl px-stack-sm py-3 " +
-  "font-display text-body-sm font-bold sm:flex-row sm:gap-stack-sm sm:rounded-full sm:px-stack-lg sm:py-4 sm:text-body-md";
-const primaryPill = `${action} bg-primary text-on-primary shadow-lg shadow-primary/20 hover:brightness-110`;
-const outlinePill = `${action} border-2 border-primary text-primary hover:bg-primary/5`;
+  "inline-flex min-h-11 items-center justify-center gap-stack-sm rounded-full px-stack-lg py-3 " +
+  "font-display text-body-md font-bold transition-colors";
 
+/** The payer's balance, what the last day did to it, and one row per coin. */
 export function HeroBalanceCard({
   holdings,
   live = true,
@@ -20,24 +17,29 @@ export function HeroBalanceCard({
   // Swaps are between XLM and USDC, so they are offered once USDC is in the wallet's list.
   const canSwap = holdings.tokens.some((t) => t.asset === "USDC");
   return (
-    <TonalCard className="relative overflow-hidden">
-      <div
-        aria-hidden
-        className="absolute -right-10 -top-10 h-40 w-40 rounded-full bg-primary/5 blur-3xl"
+    <section aria-label="Your balance" className="tonal-card overflow-hidden rounded-xl">
+      <HoldingsLive
+        initial={holdings}
+        live={live}
+        actions={
+          // Paying is the Scan card and the scan button, not an action here.
+          <div className="flex flex-wrap gap-stack-sm">
+            <Link
+              href="/payer/prefund"
+              className={`${action} bg-ink text-on-ink hover:bg-ink-raised`}
+            >
+              <Icon name="add_circle" className="text-xl" />
+              Prefund
+            </Link>
+            {canSwap && (
+              <Link href="/payer/swap" className={`${action} bg-white text-ink hover:bg-tint`}>
+                <Icon name="swap_horiz" className="text-xl" />
+                Swap
+              </Link>
+            )}
+          </div>
+        }
       />
-      <HoldingsLive initial={holdings} live={live} />
-      <div className="mt-stack-lg grid auto-cols-fr grid-flow-col gap-stack-sm sm:flex sm:flex-wrap sm:gap-stack-md">
-        <Link href="/payer/prefund" className={primaryPill}>
-          Prefund
-          <Icon name="add_circle" />
-        </Link>
-        {canSwap && (
-          <Link href="/payer/swap" className={outlinePill}>
-            Swap
-            <Icon name="swap_horiz" />
-          </Link>
-        )}
-      </div>
-    </TonalCard>
+    </section>
   );
 }

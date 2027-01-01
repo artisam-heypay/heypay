@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dec } from "@/lib/money";
 
-const { getBalances, lockedXlm, getAssetRate } = vi.hoisted(() => ({
+const { getBalances, lockedXlm, getAssetRate, getAssetRateDayAgo } = vi.hoisted(() => ({
   getBalances: vi.fn(),
   lockedXlm: vi.fn(),
   getAssetRate: vi.fn(),
+  getAssetRateDayAgo: vi.fn(),
 }));
 vi.mock("@/server/stellar/wallet", () => ({
   walletService: {
@@ -12,7 +13,10 @@ vi.mock("@/server/stellar/wallet", () => ({
     lockedXlm: (account: string) => lockedXlm(account),
   },
 }));
-vi.mock("@/server/payments/rate", () => ({ getAssetRate: (asset: string) => getAssetRate(asset) }));
+vi.mock("@/server/payments/rate", () => ({
+  getAssetRate: (asset: string) => getAssetRate(asset),
+  getAssetRateDayAgo: (asset: string) => getAssetRateDayAgo(asset),
+}));
 vi.mock("@/server/stellar/assets", () => ({ isAssetConfigured: () => true }));
 
 import { getOwnWalletHoldings, holdingsSnapshot } from "./holdings";
@@ -32,6 +36,7 @@ beforeEach(() => {
   getAssetRate
     .mockReset()
     .mockImplementation(async (asset: string) => (asset === "XLM" ? dec("12") : dec("58")));
+  getAssetRateDayAgo.mockReset().mockResolvedValue(null);
 });
 afterEach(() => {
   delete process.env.PAYMENT_ASSETS;
@@ -77,6 +82,34 @@ describe("getOwnWalletHoldings", () => {
       balance: "0.0000000",
       canReceive: false,
     });
+  });
+
+  it("says how much the last day's price move changed the pesos, for each coin and in total", async () => {
+    getBalances.mockResolvedValue([
+      { asset: "XLM", balance: dec("100"), trustline: true },
+      { asset: "USDC", balance: dec("10"), trustline: true },
+    ]);
+    getAssetRateDayAgo.mockImplementation(async (asset: string) =>
+      asset === "XLM" ? dec("12.33") : dec("57"),
+    );
+    const snapshot = holdingsSnapshot(await getOwnWalletHoldings(OWN));
+
+    expect(snapshot.tokens.map((t) => t.dayChangePhp)).toEqual(["-33.00", "10.00"]);
+    expect(snapshot.dayChangePhp).toBe("-23.00");
+  });
+
+  it("gives no total change while a coin that is held has no rate from a day ago", async () => {
+    getBalances.mockResolvedValue([
+      { asset: "XLM", balance: dec("100"), trustline: true },
+      { asset: "USDC", balance: dec("10"), trustline: true },
+    ]);
+    getAssetRateDayAgo.mockImplementation(async (asset: string) =>
+      asset === "XLM" ? dec("11") : null,
+    );
+    const snapshot = holdingsSnapshot(await getOwnWalletHoldings(OWN));
+
+    expect(snapshot.tokens.map((t) => t.dayChangePhp)).toEqual(["100.00", null]);
+    expect(snapshot.dayChangePhp).toBeNull();
   });
 
   it("throws when the chain cannot be read, so a page never shows it as empty", async () => {

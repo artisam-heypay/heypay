@@ -51,7 +51,7 @@ export function __resetS3ForTests(): void {
 }
 
 export async function presignUpload(input: {
-  prefix: "qrph" | "logo";
+  prefix: "qrph";
   contentType: string;
   maxBytes: number;
 }): Promise<PresignResult> {

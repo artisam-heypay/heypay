@@ -1,16 +1,19 @@
+import type { Metadata } from "next";
 import { requireRole } from "@/server/auth/sessions";
 import { Role } from "@/generated/prisma/client";
 import { displayAsset } from "@/lib/money";
 import { stellarTxUrl } from "@/lib/stellar-explorer";
 import { formatDayTime } from "@/lib/dates";
 import { getWalletSummary } from "@/server/payer/data";
-import { getRecentSwaps, swapsAvailable } from "@/server/payer/swap";
+import { getRecentSwaps, swapRates, swapsAvailable } from "@/server/payer/swap";
 import { walletService } from "@/server/stellar/wallet";
 import { getOwnWallet, nonCustodialEnabled, ownWalletAccount } from "@/server/wallet/external";
 import { ownWalletName } from "@/server/wallet/lantern-frame";
 import { Card } from "@/components/ui";
 import { SwapPanel } from "@/components/payer/SwapPanel";
 import { OwnWalletNotice } from "@/components/payer/OwnWalletNotice";
+
+export const metadata: Metadata = { title: "Swap" };
 
 export default async function PayerSwapPage() {
   const user = await requireRole(Role.PAYER);
@@ -55,6 +58,7 @@ export default async function PayerSwapPage() {
       )}
       <SwapPanel
         balances={{ XLM: available("XLM"), USDC: available("USDC") }}
+        rates={await swapRates()}
         usdcOn={usdcOn}
         testnet={testnet}
         trustlineTxUrl={usdc?.trustlineTxHash ? stellarTxUrl(usdc.trustlineTxHash) : null}
@@ -84,7 +88,7 @@ export default async function PayerSwapPage() {
                   href={stellarTxUrl(s.txHash)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex min-h-11 items-center rounded text-body-sm text-primary underline"
+                  className="inline-flex min-h-11 items-center rounded text-body-sm font-medium text-primary-ink underline"
                 >
                   View transaction
                 </a>
